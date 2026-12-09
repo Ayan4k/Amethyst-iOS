@@ -1,0 +1,103 @@
+name: LWJGL 3.4.3 iOS natives
+
+on:
+  push:
+    branches: [lwjgl343-ios]
+    paths:
+      - 'lwjgl-ios/build-ios-343.bash'
+      - 'lwjgl-ios/lwjgl-3.4.3-ios.patch'
+      - '.github/workflows/lwjgl343-ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: lwjgl343-ios
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Fetch LWJGL 3.4.3
+        run: git clone --depth 1 --branch 3.4.3 https://github.com/LWJGL/lwjgl3.git lwjgl3
+
+      - name: Apply iOS patch set
+        run: |
+          cd lwjgl3
+          git apply -p1 -v ../lwjgl-ios/lwjgl-3.4.3-ios.patch
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: |
+            8
+            25
+
+      - name: Install build deps
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install autoconf automake libtool wget || true
+
+      - name: Build iOS natives
+        run: |
+          export JAVA8_HOME="${JAVA_HOME_8_ARM64:-$JAVA_HOME_8_X64}"
+          echo "JAVA8_HOME=$JAVA8_HOME"
+          bash lwjgl-ios/build-ios-343.bash
+
+      - name: Verify and report
+        run: |
+          {
+            echo "LWJGL 3.4.3 iOS natives report"
+            echo "run: ${GITHUB_RUN_ID}"
+            echo
+            for f in lwjgl3/bin/out/*.dylib; do
+              echo "== $(basename "$f")"
+              ls -l "$f" | awk '{print "  size:", $5}'
+              vtool -show-build "$f" 2>/dev/null | grep -E 'platform|minos|sdk' | sed 's/^/  /'
+              echo "  new-3.4.3-natives:"
+              for sym in ngetPageSize ngetCacheLineSize Java_org_lwjgl_system_MemoryUtil_ngetPageSize; do
+                if nm -gU "$f" 2>/dev/null | grep -q "$sym"; then echo "    $sym: present"; fi
+              done
+              echo "  java_JNI_trampolines: $(nm -gU "$f" 2>/dev/null | grep -c 'Java_org_lwjgl_system_JNI')"
+            done
+          } > lwjgl-ios/report.txt
+          cat lwjgl-ios/report.txt
+
+      - name: Upload natives
+        uses: actions/upload-artifact@v4
+        with:
+          name: lwjgl343-ios-natives
+          path: lwjgl3/bin/out
+          if-no-files-found: error
+
+      - name: Install natives into the fork and push
+        run: |
+          set -e
+          dest=Natives/resources/Frameworks/lwjgl34
+          ls -l "$dest" | head -20
+          for f in lwjgl3/bin/out/*.dylib; do
+            cp -v "$f" "$dest/$(basename "$f")"
+          done
+          git config user.name "amethyst-ci"
+          git config user.email "ci@users.noreply.github.com"
+          git add "$dest" lwjgl-ios/report.txt
+          git status --porcelain
+          if git diff --cached --quiet; then
+            echo "no changes to install"
+          else
+            git commit -m "Build LWJGL 3.4.3 iOS natives from upstream 3.4.3 + iOS patch set"
+            git push
+          fi
+
+      - name: Upload build dir on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lwjgl343-build-dir
+          path: lwjgl3/bin
+          if-no-files-found: ignore
