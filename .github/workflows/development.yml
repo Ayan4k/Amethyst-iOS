@@ -1,13 +1,6 @@
-name: Development build
+name: Development build (intel test)
 
 on:
-  pull_request:
-    branches-ignore:
-      - 'l10n_main'
-    types: [opened, reopened]
-  push:
-    branches-ignore:
-      - 'l10n_main'
   workflow_dispatch:
 
 permissions:
@@ -21,8 +14,8 @@ jobs:
         include:
           - platform: 2
             platform_name: ios
-    
-    runs-on: macos-26
+
+    runs-on: macos-15-intel
     steps:
       - name: Remove work folders
         run: |
@@ -32,7 +25,7 @@ jobs:
           rm -rf ./.??* || true
           echo "after"
           ls -lah ./
-          
+
       - name: Checkout repository
         uses: actions/checkout@main
 
@@ -50,57 +43,14 @@ jobs:
       - name: Setup Xcode Version
         uses: maxim-lobanov/setup-xcode@master
         with:
-          xcode-version: '26.5'
+          xcode-version: '26.2'
 
       - name: Install Dependencies
         run: brew install make ldid temurin@8
 
-      - name: Get gl4es latest commit hash
-        id: gl4es-sha
-        run: echo "::set-output name=sha::$(echo $(git ls-remote https://github.com/PojavLauncherTeam/gl4es-114-extra refs/heads/master | grep -io '^\S*'))"
-        shell: bash
-
-      - name: Cache gl4es
-        uses: actions/cache@main
-        if: false # use gl4es 1.1.5
-        id: gl4es-cache
-        with:
-          path: gl4es/libs
-          key: gl4es-holy-ios-shared-2-${{ steps.gl4es-sha.outputs.sha }}
-
-      - name: Get gl4es
-        if: false && steps.gl4es-cache.outputs.cache-hit != 'true'
-        uses: actions/checkout@main
-        with:
-          repository: 'PojavLauncherTeam/gl4es-114-extra'
-          path: 'gl4es'
-
-      - name: Build gl4es
-        if: false && steps.gl4es-cache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        run: |
-          cd gl4es
-          git config user.email "github-actions@users.noreply.github.com"
-          git config user.name "github-actions"
-          export PATH=/opt/procursus/bin:$PATH
-          wget https://github.com/leetal/ios-cmake/raw/master/ios.toolchain.cmake
-          cmake -B build -DCMAKE_TOOLCHAIN_FILE=ios.toolchain.cmake -DDEFAULT_ES=2 \
-            -DNOX11=ON -DNOEGL=OFF -DSTATICLIB=OFF -DPLATFORM=OS64 \
-            -DCMAKE_C_FLAGS=-Wno-error=implicit-function-declaration
-          cmake --build build --config RelWithDebInfo --target GL
-          cp -R lib/libGL.dylib ../Natives/resources/Frameworks/libgl4es_114.dylib
-          
-      - name: Push gl4es
-        if: false && github.event != 'pull_request' && github.ref_name == 'main' && steps.gl4es-cache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        run: |
-          git add Natives/resources/Frameworks/libgl4es_114.dylib
-          git commit -am "CI: Update gl4es"
-          git push
-
       - name: Build for ${{ matrix.platform_name }}
         run: |
-          export PATH=/opt/homebrew/bin:$PATH
+          export PATH=/usr/local/bin:/opt/homebrew/bin:$PATH
           export SLIMMED=1
           if [ "${{ matrix.platform_name }}" == "ios" ]; then
             # Build ipa and tipa for iOS
@@ -146,14 +96,14 @@ jobs:
           path: artifacts/AngelAuraAmethyst.dSYM
 
       - name: Publish release
-        if: github.event_name == 'push' && github.ref_name == 'main'
+        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag=amethyst-jna-fix
+          tag=amethyst-jna-fix-intel
           gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$tag" \
-            --title "TEST build: JNA fix + LWJGL 3.4.3 jars (26.4 not confirmed)" \
-            --notes "Test build of this fork. Two changes: the launcher now ships an iOS build of libjnidispatch inside the app and points JNA at it, instead of letting JNA unpack a macOS copy into a cache directory that iOS refuses to load; and the launcher ships the LWJGL 3.4.3-mojang jars Minecraft 26.4 asks for, running on the fork\u0027s existing iOS natives. Minecraft 26.4 launching is NOT confirmed: treat this as a test build. Versions that ran before are unchanged." \
+            --title "TEST build: JNA fix, built on the Intel runner image (Xcode 26.2, 26.4 not confirmed)" \
+            --notes "TEST build of this fork. Same source changes as the amethyst-jna-fix build on main: the launcher ships an iOS build of libjnidispatch inside the app and points JNA at it, instead of letting JNA unpack a macOS copy into a cache directory that iOS refuses to load; and it ships the LWJGL 3.4.3-mojang jars Minecraft 26.4 asks for, running on the fork existing iOS natives. This build was produced on the macos-15-intel hosted runner image with Xcode 26.2 rather than the macos-26 arm64 image with Xcode 26.5, because the arm64 runner pool had no capacity today. Minecraft 26.4 launching is NOT confirmed: treat this as a test build. Versions that ran before are unchanged." \
             artifacts/org.angelauramc.amethyst-*-ios.ipa \
             artifacts/org.angelauramc.amethyst-*-ios-trollstore.tipa
