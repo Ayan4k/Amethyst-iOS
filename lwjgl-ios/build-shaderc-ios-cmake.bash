@@ -180,8 +180,7 @@ xcrun clang++ \
   -dynamiclib \
   -o "$OUT/libshaderc.dylib" \
   -Wl,-force_load,"$COMBINED" \
-  -Wl,-install_name,@rpath/libshaderc.dylib \
-  -lc++
+  -Wl,-install_name,@rpath/libshaderc.dylib
 
 LIB="$OUT/libshaderc.dylib"
 file "$LIB" || true
@@ -232,13 +231,23 @@ fi
 echo "[shaderc-ios] dylib dependencies"
 otool -L "$LIB" | tail -n +2 | awk '{print $1}' > /tmp/deps.txt
 cat /tmp/deps.txt
-bad="$(grep -vE '^(/usr/lib/libSystem\.|/usr/lib/libc\+\+|/usr/lib/libc\+\+abi\.|/usr/lib/libobjc\.|/usr/lib/libunwind\.|@rpath/)' /tmp/deps.txt || true)"
+bad="$(grep -vE '^(@rpath/libshaderc\.dylib|/usr/lib/libc\+\+\.1\.dylib|/usr/lib/libSystem\.B\.dylib)$' /tmp/deps.txt || true)"
 if [ -n "$bad" ]; then
-  echo "[shaderc-ios] FAIL: unexpected dependencies:"
+  echo "[shaderc-ios] FAIL: unexpected dependencies (allowed: @rpath/libshaderc.dylib, /usr/lib/libc++.1.dylib, /usr/lib/libSystem.B.dylib):"
   echo "$bad"
   exit 1
 fi
 echo "[shaderc-ios] dependencies ok"
+
+echo "[shaderc-ios] platform check"
+otool -l "$LIB" | grep -A4 'LC_BUILD_VERSION' > /tmp/buildversion.txt || true
+cat /tmp/buildversion.txt
+platform="$(grep -m1 'platform' /tmp/buildversion.txt | awk '{print $2}' || true)"
+if [ "$platform" != "2" ]; then
+  echo "[shaderc-ios] FAIL: LC_BUILD_VERSION platform is '$platform', expected 2 (iOS)"
+  exit 1
+fi
+echo "[shaderc-ios] platform ok: iOS (2)"
 
 echo "[shaderc-ios] diff against the symbols LWJGL 3.4.3 binds"
 JAR=/tmp/lwjgl-shaderc-3.4.3.jar
