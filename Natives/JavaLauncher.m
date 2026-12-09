@@ -382,6 +382,23 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     }
     margv[++margc] = [NSString stringWithFormat:@"-Djava.library.path=%@", javaLibraryPath].UTF8String;
 
+    // JNA unpacks libjnidispatch into a cache directory outside the app bundle and iOS will not dlopen
+    // it from there ("code signature invalid"), which is what happens whenever the dyld library
+    // validation bypass cannot run (TXM devices). The dispatch library in Frameworks is already part of
+    // the bundle, so hand that one to JNA instead. Older games keep the old path: they ask for a JNA we
+    // still substitute with the 5.13.0 jar and never hit this.
+    NSString *jnaVersion = [launchTarget[@"jnaVersion"] isKindOfClass:NSString.class] ? launchTarget[@"jnaVersion"] : nil;
+    if (jnaVersion.length > 0) {
+        NSArray<NSString *> *jnaParts = [jnaVersion componentsSeparatedByString:@"."];
+        int jnaMajor = jnaParts.count > 0 ? jnaParts[0].intValue : 0;
+        int jnaMinor = jnaParts.count > 1 ? jnaParts[1].intValue : 0;
+        if (jnaMajor > 5 || (jnaMajor == 5 && jnaMinor > 13)) {
+            margv[++margc] = "-Djna.nounpack=true";
+            margv[++margc] = [NSString stringWithFormat:@"-Djna.boot.library.path=%@", frameworksPath].UTF8String;
+            NSLog(@"[JavaLauncher] JNA %@ keeps its own jar, loading the bundled dispatch library from Frameworks", jnaVersion);
+        }
+    }
+
     // video.resolution (percent) for the SDL path, java shrinks the pixel size it reports to minecraft
     margv[++margc] = [NSString stringWithFormat:@"-Damethyst.resolutionScale=%.3f", getPrefFloat(@"video.resolution") / 100.0].UTF8String;
 
