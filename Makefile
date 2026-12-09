@@ -439,6 +439,7 @@ dep_jna:
 	cp $(WORKINGDIR)/jna/com/sun/jna/darwin-aarch64/libjnidispatch.jnilib $(WORKINGDIR)/libjnidispatch.dylib || exit 1
 	$(call METHOD_CHANGE_PLAT,2,$(WORKINGDIR)/libjnidispatch.dylib)
 	install_name_tool -id '@rpath/libjnidispatch.dylib' $(WORKINGDIR)/libjnidispatch.dylib || exit 1
+	cp $(WORKINGDIR)/libjnidispatch.dylib $(WORKINGDIR)/libjnidispatch.jnilib || exit 1
 	rm -rf $(WORKINGDIR)/jna
 	echo '[Amethyst v$(VERSION)] dep_jna - end'
 
@@ -458,6 +459,7 @@ payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan dep_jna java jre 
 		done; \
 	done
 	cp $(WORKINGDIR)/*.dylib $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1
+	cp $(WORKINGDIR)/libjnidispatch.jnilib $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1
 	cp -R $(SOURCEDIR)/JavaApp/libs/others/* $(WORKINGDIR)/AngelAuraAmethyst.app/libs/ || exit 1
 	for sub in $(LWJGL_SUBS); do mkdir -p $(WORKINGDIR)/AngelAuraAmethyst.app/libs/$$sub || exit 1; done
 	$(call METHOD_LWJGL_JARS,cp,$(WORKINGDIR)/AngelAuraAmethyst.app)
