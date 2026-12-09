@@ -26,6 +26,12 @@ LWJGL_SUBS  := $(foreach p,$(LWJGL_PAIRS),$(word 2,$(subst :, ,$(p))))
 JNA_VERSION ?= 5.19.1-mojang
 JNA_JAR_URL ?= https://libraries.minecraft.net/net/java/dev/jna/jna/$(JNA_VERSION)/jna-$(JNA_VERSION).jar
 
+# LWJGL jars the fork ships for 3.4.3. Mojang publishes the same version the game asks for; the iOS
+# natives stay the ones under Frameworks/lwjgl34, so only the Java side is swapped.
+LWJGL343_VERSION ?= 3.4.3-mojang
+LWJGL343_FREETYPE_VERSION ?= 3.4.3-mojang-2.15.0
+LWJGL343_MODULES := lwjgl lwjgl-freetype lwjgl-jemalloc lwjgl-openal lwjgl-opengl lwjgl-sdl lwjgl-shaderc lwjgl-spvc lwjgl-stb lwjgl-vma lwjgl-vulkan
+
 # Release vs Debug
 RELEASE ?= 0
 
@@ -302,7 +308,7 @@ native: dep_mg
 	rm $(WORKINGDIR)/libawt_headless.dylib
 	echo '[Amethyst v$(VERSION)] native - end'
 
-java:
+java: dep_lwjgl343
 	echo '[Amethyst v$(VERSION)] java - start'
 	$(MAKE) -C JavaApp -j$(JOBS) BOOTJDK=$(BOOTJDK) || { \
 		echo 'Parallel Java build failed, retrying single threaded'; \
@@ -430,6 +436,19 @@ assets:
 		echo 'Due to the required tools not being available, you cannot compile the extras for Angel Aura Amethyst with an iOS device.'; \
 	fi
 	echo '[Amethyst v$(VERSION)] assets - end'
+
+dep_lwjgl343:
+	echo '[Amethyst v$(VERSION)] dep_lwjgl343 - start'
+	mkdir -p $(SOURCEDIR)/JavaApp/libs/lwjgl-3.4.3
+	for m in $(LWJGL343_MODULES); do \
+		v=$(LWJGL343_VERSION); \
+		if [ "$$m" = 'lwjgl-freetype' ]; then v=$(LWJGL343_FREETYPE_VERSION); fi; \
+		curl -fsSL -o $(SOURCEDIR)/JavaApp/libs/lwjgl-3.4.3/$$m.jar "https://libraries.minecraft.net/org/lwjgl/$$m/$$v/$$m-$$v.jar" || exit 1; \
+	done
+	for m in lwjgl-glfw lwjgl-nanovg lwjgl-tinyfd; do \
+		cp $(SOURCEDIR)/JavaApp/libs/lwjgl-3.4.1/$$m.jar $(SOURCEDIR)/JavaApp/libs/lwjgl-3.4.3/ || exit 1; \
+	done
+	echo '[Amethyst v$(VERSION)] dep_lwjgl343 - end'
 
 dep_jna:
 	echo '[Amethyst v$(VERSION)] dep_jna - start'
