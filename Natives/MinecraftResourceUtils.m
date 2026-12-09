@@ -86,12 +86,15 @@
             json[@"lwjglVersion"] = versionStr;
         }
         if ([library[@"name"] hasPrefix:@"net.java.dev.jna:jna:"]) {
+            // Record the version the game asks for. JavaLauncher.m decides from it whether the bundled
+            // libjnidispatch.dylib has to be used instead of unpacking one into a cache directory.
+            json[@"jnaVersion"] = versionStr;
             // Special handling for LabyMod 1.8.9 and Forge 1.12.2(?)
             // we have libjnidispatch 5.13.0 in Frameworks directory
             uint32_t bundledVer = 5 << 16 | 13 << 8 | 0;
             uint32_t requiredVer = (char)version[0].intValue << 16 | (char)version[1].intValue << 8 | (char)version[2].intValue;
             if (requiredVer > bundledVer) {
-                NSLog(@"[MCDL] Warning: JNA version required by %@ is %@ > 5.13.0, skipping JNA replacement.", json[@"id"], versionStr);
+                NSLog(@"[MCDL] JNA %@ needs %@, keeping the game's own jar; its dispatch library is loaded from Frameworks.", json[@"id"], versionStr);
                 continue;
             }
             library[@"name"] = @"net.java.dev.jna:jna:5.13.0";
