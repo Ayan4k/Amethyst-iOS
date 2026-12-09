@@ -15,22 +15,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up JDK
-        uses: actions/setup-java@v5
-        with:
-          distribution: zulu
-          java-version: |
-            8
-            25
-
       - name: Install build deps
-        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install autoconf automake libtool wget ant || true
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake python3 || true
 
       - name: Build iOS shaderc
-        run: |
-          export JAVA8_HOME="${JAVA_HOME_8_X64:-$JAVA_HOME_8_ARM64}"
-          echo "JAVA8_HOME=$JAVA8_HOME"
-          bash lwjgl-ios/build-shaderc-ios-343.bash
+        run: bash lwjgl-ios/build-shaderc-ios-cmake.bash
 
       - name: Upload shaderc native
         uses: actions/upload-artifact@v4
@@ -92,7 +81,11 @@ jobs:
           set -e
           src=lwjgl-ios/out/libshaderc.dylib
           ls -l "$src"
-          xcrun nm -gU "$src" | grep -q spvSoftwareVersionString
+          file "$src"
+          xcrun nm -gU "$src" > /tmp/syms.txt
+          for sym in spvSoftwareVersionString spvContextCreate shaderc_compile_into_spv; do
+            grep -q "$sym" /tmp/syms.txt || { echo "missing $sym"; exit 1; }
+          done
           for d in Natives/resources/Frameworks/lwjgl34 Natives/resources/Frameworks/lwjgl33; do
             cp "$src" "$d/libshaderc.dylib"
             ldid -S "$d/libshaderc.dylib" || true
@@ -153,6 +146,6 @@ jobs:
           gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$tag" \
             --title "TEST build: JNA fix + rebuilt iOS shaderc with the SPIRV-Tools API (26.4 not confirmed)" \
-            --notes "TEST build of this fork, built on the macos-15-intel hosted runner image with Xcode 26.2. Two changes on top of the previous test build: the launcher ships an iOS build of libjnidispatch inside the app and points JNA at it; and this build replaces the bundled iOS libshaderc.dylib with one built from LWJGL 3.4.3 that exports the SPIRV-Tools entry points (spvSoftwareVersionString and the rest), which Minecraft 26.4 needs in its SPIR-V pipeline validator and which the old bundled dylib did not export. Minecraft 26.4 launching is NOT confirmed: treat this as a test build. Versions that ran before are unchanged." \
+            --notes "TEST build of this fork, built on the macos-15-intel hosted runner image with Xcode 26.2. Changes on top of the previous test build: the launcher ships an iOS build of libjnidispatch inside the app and points JNA at it; and this build replaces the bundled iOS libshaderc.dylib with one compiled here for iphoneos arm64 from shaderc sources (glslang and SPIRV-Tools included), which exports the SPIRV-Tools entry points spvSoftwareVersionString and spvContextCreate plus the shaderc_* API. Minecraft 26.4 asks for those in its SPIR-V pipeline validator and the old bundled dylib did not export them. Minecraft 26.4 launching is NOT confirmed: treat this as a test build. Versions that ran before are unchanged." \
             artifacts/org.angelauramc.amethyst-*-ios.ipa \
             artifacts/org.angelauramc.amethyst-*-ios-trollstore.tipa
