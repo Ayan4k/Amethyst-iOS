@@ -457,6 +457,7 @@ dep_jna:
 	cd $(WORKINGDIR)/jna && unzip -o -q jna.jar 'com/sun/jna/darwin-aarch64/libjnidispatch.jnilib' || exit 1
 	cp $(WORKINGDIR)/jna/com/sun/jna/darwin-aarch64/libjnidispatch.jnilib $(WORKINGDIR)/libjnidispatch.dylib || exit 1
 	install_name_tool -id '@rpath/libjnidispatch.dylib' $(WORKINGDIR)/libjnidispatch.dylib || exit 1
+	install_name_tool -change /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation /System/Library/Frameworks/Foundation.framework/Foundation $(WORKINGDIR)/libjnidispatch.dylib || exit 1
 	$(call METHOD_CHANGE_PLAT,2,$(WORKINGDIR)/libjnidispatch.dylib)
 	cp $(WORKINGDIR)/libjnidispatch.dylib $(WORKINGDIR)/libjnidispatch.jnilib || exit 1
 	rm -rf $(WORKINGDIR)/jna
