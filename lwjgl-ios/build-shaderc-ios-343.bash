@@ -43,7 +43,12 @@ mkdir -p bin/classes/generator bin/classes/templates/META-INF
 touch bin/classes/generator/touch.txt bin/classes/generator/generated-touch.txt bin/classes/templates/touch.txt
 
 ant -version
+# `yes` closes the pipe when ant finishes, and with pipefail that non-zero
+# status aborts the script even though ant succeeded. Guard the pipelines only.
+set +o pipefail
 yes | ant init
+set -o pipefail
+set +o pipefail
 yes | ant -Dplatform.macos=true \
   -Dbinding.assimp=false \
   -Dbinding.bgfx=false \
@@ -94,6 +99,7 @@ yes | ant -Dplatform.macos=true \
   -Dnashorn.args="--no-deprecation-warning" \
   -Djdk25=true \
   compile compile-native
+set -o pipefail
 
 echo "[shaderc-ios] looking for built dylibs"
 find "$LWJGL_NATIVE" -name 'libshaderc*.dylib' -o -name 'libSPIRV*.dylib' -o -name 'libglslang*.dylib' | tee /tmp/found.txt
