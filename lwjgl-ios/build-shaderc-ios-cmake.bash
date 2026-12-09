@@ -7,6 +7,10 @@
 # spvSoftwareVersionString) that Minecraft 26.4 calls from its SPIR-V pipeline
 # validator. So we build one dylib ourselves: shaderc + glslang + SPIRV-Tools,
 # statically combined, with every object forced into the shared library.
+#
+# The configure step is iterated inside this script: several known flag sets are
+# tried in order and the first one that both configures and builds wins, so a
+# single run tests more than one configuration.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/lwjgl-ios/out"
@@ -27,27 +31,62 @@ cd shaderc
 echo "[shaderc-ios] syncing shaderc third-party deps (glslang, SPIRV-Tools, SPIRV-Headers)"
 python3 utils/git-sync-deps
 
-echo "[shaderc-ios] configuring"
-cmake -S . -B build-ios \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_SYSTEM_NAME=iOS \
-  -DCMAKE_OSX_SYSROOT=iphoneos \
-  -DCMAKE_OSX_ARCHITECTURES=arm64 \
-  -DCMAKE_OSX_DEPLOYMENT_TARGET="$MIN_IOS" \
-  -DSHADERC_SKIP_TESTS=ON \
-  -DSHADERC_SKIP_EXAMPLES=ON \
-  -DSHADERC_SKIP_COPYRIGHT_CHECK=ON \
-  -DSHADERC_SKIP_INSTALL=ON \
-  -DENABLE_GLSLANG_BINARIES=OFF \
-  -DGLSLANG_ENABLE_INSTALL=OFF \
-  -DGLSLANG_TESTS=OFF \
-  -DSKIP_SPIRV_TOOLS_INSTALL=ON \
-  -DSPIRV_SKIP_EXECUTABLES=ON \
-  -DSPIRV_SKIP_TESTS=ON \
-  -DSPIRV_WERROR=OFF
+COMMON=(
+  -DCMAKE_BUILD_TYPE=Release
+  -DCMAKE_SYSTEM_NAME=iOS
+  -DCMAKE_OSX_SYSROOT=iphoneos
+  -DCMAKE_OSX_ARCHITECTURES=arm64
+  -DCMAKE_OSX_DEPLOYMENT_TARGET="$MIN_IOS"
+)
 
-echo "[shaderc-ios] building shaderc_combined"
-cmake --build build-ios --target shaderc_combined -- -j 4
+# Known-good set: no install/export skipping anywhere. Passing
+# -DSHADERC_SKIP_INSTALL=ON makes glslang emit an export set whose SPIRV-Tools-opt
+# dependency is excluded, and CMake generate fails before anything compiles.
+BASE=(
+  -DSHADERC_SKIP_TESTS=ON
+  -DSHADERC_SKIP_EXAMPLES=ON
+  -DSHADERC_SKIP_EXECUTABLES=ON
+  -DSHADERC_SKIP_COPYRIGHT_CHECK=ON
+  -DSHADERC_ENABLE_WERROR_COMPILE=OFF
+  -DENABLE_GLSLANG_BINARIES=OFF
+  -DGLSLANG_TESTS=OFF
+  -DSPIRV_SKIP_EXECUTABLES=ON
+  -DSPIRV_SKIP_TESTS=ON
+  -DSPIRV_WERROR=OFF
+)
+
+attempt() {
+  local name="$1"; shift
+  echo "[shaderc-ios] attempt $name: configure"
+  rm -rf build-ios
+  if ! cmake -S . -B build-ios "${COMMON[@]}" "$@" > "/tmp/cfg-$name.log" 2>&1; then
+    echo "[shaderc-ios] attempt $name: CONFIGURE FAILED"
+    tail -25 "/tmp/cfg-$name.log" || true
+    return 1
+  fi
+  echo "[shaderc-ios] attempt $name: configure ok, building shaderc_combined"
+  if ! cmake --build build-ios --target shaderc_combined -- -j 4 > "/tmp/build-$name.log" 2>&1; then
+    echo "[shaderc-ios] attempt $name: BUILD FAILED"
+    tail -40 "/tmp/build-$name.log" || true
+    return 1
+  fi
+  echo "[shaderc-ios] attempt $name: build ok"
+  return 0
+}
+
+USED=""
+if attempt 1 "${BASE[@]}"; then
+  USED=1
+elif attempt 2 "${BASE[@]}" -DGLSLANG_ENABLE_INSTALL=ON -DSKIP_SPIRV_TOOLS_INSTALL=OFF; then
+  USED=2
+elif attempt 3 "${BASE[@]}" -DSHADERC_SKIP_INSTALL=ON -DGLSLANG_ENABLE_INSTALL=ON -DSKIP_SPIRV_TOOLS_INSTALL=OFF -DCMAKE_CXX_FLAGS=-Wno-error; then
+  USED=3
+fi
+if [ -z "$USED" ]; then
+  echo "[shaderc-ios] FAIL: every configuration set failed"
+  exit 1
+fi
+echo "[shaderc-ios] configuration set used: $USED"
 
 COMBINED="$(find build-ios -name 'libshaderc_combined.a' | head -1)"
 if [ -z "$COMBINED" ] || [ ! -f "$COMBINED" ]; then
