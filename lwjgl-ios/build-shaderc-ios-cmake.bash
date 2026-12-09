@@ -31,6 +31,69 @@ cd shaderc
 echo "[shaderc-ios] syncing shaderc third-party deps (glslang, SPIRV-Tools, SPIRV-Headers)"
 python3 utils/git-sync-deps
 
+# Fallback export patch: shaderc's visibility.h only gives the C API default
+# visibility when the library is built as a shared library. Everything here is a
+# static archive that we force into a dylib, so make the export macro
+# unconditional on non-Windows platforms.
+VIS=libshaderc/include/shaderc/visibility.h
+if [ -f "$VIS" ] && ! grep -q SHADERC_FORCE_EXPORT "$VIS"; then
+  echo "[shaderc-ios] patching $VIS with SHADERC_FORCE_EXPORT"
+  python3 - "$VIS" <<'PATCHEOF'
+import sys
+path = sys.argv[1]
+src = open(path).read()
+block = (
+    "\n// SHADERC_FORCE_EXPORT: force the shaderc C API to default visibility so the\n"
+    "// symbols survive being linked out of a static archive into a dylib.\n"
+    "#if !defined(_WIN32)\n"
+    "#undef SHADERC_EXPORT\n"
+    "#define SHADERC_EXPORT __attribute__((visibility(\"default\")))\n"
+    "#endif\n"
+)
+idx = src.rfind("#endif")
+src = src[:idx] + block + src[idx:]
+open(path, "w").write(src)
+PATCHEOF
+else
+  echo "[shaderc-ios] visibility.h already exports the C API (or is missing)"
+fi
+
+# Primary export fix, at the source: compile the shaderc C API target with
+# SHADERC_SHAREDLIB + SHADERC_IMPLEMENTATION so visibility.h tags every public
+# function with default visibility even though the target is a static archive.
+LCM=libshaderc/CMakeLists.txt
+if grep -q 'target_compile_definitions(shaderc PRIVATE' "$LCM" 2>/dev/null; then
+  echo "[shaderc-ios] $LCM already defines the shaderc export macros"
+else
+  if ! grep -q '^shaderc_default_compile_options(shaderc)$' "$LCM" 2>/dev/null; then
+    echo "[shaderc-ios] FAIL: could not find the shaderc target anchor in $LCM"
+    exit 1
+  fi
+  echo "[shaderc-ios] patching $LCM to define SHADERC_SHAREDLIB and SHADERC_IMPLEMENTATION"
+  python3 - "$LCM" <<'CMAKEPATCHEOF'
+import sys
+path = sys.argv[1]
+lines = open(path).read().split("\n")
+anchor = "shaderc_default_compile_options(shaderc)"
+out = []
+patched = False
+for line in lines:
+    out.append(line)
+    if not patched and line.strip() == anchor:
+        out.extend([
+            "target_compile_definitions(shaderc PRIVATE",
+            "    SHADERC_SHAREDLIB",
+            "    SHADERC_IMPLEMENTATION",
+            ")",
+        ])
+        patched = True
+if not patched:
+    sys.exit("anchor line not found")
+open(path, "w").write("\n".join(out))
+CMAKEPATCHEOF
+  grep -n -A4 'target_compile_definitions(shaderc PRIVATE' "$LCM"
+fi
+
 COMMON=(
   -DCMAKE_BUILD_TYPE=Release
   -DCMAKE_SYSTEM_NAME=iOS
@@ -42,6 +105,7 @@ COMMON=(
 # Known-good set: no install/export skipping anywhere. Passing
 # -DSHADERC_SKIP_INSTALL=ON makes glslang emit an export set whose SPIRV-Tools-opt
 # dependency is excluded, and CMake generate fails before anything compiles.
+# SHADERC_SHAREDLIB + SHADERC_IMPLEMENTATION make visibility.h export the C API.
 BASE=(
   -DSHADERC_SKIP_TESTS=ON
   -DSHADERC_SKIP_EXAMPLES=ON
@@ -79,8 +143,6 @@ if attempt 1 "${BASE[@]}"; then
   USED=1
 elif attempt 2 "${BASE[@]}" -DGLSLANG_ENABLE_INSTALL=ON -DSKIP_SPIRV_TOOLS_INSTALL=OFF; then
   USED=2
-elif attempt 3 "${BASE[@]}" -DSHADERC_SKIP_INSTALL=ON -DGLSLANG_ENABLE_INSTALL=ON -DSKIP_SPIRV_TOOLS_INSTALL=OFF -DCMAKE_CXX_FLAGS=-Wno-error; then
-  USED=3
 fi
 if [ -z "$USED" ]; then
   echo "[shaderc-ios] FAIL: every configuration set failed"
@@ -94,6 +156,21 @@ if [ -z "$COMBINED" ] || [ ! -f "$COMBINED" ]; then
   exit 1
 fi
 echo "[shaderc-ios] combined archive: $COMBINED ($(stat -f%z "$COMBINED") bytes)"
+
+echo "[shaderc-ios] archive symbol check (before linking)"
+xcrun nm -m "$COMBINED" > /tmp/combined-syms.txt || true
+line="$(grep -m1 '_shaderc_compile_into_spv$' /tmp/combined-syms.txt || true)"
+if [ -z "$line" ]; then
+  echo "[shaderc-ios] FAIL: _shaderc_compile_into_spv is not in the combined archive"
+  exit 1
+fi
+case "$line" in
+  *"private external"*|*"non-external"*)
+    echo "[shaderc-ios] FAIL: _shaderc_compile_into_spv is not a global symbol in the archive: $line"
+    exit 1
+    ;;
+esac
+echo "[shaderc-ios] archive ok: $line"
 
 echo "[shaderc-ios] linking libshaderc.dylib"
 xcrun clang++ \
@@ -110,22 +187,77 @@ LIB="$OUT/libshaderc.dylib"
 file "$LIB" || true
 ls -l "$LIB"
 
-echo "[shaderc-ios] exports check"
-xcrun nm -gU "$LIB" > /tmp/shaderc-syms.txt || true
-missing=0
-for sym in spvSoftwareVersionString spvContextCreate shaderc_compile_into_spv; do
-  if grep -q "$sym" /tmp/shaderc-syms.txt; then
+echo "[shaderc-ios] export check (exact names)"
+xcrun nm -gU "$LIB" | awk 'NF>0 {print $NF}' | sort -u > /tmp/exports.txt || true
+SYMS="
+spvSoftwareVersionString
+spvContextCreate
+spvContextDestroy
+spvValidate
+shaderc_compiler_initialize
+shaderc_compiler_release
+shaderc_compile_options_initialize
+shaderc_compile_options_clone
+shaderc_compile_options_release
+shaderc_compile_into_spv
+shaderc_compile_into_spv_assembly
+shaderc_compile_into_preprocessed_text
+shaderc_assemble_into_spv
+shaderc_result_release
+shaderc_result_get_length
+shaderc_result_get_num_warnings
+shaderc_result_get_num_errors
+shaderc_result_get_compilation_status
+shaderc_result_get_bytes
+shaderc_result_get_error_message
+shaderc_get_spv_version
+shaderc_parse_version_profile
+"
+missing=""
+for sym in $SYMS; do
+  if grep -qx "_$sym" /tmp/exports.txt; then
     echo "[shaderc-ios]   ok: $sym"
   else
     echo "[shaderc-ios]   MISSING: $sym"
-    missing=1
+    missing="$missing $sym"
   fi
 done
-if [ "$missing" -ne 0 ]; then
-  echo "[shaderc-ios] FAIL: required symbols are not exported"
-  echo "[shaderc-ios] spv* exported: $(grep -c ' _spv' /tmp/shaderc-syms.txt || true)"
-  echo "[shaderc-ios] shaderc_* exported: $(grep -c ' _shaderc_' /tmp/shaderc-syms.txt || true)"
-  head -20 /tmp/shaderc-syms.txt || true
+if [ -n "$missing" ]; then
+  echo "[shaderc-ios] FAIL: required symbols are not exported:$missing"
+  echo "[shaderc-ios] spv* exported: $(grep -c '^_spv' /tmp/exports.txt || true)"
+  echo "[shaderc-ios] shaderc_* exported: $(grep -c '^_shaderc_' /tmp/exports.txt || true)"
   exit 1
 fi
+
+echo "[shaderc-ios] dylib dependencies"
+otool -L "$LIB" | tail -n +2 | awk '{print $1}' > /tmp/deps.txt
+cat /tmp/deps.txt
+bad="$(grep -vE '^(/usr/lib/libSystem\.|/usr/lib/libc\+\+|/usr/lib/libc\+\+abi\.|/usr/lib/libobjc\.|/usr/lib/libunwind\.|@rpath/)' /tmp/deps.txt || true)"
+if [ -n "$bad" ]; then
+  echo "[shaderc-ios] FAIL: unexpected dependencies:"
+  echo "$bad"
+  exit 1
+fi
+echo "[shaderc-ios] dependencies ok"
+
+echo "[shaderc-ios] diff against the symbols LWJGL 3.4.3 binds"
+JAR=/tmp/lwjgl-shaderc-3.4.3.jar
+if curl -fsSL -o "$JAR" "https://repo1.maven.org/maven2/org/lwjgl/lwjgl-shaderc/3.4.3/lwjgl-shaderc-3.4.3.jar"; then
+  rm -rf /tmp/lwjglsh && mkdir -p /tmp/lwjglsh
+  unzip -o -q "$JAR" 'org/lwjgl/util/shaderc/*' -d /tmp/lwjglsh
+  strings /tmp/lwjglsh/org/lwjgl/util/shaderc/*.class 2>/dev/null \
+    | grep -E '^(shaderc|spv)[a-z0-9_]+$' | sort -u > /tmp/lwjgl-bound.txt
+  sed 's/^_//' /tmp/exports.txt | sort -u > /tmp/exports-noscores.txt
+  echo "[shaderc-ios] LWJGL binds $(grep -c . /tmp/lwjgl-bound.txt) names"
+  comm -23 /tmp/lwjgl-bound.txt /tmp/exports-noscores.txt > /tmp/lwjgl-missing.txt || true
+  if [ -s /tmp/lwjgl-missing.txt ]; then
+    echo "[shaderc-ios] bound by LWJGL but not exported by this dylib:"
+    cat /tmp/lwjgl-missing.txt
+  else
+    echo "[shaderc-ios] every bound name is exported"
+  fi
+else
+  echo "[shaderc-ios] WARN: could not download the LWJGL shaderc jar for the diff"
+fi
+
 echo "[shaderc-ios] ok"
