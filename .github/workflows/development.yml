@@ -6,8 +6,8 @@ on:
       - 'l10n_main'
     types: [opened, reopened]
   push:
-    branches-ignore:
-      - 'l10n_main'
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
