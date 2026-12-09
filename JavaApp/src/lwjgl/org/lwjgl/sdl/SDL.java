@@ -18,6 +18,13 @@ public final class SDL {
 
     static {
         System.out.println("[SDL3 TRACE] SDL class init BEGIN");
+        // The SDL3 JNI entry points live in the app executable, exactly like the GLFW bridge, so the
+        // executable has to be loaded before the first native call or the JVM cannot resolve them.
+        try {
+            System.load(System.getenv("BUNDLE_PATH") + "/AngelAuraAmethyst");
+        } catch (UnsatisfiedLinkError e) {
+            e.printStackTrace();
+        }
         System.out.println("[SDL3 TRACE] nativePrepare BEGIN");
         SDL3Bridge.nativePrepare();
         System.out.println("[SDL3 TRACE] nativePrepare END");
