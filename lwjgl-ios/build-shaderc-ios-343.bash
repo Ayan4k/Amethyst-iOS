@@ -20,24 +20,36 @@ curl -fsSL -o /tmp/lwjgl-3.4.3-ios.patch \
 git apply -p1 /tmp/lwjgl-3.4.3-ios.patch
 echo "[shaderc-ios] patch applied"
 
-export LIBFFI_VERSION=3.5.2
 export LWJGL_BUILD_ARCH=arm64
 LWJGL_NATIVE="bin/libs/native/macos/$LWJGL_BUILD_ARCH/org/lwjgl"
 mkdir -p "$LWJGL_NATIVE"
 
+# LWJGL 3.4.3 binds ffi_call_plan_alloc/free/invoke/size, which live in LWJGL's
+# own libffi fork, not in the upstream libffi release. Build the fork.
+LIBFFI_REPO=https://github.com/LWJGL-CI/libffi.git
+LIBFFI_COMMIT=dcd0bd813e20de474c9a7f8d1ebae6445bcf2c45
 if [ ! -d libffi ]; then
-  curl -fsSL -o libffi.tar.gz "https://github.com/libffi/libffi/releases/download/v$LIBFFI_VERSION/libffi-$LIBFFI_VERSION.tar.gz"
-  tar xf libffi.tar.gz
-  mv "libffi-$LIBFFI_VERSION" libffi
+  git clone "$LIBFFI_REPO" libffi
+  git -C libffi checkout --detach "$LIBFFI_COMMIT"
 fi
 (
   cd libffi
+  if [ ! -x ./configure ]; then ./autogen.sh; fi
   sed -i'.bak' -e '/\(64_platform\)/! s/build_target(ios_/#build_target(ios_/g' generate-darwin-source-and-headers.py
   python3 generate-darwin-source-and-headers.py --only-ios
   mv generate-darwin-source-and-headers.py.bak generate-darwin-source-and-headers.py
   xcodebuild -arch arm64 -sdk iphoneos -target libffi-iOS || echo "libffi xcodebuild exit: $?"
 )
+if [ ! -f libffi/build/Release-iphoneos/libffi.a ]; then
+  echo "[shaderc-ios] FAIL: libffi/build/Release-iphoneos/libffi.a was not produced"
+  exit 1
+fi
 cp libffi/build/Release-iphoneos/libffi.a "$LWJGL_NATIVE/"
+if ! xcrun nm -g "$LWJGL_NATIVE/libffi.a" 2>/dev/null | grep -q '_ffi_call_plan_alloc'; then
+  echo "[shaderc-ios] FAIL: the built libffi.a has no ffi_call_plan_alloc (wrong libffi source)"
+  exit 1
+fi
+echo "[shaderc-ios] libffi.a has the call-plan API"
 
 mkdir -p bin/classes/generator bin/classes/templates/META-INF
 touch bin/classes/generator/touch.txt bin/classes/generator/generated-touch.txt bin/classes/templates/touch.txt
