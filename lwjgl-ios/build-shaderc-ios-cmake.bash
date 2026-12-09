@@ -249,24 +249,51 @@ if [ "$platform" != "2" ]; then
 fi
 echo "[shaderc-ios] platform ok: iOS (2)"
 
-echo "[shaderc-ios] diff against the symbols LWJGL 3.4.3 binds"
+echo "[shaderc-ios] advisory: diff against names LWJGL 3.4.3 binds (this block never fails the build)"
+set +e
 JAR=/tmp/lwjgl-shaderc-3.4.3.jar
-if curl -fsSL -o "$JAR" "https://repo1.maven.org/maven2/org/lwjgl/lwjgl-shaderc/3.4.3/lwjgl-shaderc-3.4.3.jar"; then
-  rm -rf /tmp/lwjglsh && mkdir -p /tmp/lwjglsh
-  unzip -o -q "$JAR" 'org/lwjgl/util/shaderc/*' -d /tmp/lwjglsh
-  strings /tmp/lwjglsh/org/lwjgl/util/shaderc/*.class 2>/dev/null \
-    | grep -E '^(shaderc|spv)[a-z0-9_]+$' | sort -u > /tmp/lwjgl-bound.txt
-  sed 's/^_//' /tmp/exports.txt | sort -u > /tmp/exports-noscores.txt
-  echo "[shaderc-ios] LWJGL binds $(grep -c . /tmp/lwjgl-bound.txt) names"
-  comm -23 /tmp/lwjgl-bound.txt /tmp/exports-noscores.txt > /tmp/lwjgl-missing.txt || true
-  if [ -s /tmp/lwjgl-missing.txt ]; then
-    echo "[shaderc-ios] bound by LWJGL but not exported by this dylib:"
-    cat /tmp/lwjgl-missing.txt
-  else
-    echo "[shaderc-ios] every bound name is exported"
-  fi
+if ! curl -fsSL -o "$JAR" "https://repo1.maven.org/maven2/org/lwjgl/lwjgl-shaderc/3.4.3/lwjgl-shaderc-3.4.3.jar"; then
+  echo "[shaderc-ios] diff: curl failed to download the LWJGL shaderc jar"
 else
-  echo "[shaderc-ios] WARN: could not download the LWJGL shaderc jar for the diff"
+  rm -rf /tmp/lwjglsh; mkdir -p /tmp/lwjglsh
+  if ! unzip -o -q "$JAR" 'org/lwjgl/util/shaderc/*' -d /tmp/lwjglsh; then
+    echo "[shaderc-ios] diff: unzip failed on the shaderc jar"
+  else
+    if ! strings /tmp/lwjglsh/org/lwjgl/util/shaderc/*.class 2>/dev/null | grep -E '^(shaderc|spv)[a-z0-9_]+$' | sort -u > /tmp/lwjgl-bound.txt; then
+      echo "[shaderc-ios] diff: strings/grep/sort pipeline over the class files failed"
+    else
+      echo "[shaderc-ios] diff: class files yield $(wc -l < /tmp/lwjgl-bound.txt | tr -d ' ') candidate names (typedefs and enums included)"
+      cp /tmp/lwjgl-bound.txt /tmp/lwjgl-funcs.txt
+      LINUX_JAR=/tmp/lwjgl-shaderc-linux.jar
+      if curl -fsSL -o "$LINUX_JAR" "https://repo1.maven.org/maven2/org/lwjgl/lwjgl-shaderc/3.4.3/lwjgl-shaderc-3.4.3-natives-linux.jar"; then
+        rm -rf /tmp/lwjl; mkdir -p /tmp/lwjl
+        if unzip -o -q "$LINUX_JAR" 'linux/*' -d /tmp/lwjl; then
+          SO="$(find /tmp/lwjl -name 'libshaderc.so' | head -1)"
+          if [ -n "$SO" ]; then
+            strings -a "$SO" | sort -u > /tmp/so-strings.txt
+            comm -12 /tmp/lwjgl-bound.txt /tmp/so-strings.txt > /tmp/lwjgl-funcs.txt
+            echo "[shaderc-ios] diff: narrowed to $(wc -l < /tmp/lwjgl-funcs.txt | tr -d ' ') names that LWJGL's own linux build also carries"
+          else
+            echo "[shaderc-ios] diff: libshaderc.so not found in the linux natives jar, comparing the full candidate list"
+          fi
+        else
+          echo "[shaderc-ios] diff: unzip failed on the linux natives jar, comparing the full candidate list"
+        fi
+      else
+        echo "[shaderc-ios] diff: curl failed for the linux natives jar, comparing the full candidate list"
+      fi
+      sed 's/^_//' /tmp/exports.txt | sort -u > /tmp/exports-noscores.txt
+      comm -23 /tmp/lwjgl-funcs.txt /tmp/exports-noscores.txt > /tmp/lwjgl-missing.txt
+      if [ -s /tmp/lwjgl-missing.txt ]; then
+        echo "[shaderc-ios] diff: informational only, these names are not exported by this dylib:"
+        cat /tmp/lwjgl-missing.txt
+      else
+        echo "[shaderc-ios] diff: every such name is exported by this dylib"
+      fi
+    fi
+  fi
 fi
+set -e
+echo "[shaderc-ios] diff finished (advisory)"
 
 echo "[shaderc-ios] ok"
