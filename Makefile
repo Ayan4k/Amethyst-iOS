@@ -20,6 +20,12 @@ LWJGL_MANIFEST := $(SOURCEDIR)/Natives/resources/lwjgl_versions.txt
 LWJGL_PAIRS := $(shell awk '/^[ \t]*\#/ {next} NF {print $$1 ":" $$2}' $(LWJGL_MANIFEST))
 LWJGL_SUBS  := $(foreach p,$(LWJGL_PAIRS),$(word 2,$(subst :, ,$(p))))
 
+# JNA version the bundled libjnidispatch.dylib comes from. Games that ask for a newer JNA keep their
+# own jar; JavaLauncher.m points those at this dispatch library so it is never unpacked outside the
+# app bundle, where iOS refuses to dlopen it.
+JNA_VERSION ?= 5.19.1-mojang
+JNA_JAR_URL ?= https://libraries.minecraft.net/net/java/dev/jna/jna/$(JNA_VERSION)/jna-$(JNA_VERSION).jar
+
 # Release vs Debug
 RELEASE ?= 0
 
@@ -425,7 +431,18 @@ assets:
 	fi
 	echo '[Amethyst v$(VERSION)] assets - end'
 
-payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan java jre assets
+dep_jna:
+	echo '[Amethyst v$(VERSION)] dep_jna - start'
+	mkdir -p $(WORKINGDIR)/jna
+	cd $(WORKINGDIR)/jna && curl -fsSL -o jna.jar '$(JNA_JAR_URL)' || exit 1
+	cd $(WORKINGDIR)/jna && unzip -o -q jna.jar 'com/sun/jna/darwin-aarch64/libjnidispatch.jnilib' || exit 1
+	cp $(WORKINGDIR)/jna/com/sun/jna/darwin-aarch64/libjnidispatch.jnilib $(WORKINGDIR)/libjnidispatch.dylib || exit 1
+	$(call METHOD_CHANGE_PLAT,2,$(WORKINGDIR)/libjnidispatch.dylib)
+	install_name_tool -id '@rpath/libjnidispatch.dylib' $(WORKINGDIR)/libjnidispatch.dylib || exit 1
+	rm -rf $(WORKINGDIR)/jna
+	echo '[Amethyst v$(VERSION)] dep_jna - end'
+
+payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan dep_jna java jre assets
 	echo '[Amethyst v$(VERSION)] payload - start'
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs)
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs_caciocavallo)
