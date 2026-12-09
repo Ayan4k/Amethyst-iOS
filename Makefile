@@ -437,8 +437,8 @@ dep_jna:
 	cd $(WORKINGDIR)/jna && curl -fsSL -o jna.jar '$(JNA_JAR_URL)' || exit 1
 	cd $(WORKINGDIR)/jna && unzip -o -q jna.jar 'com/sun/jna/darwin-aarch64/libjnidispatch.jnilib' || exit 1
 	cp $(WORKINGDIR)/jna/com/sun/jna/darwin-aarch64/libjnidispatch.jnilib $(WORKINGDIR)/libjnidispatch.dylib || exit 1
-	$(call METHOD_CHANGE_PLAT,2,$(WORKINGDIR)/libjnidispatch.dylib)
 	install_name_tool -id '@rpath/libjnidispatch.dylib' $(WORKINGDIR)/libjnidispatch.dylib || exit 1
+	$(call METHOD_CHANGE_PLAT,2,$(WORKINGDIR)/libjnidispatch.dylib)
 	cp $(WORKINGDIR)/libjnidispatch.dylib $(WORKINGDIR)/libjnidispatch.jnilib || exit 1
 	rm -rf $(WORKINGDIR)/jna
 	echo '[Amethyst v$(VERSION)] dep_jna - end'
