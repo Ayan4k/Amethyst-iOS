@@ -7,8 +7,41 @@ permissions:
   contents: write
 
 jobs:
+  shaderc:
+    name: Build iOS shaderc native
+    runs-on: macos-15-intel
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: |
+            8
+            25
+
+      - name: Install build deps
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install autoconf automake libtool wget ant || true
+
+      - name: Build iOS shaderc
+        run: |
+          export JAVA8_HOME="${JAVA_HOME_8_X64:-$JAVA_HOME_8_ARM64}"
+          echo "JAVA8_HOME=$JAVA8_HOME"
+          bash lwjgl-ios/build-shaderc-ios-343.bash
+
+      - name: Upload shaderc native
+        uses: actions/upload-artifact@v4
+        with:
+          name: libshaderc-ios
+          path: lwjgl-ios/out/libshaderc.dylib
+          if-no-files-found: error
+
   build:
     name: Development build
+    needs: shaderc
     strategy:
       matrix:
         include:
@@ -48,19 +81,35 @@ jobs:
       - name: Install Dependencies
         run: brew install make ldid temurin@8
 
+      - name: Download iOS shaderc native
+        uses: actions/download-artifact@v4
+        with:
+          name: libshaderc-ios
+          path: lwjgl-ios/out
+
+      - name: Install iOS shaderc native
+        run: |
+          set -e
+          src=lwjgl-ios/out/libshaderc.dylib
+          ls -l "$src"
+          xcrun nm -gU "$src" | grep -q spvSoftwareVersionString
+          for d in Natives/resources/Frameworks/lwjgl34 Natives/resources/Frameworks/lwjgl33; do
+            cp "$src" "$d/libshaderc.dylib"
+            ldid -S "$d/libshaderc.dylib" || true
+          done
+          echo "installed:"
+          xcrun nm -gU Natives/resources/Frameworks/lwjgl34/libshaderc.dylib | grep -E 'spvSoftwareVersionString|spvContextCreate|shaderc_compile_into_spv'
+
       - name: Build for ${{ matrix.platform_name }}
         run: |
           export PATH=/usr/local/bin:/opt/homebrew/bin:$PATH
           export SLIMMED=1
           if [ "${{ matrix.platform_name }}" == "ios" ]; then
-            # Build ipa and tipa for iOS
             gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=${{ matrix.platform }}
             gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=${{ matrix.platform }} TROLLSTORE_JIT_ENT=1
           elif [ "${{ matrix.platform_name }}" == "tvos" ]; then
-            # Build tipa only for tvOS
             gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=${{ matrix.platform }} TROLLSTORE_JIT_ENT=1
           else
-            # Build ipa only for everything else
             gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=${{ matrix.platform }}
           fi
 
@@ -103,7 +152,7 @@ jobs:
           tag=amethyst-jna-fix-intel
           gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$tag" \
-            --title "TEST build: JNA fix, built on the Intel runner image (Xcode 26.2, 26.4 not confirmed)" \
-            --notes "TEST build of this fork. Same source changes as the amethyst-jna-fix build on main: the launcher ships an iOS build of libjnidispatch inside the app and points JNA at it, instead of letting JNA unpack a macOS copy into a cache directory that iOS refuses to load; and it ships the LWJGL 3.4.3-mojang jars Minecraft 26.4 asks for, running on the fork existing iOS natives. This build was produced on the macos-15-intel hosted runner image with Xcode 26.2 rather than the macos-26 arm64 image with Xcode 26.5, because the arm64 runner pool had no capacity today. Minecraft 26.4 launching is NOT confirmed: treat this as a test build. Versions that ran before are unchanged." \
+            --title "TEST build: JNA fix + rebuilt iOS shaderc with the SPIRV-Tools API (26.4 not confirmed)" \
+            --notes "TEST build of this fork, built on the macos-15-intel hosted runner image with Xcode 26.2. Two changes on top of the previous test build: the launcher ships an iOS build of libjnidispatch inside the app and points JNA at it; and this build replaces the bundled iOS libshaderc.dylib with one built from LWJGL 3.4.3 that exports the SPIRV-Tools entry points (spvSoftwareVersionString and the rest), which Minecraft 26.4 needs in its SPIR-V pipeline validator and which the old bundled dylib did not export. Minecraft 26.4 launching is NOT confirmed: treat this as a test build. Versions that ran before are unchanged." \
             artifacts/org.angelauramc.amethyst-*-ios.ipa \
             artifacts/org.angelauramc.amethyst-*-ios-trollstore.tipa
