@@ -153,7 +153,7 @@ jobs:
           tag=amethyst-jna-fix
           gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$tag" \
-            --title "TEST build: JNA crash fix (Minecraft 26.4 not confirmed working)" \
-            --notes "Test build of this fork. The launcher now ships libjnidispatch.dylib inside the app and points JNA at it instead of unpacking it into a cache directory, which iOS refuses to load where the dyld validation bypass cannot run. This removes the Loading JNA crash. It does not make Minecraft 26.4 work: 26.4 also wants LWJGL 3.4.3-mojang for iOS, which does not exist yet. Versions that ran before are unchanged." \
+            --title "TEST build: JNA fix + LWJGL 3.4.3 jars (26.4 not confirmed)" \
+            --notes "Test build of this fork. Two changes: the launcher now ships an iOS build of libjnidispatch inside the app and points JNA at it, instead of letting JNA unpack a macOS copy into a cache directory that iOS refuses to load; and the launcher ships the LWJGL 3.4.3-mojang jars Minecraft 26.4 asks for, running on the fork\u0027s existing iOS natives. Minecraft 26.4 launching is NOT confirmed: treat this as a test build. Versions that ran before are unchanged." \
             artifacts/org.angelauramc.amethyst-*-ios.ipa \
             artifacts/org.angelauramc.amethyst-*-ios-trollstore.tipa
