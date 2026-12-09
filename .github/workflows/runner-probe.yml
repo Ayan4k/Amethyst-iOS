@@ -1,0 +1,22 @@
+name: Runner label probe
+
+on:
+  push:
+    branches: [lwjgl343-ios]
+    paths:
+      - '.github/workflows/runner-probe.yml'
+  workflow_dispatch:
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15, macos-14, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Report what we got
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version || true
