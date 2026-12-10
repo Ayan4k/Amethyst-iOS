@@ -8,6 +8,7 @@
 #import "LauncherPreferencesViewController.h"
 #import "LauncherPrefContCfgViewController.h"
 #import "LauncherPrefManageJREViewController.h"
+#import "LauncherPrefJITViewController.h"
 #import "UIKit+hook.h"
 
 #import "config.h"
@@ -59,6 +60,13 @@
             @{@"icon": @"cube"},
             @{@"key": @"curseforge_api_key", @"icon": @"key", @"type": self.typeButton,
               @"enableCondition": whenNotInGame, @"action": ^void(){ [self editCurseForgeKey]; }},
+            @{@"key": @"jit_setup",
+              @"icon": @"bolt",
+              @"type": self.typeChildPane,
+              @"canDismissWithSwipe": @YES,
+              @"enableCondition": whenNotInGame,
+              @"class": LauncherPrefJITViewController.class
+            },
             @{@"key": @"check_sha",
               @"hasDetail": @YES,
               @"icon": @"lock.shield",

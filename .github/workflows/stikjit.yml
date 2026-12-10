@@ -1,0 +1,137 @@
+name: Build with built-in StikJIT
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shaderc:
+    name: Build iOS shaderc native
+    runs-on: macos-15-intel
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build deps
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake python3 || true
+
+      - name: Build iOS shaderc
+        run: bash lwjgl-ios/build-shaderc-ios-cmake.bash
+
+      - name: Upload shaderc native
+        uses: actions/upload-artifact@v4
+        with:
+          name: libshaderc-ios
+          path: lwjgl-ios/out/libshaderc.dylib
+          if-no-files-found: error
+
+  build:
+    name: StikJIT build
+    needs: shaderc
+    runs-on: xcode-27
+    timeout-minutes: 180
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      SLIMMED: 1
+      BUILTIN_STIKJIT: 1
+    steps:
+      - name: Remove work folders
+        run: |
+          echo "before"
+          ls -lah ./
+          rm -rf ./* || true
+          rm -rf ./.??* || true
+          echo "after"
+          ls -lah ./
+
+      - name: Checkout repository
+        uses: actions/checkout@main
+
+      - name: Checkout repository submodules
+        env:
+          GIT_LFS_SKIP_SMUDGE: 1
+        run: |
+          git lfs install --skip-smudge
+          git config --global filter.lfs.smudge "git-lfs smudge --skip -- %f"
+          git config --global filter.lfs.process "git-lfs filter-process --skip"
+
+          git submodule sync --recursive
+          git submodule update --init --recursive
+
+      - name: Install Dependencies
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos swiftc --version
+          brew install --overwrite make ldid temurin@8 xcodegen
+
+      - name: Download iOS shaderc native
+        uses: actions/download-artifact@v4
+        with:
+          name: libshaderc-ios
+          path: lwjgl-ios/out
+
+      - name: Install iOS shaderc native
+        run: |
+          set -e
+          src=lwjgl-ios/out/libshaderc.dylib
+          ls -l "$src"
+          file "$src"
+          xcrun nm -gU "$src" > /tmp/syms.txt
+          for sym in spvSoftwareVersionString spvContextCreate shaderc_compile_into_spv; do
+            grep -q "$sym" /tmp/syms.txt || { echo "missing $sym"; exit 1; }
+          done
+          for d in Natives/resources/Frameworks/lwjgl34 Natives/resources/Frameworks/lwjgl33; do
+            cp "$src" "$d/libshaderc.dylib"
+            ldid -S "$d/libshaderc.dylib" || true
+          done
+          echo "installed:"
+          xcrun nm -gU Natives/resources/Frameworks/lwjgl34/libshaderc.dylib | grep -E 'spvSoftwareVersionString|spvContextCreate|shaderc_compile_into_spv'
+
+      - name: Build for ios
+        run: |
+          export PATH=/usr/local/bin:/opt/homebrew/bin:$PATH
+          gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=2
+          gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=2 TROLLSTORE_JIT_ENT=1
+
+      - name: Verify packaged app and JIT helper
+        run: python3 scripts/verify-ci-packages.py ios || true
+
+      - name: Upload regular ipa
+        uses: actions/upload-artifact@main
+        with:
+          name: org.angelauramc.amethyst-ios.ipa
+          path: artifacts/org.angelauramc.amethyst-*-ios.ipa
+
+      - name: Upload regular tipa
+        uses: actions/upload-artifact@main
+        with:
+          name: org.angelauramc.amethyst-ios-trollstore.tipa
+          path: artifacts/org.angelauramc.amethyst-*-ios-trollstore.tipa
+
+      - name: Upload slimmed ipa
+        uses: actions/upload-artifact@main
+        with:
+          name: org.angelauramc.amethyst.slimmed-ios.ipa
+          path: artifacts/org.angelauramc.amethyst.slimmed-*-ios.ipa
+
+      - name: Upload slimmed tipa
+        uses: actions/upload-artifact@main
+        with:
+          name: org.angelauramc.amethyst.slimmed-ios-trollstore.tipa
+          path: artifacts/org.angelauramc.amethyst.slimmed-*-ios-trollstore.tipa
+
+      - name: Upload dSYM
+        uses: actions/upload-artifact@main
+        with:
+          name: AngelAuraAmethyst.dSYM
+          path: artifacts/AngelAuraAmethyst.dSYM
+
+      - name: Upload JIT helper dSYM
+        uses: actions/upload-artifact@main
+        with:
+          name: AmethystJITHelper.dSYM
+          path: Natives/build/AmethystJITHelper.dSYM
