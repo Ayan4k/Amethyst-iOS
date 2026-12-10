@@ -83,6 +83,18 @@ case "$mode" in
         # Keep the framework in the host's Frameworks directory, where
         # SideStore and AltStore discover it for re-signing.
         cp -R "$framework" "$app/Frameworks/"
+        # The xcarchive names the framework /Library/Frameworks/StikJIT.framework/StikJIT.
+        # That is an absolute path that exists nowhere inside an app bundle, so the
+        # helper could not load it (inside LiveContainer the extension died with
+        # "Library not loaded: /Library/Frameworks/StikJIT.framework/StikJIT").
+        # Point the framework and the helper at @rpath instead.
+        install_name_tool -id @rpath/StikJIT.framework/StikJIT "$app/Frameworks/StikJIT.framework/StikJIT"
+        install_name_tool -change /Library/Frameworks/StikJIT.framework/StikJIT \
+            @rpath/StikJIT.framework/StikJIT "$app/PlugIns/AmethystJITHelper.appex/AmethystJITHelper"
+        # When LiveContainer runs the helper it dlopens it inside LiveProcess, so
+        # @executable_path is the host binary. @loader_path is the helper itself.
+        install_name_tool -add_rpath @loader_path/../../Frameworks \
+            "$app/PlugIns/AmethystJITHelper.appex/AmethystJITHelper" 2>/dev/null || true
         xcrun swift-stdlib-tool --copy --platform iphoneos \
             --scan-executable "$app/PlugIns/AmethystJITHelper.appex/AmethystJITHelper" \
             --scan-folder "$app/Frameworks/StikJIT.framework" \

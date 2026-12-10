@@ -321,9 +321,9 @@
 "jit.error.device" = "内置 StikJIT 需要实体 iPhone 或 iPad。";
 "jit.error.os" = "内置 StikJIT 需要 iOS 17.4 或更高版本，请在此设备上选择外部 JIT 方式。";
 "jit.error.helper" = "JIT 辅助扩展缺失或无法启动。请重新安装包含 AmethystJITHelper.appex 的构建，并在 SideStore 提示时保留应用扩展。";
-"jit.error.lc.helper_off" = "LiveContainer 中未为 Amethyst 开启“Helper Process Support”，JIT 辅助扩展无法启动。请在 LiveContainer 中打开 Amethyst 的设置并开启该选项后重试。";
-"jit.error.lc.no_jit" = "LiveContainer 本身未以 JIT 启动，辅助扩展的附加未生效。请通过 JIT 启用工具启动 LiveContainer，或在 LiveContainer 中为 Amethyst 开启“Launch with JIT”后重试。";
-"jit.livecontainer.note" = "在 LiveContainer 中使用内置 StikJIT，需要在 LiveContainer 中为 Amethyst 开启“Helper Process Support”，且 LiveContainer 自身需要具备 JIT：可为 Amethyst 开启“Launch with JIT”，或通过 JIT 启用工具启动 LiveContainer。缺少任一项时，启用过程会提示缺少哪一项。";
+"jit.error.lc.helper_failed" = "LiveContainer 无法启动 Amethyst 的 JIT 辅助扩展。请确认已在 LiveContainer 中为 Amethyst 开启“Helper Process Support”后重试；若已开启，LiveContainer 的错误信息会说明扩展加载失败的原因。";
+"jit.error.lc.no_jit" = "辅助扩展已运行，但 LiveContainer 仍没有 JIT。请通过 JIT 启用工具启动 LiveContainer，或在 LiveContainer 中为 Amethyst 开启“Launch with JIT”后重试。";
+"jit.livecontainer.note" = "在 LiveContainer 中使用内置 StikJIT，需要在 LiveContainer 中为 Amethyst 开启“Helper Process Support”，且 LiveContainer 自身需要具备 JIT：可为 Amethyst 开启“Launch with JIT”，或通过 JIT 启用工具启动 LiveContainer。若辅助扩展无法启动，LiveContainer 会说明原因。";
 "jit.error.busy" = "已有 JIT 辅助操作正在运行。";
 "jit.error.pairing_format" = "请选择本机的远程配对 plist 文件，需要包含 public_key、private_key 和 identifier 字段。USB 或 SideStore 配对文件不能直接作为远程配对文件使用。";
 "jit.error.pairing_missing" = "请先在“设置 → JIT 设置”中进行本机配对或导入本机的远程配对文件。";

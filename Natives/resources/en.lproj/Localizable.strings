@@ -522,9 +522,9 @@
 "jit.error.device" = "Built-in StikJIT requires a physical iPhone or iPad.";
 "jit.error.os" = "Built-in StikJIT requires iOS 17.4 or later. Select an external JIT method on this device.";
 "jit.error.helper" = "The JIT helper is missing or could not start. Reinstall a build containing AmethystJITHelper.appex and keep app extensions when SideStore asks.";
-"jit.error.lc.helper_off" = "LiveContainer's Helper Process Support is off for Amethyst, so the JIT helper cannot start. Open Amethyst's settings inside LiveContainer and turn on Helper Process Support, then try again.";
-"jit.error.lc.no_jit" = "LiveContainer itself was not launched with JIT, so the helper's attach did not take. Launch LiveContainer through your JIT enabler, or turn on Launch with JIT for Amethyst in LiveContainer, then try again.";
-"jit.livecontainer.note" = "Inside LiveContainer, built-in StikJIT needs Helper Process Support turned on for Amethyst, and LiveContainer itself needs JIT: turn on Launch with JIT for Amethyst, or start LiveContainer through your JIT enabler. If one of them is missing, enabling tells you which.";
+"jit.error.lc.helper_failed" = "LiveContainer could not start Amethyst's JIT helper. Check that Helper Process Support is on for Amethyst in LiveContainer, then try again; if it is already on, LiveContainer's own error message says why the helper failed to load.";
+"jit.error.lc.no_jit" = "The helper ran but LiveContainer still has no JIT. Launch LiveContainer through your JIT enabler, or turn on Launch with JIT for Amethyst, then try again.";
+"jit.livecontainer.note" = "Inside LiveContainer, built-in StikJIT needs Helper Process Support turned on for Amethyst, and LiveContainer itself needs JIT: turn on Launch with JIT for Amethyst, or start LiveContainer through your JIT enabler. If the helper cannot start, LiveContainer shows why.";
 "jit.error.busy" = "A JIT helper operation is already running.";
 "jit.error.pairing_format" = "Choose this device's remote pairing plist with public_key, private_key, and identifier fields. A USB/SideStore pairing file is not a remote pairing file.";
 "jit.error.pairing_missing" = "Pair this device or import its remote pairing file in Settings → JIT setup first.";

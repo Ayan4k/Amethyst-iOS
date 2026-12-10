@@ -103,9 +103,9 @@ static NSError *JITError(NSString *message) {
 }
 
 // Inside LiveContainer the two failure modes have different fixes, so name them.
-// Helper Process Support off: the guest's appex never starts.
+// The helper could not start. LiveContainer owns the reason, so do not claim one.
 static NSError *JITHelperStartError(void) {
-    return JITError(localize(BuiltinJIT.isRunningInLiveContainer ? @"jit.error.lc.helper_off" : @"jit.error.helper", nil));
+    return JITError(localize(BuiltinJIT.isRunningInLiveContainer ? @"jit.error.lc.helper_failed" : @"jit.error.helper", nil));
 }
 
 // The helper ran but the process still has no JIT: LiveContainer itself was not
