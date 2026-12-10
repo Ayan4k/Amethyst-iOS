@@ -60,10 +60,10 @@ jobs:
         run: |
           set -euo pipefail
           case "$(uname -m)" in
-            arm64) ldid_name=ldid_macosx_arm64; jdk_arch=aarch64 ;;
-            *) ldid_name=ldid_macosx_x86_64; jdk_arch=x64 ;;
+            arm64) ldid_name=ldid_macosx_arm64 ;;
+            *) ldid_name=ldid_macosx_x86_64 ;;
           esac
-          echo "host arch: $(uname -m), ldid: $ldid_name, jdk: $jdk_arch"
+          echo "host arch: $(uname -m), ldid: $ldid_name"
           TOOLS="$RUNNER_TEMP/tools"
           mkdir -p "$TOOLS/bin"
           xcodebuild -version
@@ -89,9 +89,10 @@ jobs:
             "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/$ldid_name"
           chmod +x "$TOOLS/bin/ldid"
 
-          # JDK 8 (Temurin) for the Java boot classpath, matching the host arch.
+          # JDK 8 (Temurin) for the Java boot classpath. Adoptium publishes no macOS arm64 build of
+          # Temurin 8, so this stays the x64 archive and runs under Rosetta on an arm64 host.
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/jdk8.tar.gz" \
-            "https://api.adoptium.net/v3/binary/latest/8/ga/mac/$jdk_arch/jdk/hotspot/normal/eclipse"
+            "https://api.adoptium.net/v3/binary/latest/8/ga/mac/x64/jdk/hotspot/normal/eclipse"
           mkdir -p "$TOOLS/jdk8"
           tar xzf "$RUNNER_TEMP/jdk8.tar.gz" -C "$TOOLS/jdk8" --strip-components=1
           "$TOOLS/jdk8/Contents/Home/bin/javac" -version
