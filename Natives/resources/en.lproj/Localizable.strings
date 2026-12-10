@@ -432,8 +432,7 @@
 "content.title.shader" = "Shaderpacks";
 "content.provider" = "Download source";
 "content.search_placeholder" = "Search on %@";
-"content.curseforge.pending" = "CurseForge pending configuration";
-"content.curseforge.unconfigured" = "CurseForge will be available once its API key is configured. You can use Modrinth in the meantime.";
+"content.curseforge.pending" = "CurseForge is not available right now.";
 "content.invalid_response" = "The service returned an invalid response. Please try again.";
 "content.section_unavailable" = "This section is not available from the selected source.";
 "content.categories.curseforge_help" = "Choose up to 10 categories from CurseForge.";
@@ -454,12 +453,6 @@
 "mods.category.cartoon" = "Cartoon";
 "mods.category.fantasy" = "Fantasy";
 "mods.category.semi-realistic" = "Semi-realistic";
-"preference.title.curseforge_api_key" = "CurseForge API key";
-"preference.description.curseforge_api_key" = "Enter your authorized CurseForge API key. It is stored in the device Keychain. CurseForge is disabled until a key is saved.";
-"content.curseforge.key_error" = "Could not save the API key in the Keychain.";
-"content.curseforge.key_present" = "Key saved · enter a replacement";
-"content.curseforge.key_placeholder" = "CurseForge API key";
-"content.curseforge.remove_key" = "Remove key";
 "mods.installed.tab" = "Installed";
 "mods.installed.search" = "Search installed mods";
 "mods.installed.actions" = "Manage selected profile";
