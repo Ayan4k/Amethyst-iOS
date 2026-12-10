@@ -132,8 +132,16 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
         NSString *key = IMID(provider, project);
         if (selected[key] && ![selected[key][@"id"] isEqual:entry[@"version"][@"id"]]) { if (error) *error = IMError(@"mods.installed.conflict", project); return nil; }
         NSDictionary *version = entry[@"version"];
-        if (!version[@"dependencies"]) { ModpackAPI *api = IMAPI(provider); version = [api versionForID:version[@"id"] projectID:project]; if (!version) { if (error) *error = api.lastError ?: IMError(@"mods.installed.unresolved", project); return nil; } }
-        if (![ModrinthSearchFilters versions:@[version] matchingFilters:filters].count) { if (error) *error = IMError(@"mods.installed.unresolved", project); return nil; }
+        // A stored entry can lack the fields the filters read; refetch it, but keep what we
+        // have if the lookup fails instead of failing the whole operation.
+        if (!version[@"dependencies"]) { ModpackAPI *api = IMAPI(provider); version = [api versionForID:version[@"id"] projectID:project] ?: version; }
+        // Files already on disk are not part of this operation. A leftover from another
+        // Minecraft version (a mod with no build for this profile yet) must not block
+        // installing something else for every project on every page.
+        if (![ModrinthSearchFilters versions:@[version] matchingFilters:filters].count) {
+            NSLog(@"[Mods] Leaving %@ %@ alone: no build for this profile", project, IMString(version[@"version_number"]));
+            continue;
+        }
         selected[key] = version; providers[key] = provider;
     }
     for (NSDictionary *request in requested) {

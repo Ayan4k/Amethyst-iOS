@@ -100,7 +100,9 @@ static NSNumber *CFLoader(NSDictionary *filters) {
     // Discover section IDs instead of embedding IDs that may change on CurseForge.
     static NSDictionary *classIDs;
     @synchronized (CurseForgeAPI.class) { if (classIDs[type]) return classIDs[type]; }
-    NSArray *classes = [self listFromResponse:[self getEndpoint:@"categories" params:@{@"gameId": @432, @"classesOnly": @YES}]];
+    // The mirror rejects a boolean query value that is not the literal "true"/"false"
+    // (AFNetworking serialises @YES as "1" and the request comes back 400).
+    NSArray *classes = [self listFromResponse:[self getEndpoint:@"categories" params:@{@"gameId": @432, @"classesOnly": @"true"}]];
     if (!classes) return nil;
     NSMutableDictionary *ids = [NSMutableDictionary new];
     NSDictionary *types = @{@"mc-mods": @"mod", @"mods": @"mod", @"texture-packs": @"resourcepack", @"resource-packs": @"resourcepack", @"shaders": @"shader", @"modpacks": @"modpack"};
