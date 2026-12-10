@@ -41,8 +41,12 @@ case "$mode" in
         (
             cd "$upstream"
             xcodegen generate
+            # Some XcodeGen builds leave the target on the macOS SDK, where
+            # generic/platform=iOS has no destination. Force the device SDK.
+            grep -m3 'SDKROOT' StikJIT.xcodeproj/project.pbxproj || true
+            xcodebuild -showdestinations -project StikJIT.xcodeproj -scheme StikJIT 2>&1 | head -8 || true
             xcodebuild -quiet archive -project StikJIT.xcodeproj -scheme StikJIT \
-                -configuration Release -destination 'generic/platform=iOS' \
+                -configuration Release -sdk iphoneos \
                 -archivePath "$work_dir/StikJIT" \
                 SKIP_INSTALL=NO BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
                 CODE_SIGNING_ALLOWED=NO APPLICATION_EXTENSION_API_ONLY=YES
