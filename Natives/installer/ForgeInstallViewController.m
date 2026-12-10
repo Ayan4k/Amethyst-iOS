@@ -660,11 +660,7 @@
     }
     
     NSString *mcVersion = self.versionList[section];
-    if ([mcVersion hasPrefix:@"1."]) {
-        headerView.titleLabel.text = [NSString stringWithFormat:@"Minecraft %@", mcVersion];
-    } else {
-        headerView.titleLabel.text = mcVersion;
-    }
+    headerView.titleLabel.text = [NSString stringWithFormat:@"Minecraft %@", mcVersion];
     
     if (section < self.visibilityList.count) {
         headerView.isExpanded = self.visibilityList[section].boolValue;
@@ -990,6 +986,12 @@
 
             NSArray *pa = [va componentsSeparatedByString:@"."];
             NSArray *pb = [vb componentsSeparatedByString:@"."];
+            // Compare every component, major first. Minecraft ids used to be 1.x.y and are now
+            // 26.x, so comparing only the minor component buried 26.4 down among the 1.4.x
+            // sections and left the newest version off the top of the list.
+            NSInteger aMajor = pa.count > 0 ? [pa[0] integerValue] : 0;
+            NSInteger bMajor = pb.count > 0 ? [pb[0] integerValue] : 0;
+            if (aMajor != bMajor) return aMajor < bMajor ? NSOrderedDescending : NSOrderedAscending;
             NSInteger aMinor = pa.count > 1 ? [pa[1] integerValue] : 0;
             NSInteger bMinor = pb.count > 1 ? [pb[1] integerValue] : 0;
             if (aMinor != bMinor) return aMinor < bMinor ? NSOrderedDescending : NSOrderedAscending;
