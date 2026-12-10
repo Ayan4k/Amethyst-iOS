@@ -38,6 +38,10 @@ jobs:
             platform_name: ios
 
     runs-on: macos-15-intel
+    env:
+      # The intel line builds without the JIT helper; StikJIT needs Xcode 27.1
+      # and builds from .github/workflows/stikjit.yml.
+      BUILTIN_STIKJIT: 0
     steps:
       - name: Remove work folders
         run: |

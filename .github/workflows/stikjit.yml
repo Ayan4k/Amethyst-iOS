@@ -2,6 +2,10 @@ name: Build with built-in StikJIT
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - stikjit-3.0
+      - stikjit-ci
 
 permissions:
   contents: read
