@@ -41,6 +41,28 @@ static NSDictionary *MIIdentity(NSDictionary *version, NSString *projectID) {
     return identity;
 }
 
+// A CurseForge file carries one URL, and for files the author will not let the API hand
+// out, the app builds the CDN path itself and keeps every host as a candidate. The file
+// only lives on one of them, so a 403/404 means "try the next one", not "give up".
+static NSArray<NSString *> *MICandidateURLs(NSDictionary *file) {
+    NSMutableArray *values = [NSMutableArray new];
+    id single = file[@"url"];
+    if ([single isKindOfClass:NSString.class] && [single length]) [values addObject:single];
+    id list = file[@"urls"];
+    if ([list isKindOfClass:NSArray.class]) for (id value in list) if ([value isKindOfClass:NSString.class] && [value length] && ![values containsObject:value]) [values addObject:value];
+    NSMutableArray *https = [NSMutableArray new];
+    for (NSString *value in values) {
+        NSURL *url = [NSURL URLWithString:value];
+        if ([url.scheme.lowercaseString isEqual:@"https"] && url.host.length) [https addObject:value];
+    }
+    return https;
+}
+static BOOL MIMissingFileStatus(NSURLResponse *response) {
+    if (![response isKindOfClass:NSHTTPURLResponse.class]) return NO;
+    NSInteger status = ((NSHTTPURLResponse *)response).statusCode;
+    return status == 403 || status == 404;
+}
+
 @interface ModrinthModInstallation ()
 @property(nonatomic) NSString *modsDirectory, *projectID;
 @property(nonatomic) NSArray<NSDictionary *> *installedVersions;
@@ -247,9 +269,9 @@ static NSDictionary *MIIdentity(NSDictionary *version, NSString *projectID) {
     NSDictionary *file = [self.class fileForVersion:version extension:self.fileExtension];
     NSDictionary *hashes = [file[@"hashes"] isKindOfClass:NSDictionary.class] ? file[@"hashes"] : @{};
     NSString *hash = hashes[@"sha1"];
-    NSURL *url = [NSURL URLWithString:[file[@"url"] isKindOfClass:NSString.class] ? file[@"url"] : @""];
+    NSArray<NSString *> *candidates = file ? MICandidateURLs(file) : @[];
     NSCharacterSet *hex = [NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"];
-    if ([version[@"downloadUnavailable"] boolValue] || !file || ![url.scheme.lowercaseString isEqual:@"https"] || !url.host.length || ![hash isKindOfClass:NSString.class] || hash.length != 40 || [hash rangeOfCharacterFromSet:hex.invertedSet].location != NSNotFound || ![file[@"size"] isKindOfClass:NSNumber.class] || [file[@"size"] longLongValue] <= 0 || ![version[@"id"] isKindOfClass:NSString.class] || ![version[@"id"] length] || ([version[@"project_id"] isKindOfClass:NSString.class] && ![version[@"project_id"] isEqual:self.projectID])) {
+    if ([version[@"downloadUnavailable"] boolValue] || !file || !candidates.count || ![hash isKindOfClass:NSString.class] || hash.length != 40 || [hash rangeOfCharacterFromSet:hex.invertedSet].location != NSNotFound || ![file[@"size"] isKindOfClass:NSNumber.class] || [file[@"size"] longLongValue] <= 0 || ![version[@"id"] isKindOfClass:NSString.class] || ![version[@"id"] length] || ([version[@"project_id"] isKindOfClass:NSString.class] && ![version[@"project_id"] isEqual:self.projectID])) {
         self.error = MIError(@"content.download.unavailable"); [self changed]; return;
     }
     self.error = nil;
@@ -260,22 +282,36 @@ static NSDictionary *MIIdentity(NSDictionary *version, NSString *projectID) {
     activeInstallation = self;
     [NSNotificationCenter.defaultCenter postNotificationName:ModrinthModInstallStateDidChangeNotification object:self];
     [self changed];
-    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
-    [request setValue:@"AngelAuraAmethyst/1.0 (https://github.com/AngelAuraMC/Amethyst-iOS)" forHTTPHeaderField:@"User-Agent"];
-    self.task = [self.manager dataTaskWithRequest:request uploadProgress:nil downloadProgress:^(NSProgress *progress) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (!self.busy || self.verifying) return;
-            self.progress.completedUnitCount = MIN(progress.completedUnitCount, self.progress.totalUnitCount);
+    __block void (^attempt)(NSUInteger);
+    attempt = ^(NSUInteger index) {
+        NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:candidates[index]]];
+        [request setValue:@"AngelAuraAmethyst/1.0 (https://github.com/AngelAuraMC/Amethyst-iOS)" forHTTPHeaderField:@"User-Agent"];
+        self.task = [self.manager dataTaskWithRequest:request uploadProgress:nil downloadProgress:^(NSProgress *progress) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (!self.busy || self.verifying) return;
+                self.progress.completedUnitCount = MIN(progress.completedUnitCount, self.progress.totalUnitCount);
+                [self changed];
+            });
+        } completionHandler:^(NSURLResponse *response, id object, NSError *downloadError) {
+            BOOL cancelled = self.progress.cancelled, missing = MIMissingFileStatus(response);
+            // the file only lives on one CDN host, so a 403/404 or a dropped connection
+            // means this candidate is the wrong host, not that the file is gone
+            if (!cancelled && (missing || downloadError) && index + 1 < candidates.count) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (!self.busy || self.verifying) return;
+                    self.progress.completedUnitCount = 0;
+                    attempt(index + 1);
+                });
+                return;
+            }
+            self.verifying = YES;
             [self changed];
-        });
-    } completionHandler:^(NSURLResponse *response, id object, NSError *downloadError) {
-        self.verifying = YES;
-        [self changed];
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             NSError *error = downloadError;
             NSData *data = [object isKindOfClass:NSData.class] ? object : nil;
-            if (self.progress.cancelled) error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil];
-            if (!error && (data.length != [file[@"size"] unsignedLongLongValue] || ![MIHash(data) isEqual:hash.lowercaseString])) error = MIError(@"mods.install.hash_error");
+            if (cancelled) error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil];
+            else if (missing) error = MIError(@"content.download.unavailable");
+            else if (!error && (data.length != [file[@"size"] unsignedLongLongValue] || ![MIHash(data) isEqual:hash.lowercaseString])) error = MIError(@"mods.install.hash_error");
             if (!error) [self commitData:data file:file error:&error];
             dispatch_async(dispatch_get_main_queue(), ^{
                 self.busy = NO;
@@ -294,9 +330,11 @@ static NSDictionary *MIIdentity(NSDictionary *version, NSString *projectID) {
                 [NSNotificationCenter.defaultCenter postNotificationName:ModrinthModInstallStateDidChangeNotification object:self];
                 [self changed];
             });
-        });
-    }];
-    [self.task resume];
+            });
+        }];
+        [self.task resume];
+    };
+    attempt(0);
 }
 - (void)installVersion:(NSDictionary *)version resolvingDependenciesWithFilters:(NSDictionary *)filters {
     if (![self.fileExtension isEqual:@"jar"]) { [self installVersion:version]; return; }
@@ -348,9 +386,9 @@ static NSDictionary *MIIdentity(NSDictionary *version, NSString *projectID) {
     }
     NSDictionary *item = self.dependencyPlan[self.dependencyIndex], *version = item[@"version"];
     NSDictionary *file = [self.class jarFileForVersion:version]; NSString *hash = file[@"hashes"][@"sha1"];
-    NSURL *url = [NSURL URLWithString:[file[@"url"] isKindOfClass:NSString.class] ? file[@"url"] : @""];
+    NSArray<NSString *> *candidates = file ? MICandidateURLs(file) : @[];
     NSCharacterSet *hex = [NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"];
-    if (!file || [version[@"downloadUnavailable"] boolValue] || ![url.scheme.lowercaseString isEqual:@"https"] || !url.host.length || ![hash isKindOfClass:NSString.class] || hash.length != 40 || [hash rangeOfCharacterFromSet:hex.invertedSet].location != NSNotFound || [file[@"size"] longLongValue] <= 0) { [self finishDependencyOperation:MIError(@"content.download.unavailable")]; return; }
+    if (!file || [version[@"downloadUnavailable"] boolValue] || !candidates.count || ![hash isKindOfClass:NSString.class] || hash.length != 40 || [hash rangeOfCharacterFromSet:hex.invertedSet].location != NSNotFound || [file[@"size"] longLongValue] <= 0) { [self finishDependencyOperation:MIError(@"content.download.unavailable")]; return; }
     // Reactivating a verified local file needs no download. It still participates in the batch journal.
     for (NSDictionary *entry in item[@"previous"]) if ([entry[@"sha1"] isEqual:hash.lowercaseString]) {
         NSData *data = [NSData dataWithContentsOfFile:[self.modsDirectory stringByAppendingPathComponent:entry[@"filename"]] options:NSDataReadingMappedIfSafe error:nil];
@@ -363,15 +401,27 @@ static NSDictionary *MIIdentity(NSDictionary *version, NSString *projectID) {
     }
     self.installingVersion = version; [self changed];
     int64_t completed = self.progress.completedUnitCount;
-    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    __block void (^attempt)(NSUInteger);
+    attempt = ^(NSUInteger index) {
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:candidates[index]]];
     [request setValue:@"AngelAuraAmethyst/1.0 (https://github.com/AngelAuraMC/Amethyst-iOS)" forHTTPHeaderField:@"User-Agent"];
     self.task = [self.manager dataTaskWithRequest:request uploadProgress:nil downloadProgress:^(NSProgress *progress) {
         dispatch_async(dispatch_get_main_queue(), ^{ if (self.busy && !self.verifying) { self.progress.completedUnitCount = completed + MIN(progress.completedUnitCount, [file[@"size"] longLongValue]); [self changed]; } });
     } completionHandler:^(NSURLResponse *response, id object, NSError *downloadError) {
         NSData *data = [object isKindOfClass:NSData.class] ? object : nil;
+        BOOL missing = MIMissingFileStatus(response);
+        if (!self.progress.cancelled && (missing || downloadError) && index + 1 < candidates.count) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (!self.busy || self.verifying) return;
+                self.progress.completedUnitCount = completed;
+                attempt(index + 1);
+            });
+            return;
+        }
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             NSError *error = downloadError;
-            if (!error && (data.length != [file[@"size"] unsignedLongLongValue] || ![MIHash(data) isEqual:hash.lowercaseString])) error = MIError(@"mods.install.hash_error");
+            if (!error && missing) error = MIError(@"content.download.unavailable");
+            else if (!error && (data.length != [file[@"size"] unsignedLongLongValue] || ![MIHash(data) isEqual:hash.lowercaseString])) error = MIError(@"mods.install.hash_error");
             NSString *path = [self.dependencyStage stringByAppendingPathComponent:hash];
             if (!error) [data writeToFile:path options:NSDataWritingAtomic error:&error];
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -382,6 +432,8 @@ static NSDictionary *MIIdentity(NSDictionary *version, NSString *projectID) {
         });
     }];
     [self.task resume];
+    };
+    attempt(0);
 }
 - (void)finishDependencyOperation:(NSError *)error {
     self.busy = NO; self.checking = NO; self.verifying = NO; self.task = nil; self.error = error;

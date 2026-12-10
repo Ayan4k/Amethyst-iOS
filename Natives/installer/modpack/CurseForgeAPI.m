@@ -32,6 +32,23 @@ static NSString *CFMirrorDownloadURL(NSString *value) {
     }
     return value;
 }
+// CurseForge withholds downloadUrl when the author turned off third-party distribution,
+// but the file itself still sits on the Forge CDN at a path built from the file id and the
+// file name: files/<id / 1000>/<id % 1000>/<fileName>. The file only lives on one host, so
+// the rest are kept as fallbacks rather than assumed dead.
+static NSArray<NSString *> *CFCDNURLs(NSNumber *fileID, NSString *fileName) {
+    if (![fileID isKindOfClass:NSNumber.class] || !fileName.length) return @[];
+    long long identifier = fileID.longLongValue;
+    if (identifier <= 0) return @[];
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"];
+    NSString *encoded = [fileName stringByAddingPercentEncodingWithAllowedCharacters:allowed] ?: fileName;
+    NSString *path = [NSString stringWithFormat:@"files/%lld/%lld/%@", identifier / 1000, identifier % 1000, encoded];
+    NSMutableArray *urls = [NSMutableArray new];
+    for (NSString *host in @[@"mediafilez.forgecdn.net", @"media.forgecdn.net", @"edge.forgecdn.net"]) {
+        [urls addObject:[NSString stringWithFormat:@"https://%@/%@", host, path]];
+    }
+    return urls;
+}
 static NSNumber *CFLoader(NSDictionary *filters) {
     if (![[ModrinthSearchFilters contentTypeForFilters:filters] isEqual:@"mod"]) return nil;
     return @{@"forge": @1, @"liteloader": @3, @"fabric": @4, @"quilt": @5, @"neoforge": @6}[filters[@"loader"] ?: @""];
@@ -192,10 +209,19 @@ static NSNumber *CFLoader(NSDictionary *filters) {
         if ([@[@"forge", @"fabric", @"quilt", @"neoforge", @"liteloader"] containsObject:[game lowercaseString]]) [loaders addObject:[game lowercaseString]];
         else [versions addObject:game];
     }
-    NSDictionary *download = @{@"filename": CFString(file[@"fileName"]), @"url": CFMirrorDownloadURL(CFString(file[@"downloadUrl"])), @"size": [file[@"fileLength"] isKindOfClass:NSNumber.class] ? file[@"fileLength"] : @0, @"hashes": @{@"sha1": sha1}, @"primary": @YES};
+    // An empty downloadUrl means the author turned off third-party distribution, not that
+    // the file is gone: the CDN path is derivable from the id and the file name, so keep it
+    // downloadable and let the installer walk the candidate hosts.
+    NSString *downloadURL = CFString(file[@"downloadUrl"]);
+    NSMutableArray<NSString *> *urls = [NSMutableArray new];
+    if (downloadURL.length) [urls addObject:CFMirrorDownloadURL(downloadURL)];
+    for (NSString *candidate in CFCDNURLs(file[@"id"], CFString(file[@"fileName"]))) {
+        if (![urls containsObject:candidate]) [urls addObject:candidate];
+    }
+    NSDictionary *download = @{@"filename": CFString(file[@"fileName"]), @"url": (urls.firstObject ?: @""), @"urls": urls, @"size": [file[@"fileLength"] isKindOfClass:NSNumber.class] ? file[@"fileLength"] : @0, @"hashes": @{@"sha1": sha1}, @"primary": @YES};
     // isEarlyAccessContent is null for ordinary files on the mirror, which is what crashed
     // the versions screen: [NSNull boolValue] is an unrecognized selector.
-    BOOL available = CFBool(file[@"isAvailable"]) && !CFBool(file[@"isServerPack"]) && !CFBool(file[@"isEarlyAccessContent"]) && CFString(file[@"downloadUrl"]).length;
+    BOOL available = CFBool(file[@"isAvailable"]) && !CFBool(file[@"isServerPack"]) && !CFBool(file[@"isEarlyAccessContent"]) && urls.count > 0;
     NSMutableArray *dependencies = [NSMutableArray new];
     for (id dep in [file[@"dependencies"] isKindOfClass:NSArray.class] ? file[@"dependencies"] : @[]) {
         if (![dep isKindOfClass:NSDictionary.class]) continue;
