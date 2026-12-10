@@ -26,6 +26,16 @@ LWJGL_SUBS  := $(foreach p,$(LWJGL_PAIRS),$(word 2,$(subst :, ,$(p))))
 JNA_VERSION ?= 5.19.1-mojang
 JNA_JAR_URL ?= https://libraries.minecraft.net/net/java/dev/jna/jna/$(JNA_VERSION)/jna-$(JNA_VERSION).jar
 
+# Native libraries that Distant Horizons shades and unpacks into tmp at runtime (zstd, sqlite, lz4).
+# iOS refuses to dlopen anything from there, so the app ships iOS builds of all three and
+# JavaLauncher.m points each loader at the bundled copy. Keep DH_VERSION in step with the DH jar the
+# players use: the zstd file name carries its version.
+DH_VERSION ?= 3.4.1-26.4
+DH_JAR_URL ?= https://cdn.modrinth.com/data/uCdwusMi/versions/6z84fgxm/DistantHorizons-$(DH_VERSION)-fabric-neoforge.jar
+ZSTD_JNI_LIB ?= libzstd-jni_dh-1.6.0-1.dylib
+DH_SQLITE_LIB ?= libsqlitejdbc.dylib
+DH_LZ4_LIB ?= liblz4-java.dylib
+
 # LWJGL jars the fork ships for 3.4.3. Mojang publishes the same version the game asks for; the iOS
 # natives stay the ones under Frameworks/lwjgl34, so only the Java side is swapped.
 LWJGL343_VERSION ?= 3.4.3-mojang
@@ -463,7 +473,24 @@ dep_jna:
 	rm -rf $(WORKINGDIR)/jna
 	echo '[Amethyst v$(VERSION)] dep_jna - end'
 
-payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan dep_jna java jre assets
+dep_dh:
+	echo '[Amethyst v$(VERSION)] dep_dh - start'
+	mkdir -p $(WORKINGDIR)/dh
+	cd $(WORKINGDIR)/dh && curl -fsSL -o dh.jar '$(DH_JAR_URL)' || exit 1
+	cd $(WORKINGDIR)/dh && unzip -o -q dh.jar 'darwin/aarch64/$(ZSTD_JNI_LIB)' || exit 1
+	cd $(WORKINGDIR)/dh && unzip -o -q dh.jar 'dh_sqlite/native/Mac/aarch64/libsqlitejdbc.dylib' || exit 1
+	cd $(WORKINGDIR)/dh && unzip -o -q dh.jar 'DistantHorizons/libraries/jpountz/util/darwin/aarch64/liblz4-java.dylib' || exit 1
+	cp $(WORKINGDIR)/dh/darwin/aarch64/$(ZSTD_JNI_LIB) $(WORKINGDIR)/$(ZSTD_JNI_LIB) || exit 1
+	cp $(WORKINGDIR)/dh/dh_sqlite/native/Mac/aarch64/libsqlitejdbc.dylib $(WORKINGDIR)/$(DH_SQLITE_LIB) || exit 1
+	cp $(WORKINGDIR)/dh/DistantHorizons/libraries/jpountz/util/darwin/aarch64/liblz4-java.dylib $(WORKINGDIR)/$(DH_LZ4_LIB) || exit 1
+	for f in $(ZSTD_JNI_LIB) $(DH_SQLITE_LIB) $(DH_LZ4_LIB); do \
+		install_name_tool -id "@rpath/$$f" $(WORKINGDIR)/$$f || exit 1; \
+		$(call METHOD_CHANGE_PLAT,2,$(WORKINGDIR)/$$f); \
+	done
+	rm -rf $(WORKINGDIR)/dh
+	echo '[Amethyst v$(VERSION)] dep_dh - end'
+
+payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan dep_jna dep_dh java jre assets
 	echo '[Amethyst v$(VERSION)] payload - start'
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs)
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs_caciocavallo)
