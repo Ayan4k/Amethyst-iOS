@@ -1,0 +1,177 @@
+name: Build with built-in StikJIT (macOS 27 arm64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - arm64-experiment
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: StikJIT build
+    runs-on: xcode-27
+    timeout-minutes: 240
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      SLIMMED: 1
+      BUILTIN_STIKJIT: 1
+    steps:
+      - name: Remove work folders
+        run: |
+          echo "before"
+          ls -lah ./
+          rm -rf ./* || true
+          rm -rf ./.??* || true
+          echo "after"
+          ls -lah ./
+
+      - name: Checkout repository
+        uses: actions/checkout@main
+
+      - name: Checkout repository submodules
+        env:
+          GIT_LFS_SKIP_SMUDGE: 1
+        run: |
+          git lfs install --skip-smudge
+          git config --global filter.lfs.smudge "git-lfs smudge --skip -- %f"
+          git config --global filter.lfs.process "git-lfs filter-process --skip"
+
+          git submodule sync --recursive
+          git submodule update --init --recursive
+
+      - name: Pick the installed Xcode
+        run: |
+          set -euo pipefail
+          echo "host: $(uname -m) $(sw_vers -productVersion)"
+          ls -d /Applications/Xcode*.app || true
+          if [ -d /Applications/Xcode_26.2.app ]; then
+            xcode=/Applications/Xcode_26.2.app
+          else
+            xcode="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          fi
+          echo "using $xcode"
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          xcodebuild -version
+
+      - name: Install toolchain without Homebrew
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            arm64) ldid_name=ldid_macosx_arm64; jdk_arch=aarch64 ;;
+            *) ldid_name=ldid_macosx_x86_64; jdk_arch=x64 ;;
+          esac
+          echo "host arch: $(uname -m), ldid: $ldid_name, jdk: $jdk_arch"
+          TOOLS="$RUNNER_TEMP/tools"
+          mkdir -p "$TOOLS/bin"
+          xcodebuild -version
+          xcrun --sdk iphoneos swiftc --version
+
+          # CMake 3.31 pinned: CMake 4 drops compatibility with these sources.
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/cmake.tar.gz" \
+            https://github.com/Kitware/CMake/releases/download/v3.31.10/cmake-3.31.10-macos-universal.tar.gz
+          # The macOS archive ships CMake.app; link its binaries onto PATH.
+          tar xzf "$RUNNER_TEMP/cmake.tar.gz" -C "$TOOLS" --strip-components=1
+          for b in cmake ctest cpack; do ln -sf "$TOOLS/CMake.app/Contents/bin/$b" "$TOOLS/bin/$b"; done
+          cmake_bin="$TOOLS/bin/cmake"
+
+          # XcodeGen: universal prebuilt release binary.
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+          cp "$RUNNER_TEMP/xcodegen/xcodegen/bin/xcodegen" "$TOOLS/bin/xcodegen"
+          chmod +x "$TOOLS/bin/xcodegen"
+
+          # ldid: prebuilt release binary for this host arch.
+          curl -fsSL --retry 3 -o "$TOOLS/bin/ldid" \
+            "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/$ldid_name"
+          chmod +x "$TOOLS/bin/ldid"
+
+          # JDK 8 (Temurin) for the Java boot classpath, matching the host arch.
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/jdk8.tar.gz" \
+            "https://api.adoptium.net/v3/binary/latest/8/ga/mac/$jdk_arch/jdk/hotspot/normal/eclipse"
+          mkdir -p "$TOOLS/jdk8"
+          tar xzf "$RUNNER_TEMP/jdk8.tar.gz" -C "$TOOLS/jdk8" --strip-components=1
+          "$TOOLS/jdk8/Contents/Home/bin/javac" -version
+
+          # GNU make: macOS ships BSD make only, so bootstrap from source.
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/make.tar.gz" https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz
+          tar xzf "$RUNNER_TEMP/make.tar.gz" -C "$RUNNER_TEMP"
+          ( cd "$RUNNER_TEMP/make-4.4.1" && ./configure --prefix="$TOOLS" >/dev/null && ./build.sh && cp make "$TOOLS/bin/make" )
+          chmod +x "$TOOLS/bin/make"
+
+          echo "$TOOLS/bin" >> "$GITHUB_PATH"
+          echo "BOOTJDK=$TOOLS/jdk8/Contents/Home/bin" >> "$GITHUB_ENV"
+          "$cmake_bin" --version
+          "$TOOLS/bin/xcodegen" --version
+          "$TOOLS/bin/make" --version | head -1
+          ldid -h 2>&1 | head -1 || true
+
+      - name: Build iOS shaderc
+        run: |
+          export PATH="$RUNNER_TEMP/tools/bin:/usr/local/bin:$PATH"
+          bash lwjgl-ios/build-shaderc-ios-cmake.bash
+
+      - name: Install iOS shaderc native
+        run: |
+          set -e
+          src=lwjgl-ios/out/libshaderc.dylib
+          ls -l "$src"
+          file "$src"
+          xcrun nm -gU "$src" > /tmp/syms.txt
+          for sym in spvSoftwareVersionString spvContextCreate shaderc_compile_into_spv; do
+            grep -q "$sym" /tmp/syms.txt || { echo "missing $sym"; exit 1; }
+          done
+          for d in Natives/resources/Frameworks/lwjgl34 Natives/resources/Frameworks/lwjgl33; do
+            cp "$src" "$d/libshaderc.dylib"
+            ldid -S "$d/libshaderc.dylib" || true
+          done
+          echo "installed:"
+          xcrun nm -gU Natives/resources/Frameworks/lwjgl34/libshaderc.dylib | grep -E 'spvSoftwareVersionString|spvContextCreate|shaderc_compile_into_spv'
+
+      - name: Build packages
+        run: |
+          export PATH="$RUNNER_TEMP/tools/bin:/usr/local/bin:$PATH"
+          make -j$(sysctl -n hw.ncpu) BOOTJDK="$BOOTJDK" dsym package PLATFORM=2
+          make -j$(sysctl -n hw.ncpu) BOOTJDK="$BOOTJDK" dsym package PLATFORM=2 TROLLSTORE_JIT_ENT=1
+
+      - name: Verify packaged app and JIT helper
+        run: python3 scripts/verify-ci-packages.py ios || true
+
+      - name: Upload regular ipa
+        uses: actions/upload-artifact@main
+        with:
+          name: org.angelauramc.amethyst-ios.ipa
+          path: artifacts/org.angelauramc.amethyst-*-ios.ipa
+
+      - name: Upload regular tipa
+        uses: actions/upload-artifact@main
+        with:
+          name: org.angelauramc.amethyst-ios-trollstore.tipa
+          path: artifacts/org.angelauramc.amethyst-*-ios-trollstore.tipa
+
+      - name: Upload slimmed ipa
+        uses: actions/upload-artifact@main
+        with:
+          name: org.angelauramc.amethyst.slimmed-ios.ipa
+          path: artifacts/org.angelauramc.amethyst.slimmed-*-ios.ipa
+
+      - name: Upload slimmed tipa
+        uses: actions/upload-artifact@main
+        with:
+          name: org.angelauramc.amethyst.slimmed-ios-trollstore.tipa
+          path: artifacts/org.angelauramc.amethyst.slimmed-*-ios-trollstore.tipa
+
+      - name: Upload dSYM
+        uses: actions/upload-artifact@main
+        with:
+          name: AngelAuraAmethyst.dSYM
+          path: artifacts/AngelAuraAmethyst.dSYM
+
+      - name: Upload JIT helper dSYM
+        uses: actions/upload-artifact@main
+        with:
+          name: AmethystJITHelper.dSYM
+          path: Natives/build/AmethystJITHelper.dSYM
