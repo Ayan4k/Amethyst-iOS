@@ -105,6 +105,21 @@ void osm_terminate() {
     // Nothing to do here
 }
 
+// frees a context made by osm_init_context, the sdl3 path is the only caller that tears one down
+void osm_destroy_context(osm_render_window_t *bundle) {
+    if (!bundle) return;
+
+    if (currentBundle == (basic_render_window_t *)bundle) {
+        osm_make_current(NULL); // frees the buffer and the color space, clears currentBundle
+        bundle->buffer = NULL;
+        bundle->color_space = NULL;
+    }
+    if (bundle->context) handle.OSMesaDestroyContext(bundle->context);
+    if (bundle->buffer) free(bundle->buffer);
+    if (bundle->color_space) CGColorSpaceRelease(bundle->color_space);
+    free(bundle);
+}
+
 void set_osm_bridge_tbl() {
     br_init = osm_init;
     br_init_context = (br_init_context_t) osm_init_context;

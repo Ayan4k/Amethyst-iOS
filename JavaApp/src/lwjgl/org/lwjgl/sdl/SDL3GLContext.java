@@ -80,11 +80,16 @@ final class SDL3GLContext {
         long egl;
         long config;
         long window;
+        boolean zink;
     }
 
     // ---------- switches ----------
 
     static boolean active() {
+        return zink() || mobilegl();
+    }
+
+    private static boolean mobilegl() {
         if (!SDL3Config.GL_MOBILEGL || eglFailed) {
             return false;
         }
@@ -98,11 +103,40 @@ final class SDL3GLContext {
         }
     }
 
+    private static boolean zinkChecked;
+    private static boolean zinkSelected;
+    private static boolean zinkFailed;
+
+    // libOSMesa renders through Mesa's zink driver, it has no EGL and no view of its own
+    static boolean zink() {
+        if (!zinkChecked) {
+            zinkChecked = true;
+            try {
+                String lib = System.getProperty("org.lwjgl.opengl.libname");
+                zinkSelected = lib != null && lib.toLowerCase().contains("osmesa");
+            } catch (Throwable t) {
+                zinkSelected = false;
+            }
+            if (zinkSelected) {
+                SDL3GL.once("zink", "the gl renderer is Zink, the context comes from libOSMesa instead of SDL");
+            }
+        }
+        return zinkSelected && !zinkFailed;
+    }
+
     // ---------- window creation ----------
 
-    // OPENGL windows become METAL ones, the metal layer is what MobileGL draws into
+    // OPENGL windows become METAL ones, the metal layer is what MobileGL draws into.
+    // Zink needs the opposite: a plain window, because SDL's own GL and metal views would cover the layer zink draws into.
     static long windowFlags(long flags) {
-        if ((flags & SDL_WINDOW_OPENGL) != 0L && active()) {
+        if ((flags & SDL_WINDOW_OPENGL) == 0L) {
+            return flags;
+        }
+        if (zink()) {
+            SDL3GL.once("window.zink", "window asked for SDL_WINDOW_OPENGL, creating it as a plain window for Zink");
+            return (flags & ~SDL_WINDOW_OPENGL) | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+        }
+        if (mobilegl()) {
             SDL3GL.once("window.flags", "window asked for SDL_WINDOW_OPENGL, creating it as SDL_WINDOW_METAL for MobileGL");
             return (flags & ~SDL_WINDOW_OPENGL) | SDL_WINDOW_METAL | SDL_WINDOW_HIGH_PIXEL_DENSITY;
         }
@@ -118,6 +152,16 @@ final class SDL3GLContext {
             boolean gl = SDLProperties.SDL_GetBooleanProperty(props, SDLVideo.SDL_PROP_WINDOW_CREATE_OPENGL_BOOLEAN, false)
                 || (flags & SDL_WINDOW_OPENGL) != 0L;
             if (!gl) {
+                return;
+            }
+            if (zink()) {
+                SDL3GL.once("window.props.zink", "window properties asked for opengl, creating it as a plain window for Zink");
+                SDLProperties.SDL_SetBooleanProperty(props, SDLVideo.SDL_PROP_WINDOW_CREATE_OPENGL_BOOLEAN, false);
+                SDLProperties.SDL_SetBooleanProperty(props, SDLVideo.SDL_PROP_WINDOW_CREATE_METAL_BOOLEAN, false);
+                SDLProperties.SDL_SetBooleanProperty(props, SDLVideo.SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
+                if (flags != 0L) {
+                    SDLProperties.SDL_SetNumberProperty(props, SDLVideo.SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, flags & ~SDL_WINDOW_OPENGL);
+                }
                 return;
             }
             SDL3GL.once("window.props", "window properties asked for opengl, creating it as metal for MobileGL");
@@ -332,6 +376,72 @@ final class SDL3GLContext {
 
     private static native void nativeSetDrawableSize(long layer, int w, int h);
 
+    private static native long nativeZinkCreate(long share);
+    private static native boolean nativeZinkMakeCurrent(long context);
+    private static native boolean nativeZinkSwap();
+    private static native void nativeZinkDestroy(long context);
+    private static native long nativeZinkProc(long name);
+    private static native boolean nativeZinkExtensionSupported(long name);
+    private static native String nativeZinkInfo();
+
+    // GL lookups have to come from libOSMesa, SDL only knows the EAGL context it made itself
+    static long zinkProc(long namePtr) {
+        if (namePtr == 0L || !zink()) {
+            return 0L;
+        }
+        try {
+            return nativeZinkProc(namePtr);
+        } catch (Throwable t) {
+            SDL3GL.once("zink.proc", "gl lookups through zink are off: " + t);
+            return 0L;
+        }
+    }
+
+    // null when this isn't zink, so the caller can fall back to SDL
+    static Boolean extensionSupported(long namePtr) {
+        if (namePtr == 0L || !zink()) {
+            return null;
+        }
+        try {
+            return nativeZinkExtensionSupported(namePtr) ? Boolean.TRUE : Boolean.FALSE;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    // SDL answers attributes for the context it created, zink's context is ours, so echo what the game asked for
+    static boolean getAttribute(int attribute, long out) {
+        if (out == 0L) {
+            return false;
+        }
+        int value = attribute >= 0 && attribute < attrs.length ? attrs[attribute] : -1;
+        if (value < 0) {
+            switch (attribute) {
+                case SDLVideo.SDL_GL_RED_SIZE:
+                case SDLVideo.SDL_GL_GREEN_SIZE:
+                case SDLVideo.SDL_GL_BLUE_SIZE:
+                    value = 8;
+                    break;
+                case SDLVideo.SDL_GL_ALPHA_SIZE:
+                    value = 8;
+                    break;
+                case SDLVideo.SDL_GL_DEPTH_SIZE:
+                    value = 24;
+                    break;
+                case SDLVideo.SDL_GL_STENCIL_SIZE:
+                    value = 8;
+                    break;
+                case SDLVideo.SDL_GL_DOUBLEBUFFER:
+                    value = 1;
+                    break;
+                default:
+                    return false;
+            }
+        }
+        MemoryUtil.memPutInt(out, value);
+        return true;
+    }
+
     private static void syncLayer(Win w) {
         if (layerSizingBroken) {
             return;
@@ -352,6 +462,9 @@ final class SDL3GLContext {
 
     static long createContext(long window) {
         synchronized (lock) {
+            if (zink()) {
+                return createZinkContext(window);
+            }
             if (!ensureEgl()) {
                 setError("MobileGL EGL is not available");
                 return 0L;
@@ -425,10 +538,65 @@ final class SDL3GLContext {
         }
     }
 
+    // zink has no config to choose and no surface to make: the osmesa bridge owns both
+    private static long createZinkContext(long window) {
+        long context;
+        try {
+            context = nativeZinkCreate(0L);
+        } catch (Throwable t) {
+            zinkFailed = true;
+            SDL3Bridge.warn("zink context creation failed: " + t);
+            setError("Zink is not available");
+            return 0L;
+        }
+        if (context == 0L) {
+            zinkFailed = true;
+            SDL3Bridge.warn("zink: nativeZinkCreate returned no context");
+            setError("could not create a Zink context");
+            return 0L;
+        }
+
+        Ctx c = new Ctx();
+        c.egl = context;
+        c.window = window;
+        c.zink = true;
+        contexts.put(context, c);
+
+        if (!nativeZinkMakeCurrent(context)) {
+            SDL3Bridge.warn("zink: could not make the new context current");
+            contexts.remove(context);
+            nativeZinkDestroy(context);
+            setError("could not make the Zink context current");
+            return 0L;
+        }
+
+        long[] cur = current.get();
+        cur[0] = window;
+        cur[1] = context;
+        SDL3GL.once("zink.context", "Zink context created: " + zinkInfo()
+            + " (minecraft asked " + attr(SDLVideo.SDL_GL_CONTEXT_MAJOR_VERSION, 0) + "." + attr(SDLVideo.SDL_GL_CONTEXT_MINOR_VERSION, 0) + ")");
+        return context;
+    }
+
+    private static String zinkInfo() {
+        try {
+            String info = nativeZinkInfo();
+            return info == null ? "no GL version" : info;
+        } catch (Throwable t) {
+            return "no GL version";
+        }
+    }
+
     static boolean makeCurrent(long window, long context) {
         synchronized (lock) {
             long[] cur = current.get();
             if (context == 0L) {
+                if (zink()) {
+                    nativeZinkMakeCurrent(0L);
+                    cur[0] = 0L;
+                    cur[1] = 0L;
+                    return true;
+                }
                 if (!ensureEgl()) {
                     return false;
                 }
@@ -441,6 +609,16 @@ final class SDL3GLContext {
             if (c == null) {
                 setError("not a context created through MobileGL");
                 return false;
+            }
+            if (c.zink) {
+                long target = window != 0L ? window : c.window;
+                if (!nativeZinkMakeCurrent(context)) {
+                    setError("could not make the Zink context current");
+                    return false;
+                }
+                cur[0] = target;
+                cur[1] = context;
+                return true;
             }
             long target = window != 0L ? window : c.window;
             Win w = window(target);
@@ -463,6 +641,9 @@ final class SDL3GLContext {
     }
 
     static boolean swap(long window) {
+        if (zink()) {
+            return nativeZinkSwap();
+        }
         Win w;
         synchronized (lock) {
             w = windows.get(window);
@@ -477,6 +658,11 @@ final class SDL3GLContext {
     }
 
     static boolean setSwapInterval(int interval) {
+        if (zink()) {
+            // the osmesa bridge blits into a layer, there is nothing to pace
+            swapInterval = interval < 0 ? 1 : interval;
+            return true;
+        }
         if (!eglReady) {
             return false;
         }
@@ -511,6 +697,15 @@ final class SDL3GLContext {
                 return false;
             }
             long[] cur = current.get();
+            if (c.zink) {
+                if (cur[1] == context) {
+                    nativeZinkMakeCurrent(0L);
+                    cur[0] = 0L;
+                    cur[1] = 0L;
+                }
+                nativeZinkDestroy(context);
+                return true;
+            }
             if (cur[1] == context) {
                 JNI.invokePPPPI(dpy, 0L, 0L, 0L, fnMakeCurrent);
                 cur[0] = 0L;
