@@ -14,6 +14,8 @@ extern NSNotificationName const BuiltinJITStatusDidChangeNotification;
 @property(nonatomic, readonly, nullable) NSNumber *txmPresent;
 
 + (nullable NSString *)unavailableReason;
+// True when the app is running as a guest inside LiveContainer.
++ (BOOL)isRunningInLiveContainer;
 + (nullable NSString *)onDevicePairingUnavailableReason;
 - (void)startOnDevicePairingWithCompletion:(void (^)(NSError * _Nullable error))completion;
 - (void)cancelOnDevicePairing;

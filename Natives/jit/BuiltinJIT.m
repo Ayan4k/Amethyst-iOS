@@ -45,12 +45,16 @@ static NSString *const ResponseKey = @"amethyst-jit-response";
     return [NSBundle.mainBundle.builtInPlugInsURL URLByAppendingPathComponent:@"AmethystJITHelper.appex"];
 }
 
++ (BOOL)isRunningInLiveContainer {
+    // LiveContainer points the guest's HOME at its own container.
+    return getenv("LC_HOME_PATH") != NULL;
+}
+
 + (NSString *)unavailableReason {
 #if TARGET_OS_SIMULATOR || TARGET_OS_MACCATALYST || TARGET_OS_TV
     return localize(@"jit.error.device", nil);
 #else
     if (@available(iOS 17.4, *)) {
-        if (getenv("LC_HOME_PATH")) return localize(@"jit.error.livecontainer", nil);
         if (![NSBundle bundleWithURL:self.helperURL].bundleIdentifier.length) {
             return localize(@"jit.error.helper", nil);
         }
@@ -96,6 +100,18 @@ static NSString *const ResponseKey = @"amethyst-jit-response";
 
 static NSError *JITError(NSString *message) {
     return [NSError errorWithDomain:@"AmethystStikJIT" code:1 userInfo:@{NSLocalizedDescriptionKey: message}];
+}
+
+// Inside LiveContainer the two failure modes have different fixes, so name them.
+// Helper Process Support off: the guest's appex never starts.
+static NSError *JITHelperStartError(void) {
+    return JITError(localize(BuiltinJIT.isRunningInLiveContainer ? @"jit.error.lc.helper_off" : @"jit.error.helper", nil));
+}
+
+// The helper ran but the process still has no JIT: LiveContainer itself was not
+// launched with JIT, so the attach did not take.
+static NSError *JITNotReadyError(void) {
+    return JITError(localize(BuiltinJIT.isRunningInLiveContainer ? @"jit.error.lc.no_jit" : @"jit.error.not_ready", nil));
 }
 
 - (BOOL)importPairingFile:(NSURL *)url error:(NSError **)error {
@@ -247,7 +263,7 @@ static NSError *JITError(NSString *message) {
     NSError *error;
     NSString *identifier = [NSBundle bundleWithURL:self.class.helperURL].bundleIdentifier;
     id helper = [extensionClass extensionWithIdentifier:identifier error:&error];
-    if (!helper) { completion(error ?: JITError(localize(@"jit.error.helper", nil))); return; }
+    if (!helper) { completion(error ?: JITHelperStartError()); return; }
 
     self.helper = helper;
     self.busy = YES;
@@ -268,7 +284,7 @@ static NSError *JITError(NSString *message) {
             weakSelf.txmPresent = [response[@"txmPresent"] isKindOfClass:NSNumber.class] ? response[@"txmPresent"] : nil;
             NSError *result = [response[@"success"] boolValue] ? nil : JITError(response[@"message"] ?: localize(@"jit.error.response", nil));
             if (!result && weakSelf.enabling && !weakSelf.deliveredReady && !isJITEnabled(NO)) {
-                result = JITError(localize(@"jit.error.not_ready", nil));
+                result = JITNotReadyError();
             }
             [weakSelf finish:result];
         });
@@ -293,7 +309,7 @@ static NSError *JITError(NSString *message) {
                 return;
             }
             weakSelf.requestIdentifier = uuid;
-            if (!uuid) [weakSelf finish:JITError(localize(@"jit.error.helper", nil))];
+            if (!uuid) [weakSelf finish:JITHelperStartError()];
         });
     }];
     if (enabling) {

@@ -32,7 +32,9 @@
     if (section == 0) return [NSString stringWithFormat:@"%@\n\n%@",
         localize(@"jit.settings.autosave", nil), localize(@"jit.method.detail", nil)];
     NSString *reason = BuiltinJIT.unavailableReason;
-    return reason ?: localize(@"jit.setup.instructions", nil);
+    if (reason) return reason;
+    if (BuiltinJIT.isRunningInLiveContainer) return localize(@"jit.livecontainer.note", nil);
+    return localize(@"jit.setup.instructions", nil);
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
