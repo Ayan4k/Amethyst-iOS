@@ -53,6 +53,10 @@ SLIMMED ?= 0
 
 # Check if slimmed should be built, and additionally skip normal build
 SLIMMED_ONLY ?= 0
+# The in-app memory-limit support builds its Swift framework next to the app, the same way the
+# StikJIT helper does. It rides along with the StikJIT build until it has a workflow of its own,
+# and stays out of a plain make so a framework problem can never break the normal app build.
+BUILTIN_ACCOUNT ?= $(BUILTIN_STIKJIT)
 
 # If not in a GitHub repository, default to these
 # so that compiling doesn't fail
@@ -506,7 +510,12 @@ ifeq ($(BUILTIN_STIKJIT),1)
 	bash $(SOURCEDIR)/scripts/build-ondevice-pairing.sh build $(SOURCEDIR) $(WORKINGDIR) "$(SDKPATH)" $(CMAKE_BUILD_TYPE)
 endif
 
-payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan dep_jna dep_dh java jre assets stikjit
+accountkit:
+ifeq ($(BUILTIN_ACCOUNT),1)
+	bash $(SOURCEDIR)/scripts/build-account-framework.sh build $(SOURCEDIR) $(WORKINGDIR) "$(SDKPATH)" $(CMAKE_BUILD_TYPE)
+endif
+
+payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan dep_jna dep_dh java jre assets stikjit accountkit
 	echo '[Amethyst v$(VERSION)] payload - start'
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs)
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs_caciocavallo)
@@ -528,6 +537,11 @@ ifeq ($(BUILTIN_STIKJIT),1)
 	bash $(SOURCEDIR)/scripts/build-ondevice-pairing.sh embed $(SOURCEDIR) $(WORKINGDIR)
 else
 	rm -rf $(WORKINGDIR)/AngelAuraAmethyst.app/PlugIns/AmethystJITHelper.appex $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/StikJIT.framework $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/AmethystPairing.framework
+endif
+ifeq ($(BUILTIN_ACCOUNT),1)
+	bash $(SOURCEDIR)/scripts/build-account-framework.sh embed $(SOURCEDIR) $(WORKINGDIR)
+else
+	rm -rf $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/AmethystAccount.framework
 endif
 	cp -R $(SOURCEDIR)/JavaApp/libs/others/* $(WORKINGDIR)/AngelAuraAmethyst.app/libs/ || exit 1
 	for sub in $(LWJGL_SUBS); do mkdir -p $(WORKINGDIR)/AngelAuraAmethyst.app/libs/$$sub || exit 1; done

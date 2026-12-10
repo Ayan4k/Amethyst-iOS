@@ -170,6 +170,8 @@ add_executable(AngelAuraAmethyst
   LauncherPrefGameDirViewController.m
   LauncherPrefManageJREViewController.m
   LauncherPrefJITViewController.m
+  memlimit/MemoryLimitAccount.m
+  memlimit/MemoryLimitViewController.m
   LauncherProfileEditorViewController.m
   LauncherProfilesViewController.m
   LauncherSplitViewController.m

@@ -9,6 +9,7 @@
 #import "LauncherPrefContCfgViewController.h"
 #import "LauncherPrefManageJREViewController.h"
 #import "LauncherPrefJITViewController.h"
+#import "memlimit/MemoryLimitViewController.h"
 #import "UIKit+hook.h"
 
 #import "config.h"
@@ -66,6 +67,14 @@
               @"canDismissWithSwipe": @YES,
               @"enableCondition": whenNotInGame,
               @"class": LauncherPrefJITViewController.class
+            },
+            @{@"key": @"memory_limit",
+              @"title": @"Increased Memory Limit",
+              @"icon": @"memorychip",
+              @"type": self.typeChildPane,
+              @"canDismissWithSwipe": @YES,
+              @"enableCondition": whenNotInGame,
+              @"class": MemoryLimitViewController.class
             },
             @{@"key": @"check_sha",
               @"hasDetail": @YES,
