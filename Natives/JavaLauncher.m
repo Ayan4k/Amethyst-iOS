@@ -399,6 +399,24 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         }
     }
 
+    // Distant Horizons shades three native libraries and unpacks them into tmp at runtime, which iOS
+    // refuses to dlopen for the same reason as JNA above. The app ships iOS builds of all three in
+    // Frameworks, so point every loader at the bundled copy and nothing gets extracted.
+    for (NSString *candidate in [fm contentsOfDirectoryAtPath:frameworksPath error:nil]) {
+        if ([candidate hasPrefix:@"libzstd-jni_dh-"] && [candidate hasSuffix:@".dylib"]) {
+            margv[++margc] = [NSString stringWithFormat:@"-DZstdNativePath=%@/%@", frameworksPath, candidate].UTF8String;
+            NSLog(@"[JavaLauncher] zstd-jni loads %@ from Frameworks", candidate);
+            break;
+        }
+    }
+    // dh_sqlite is a repackaged sqlite-jdbc loader and honours the same lib.path/lib.name properties
+    if ([fm fileExistsAtPath:[frameworksPath stringByAppendingPathComponent:@"libsqlitejdbc.dylib"]]) {
+        margv[++margc] = [NSString stringWithFormat:@"-Ddh_sqlite.lib.path=%@", frameworksPath].UTF8String;
+        margv[++margc] = "-Ddh_sqlite.lib.name=libsqlitejdbc.dylib";
+        NSLog(@"[JavaLauncher] dh_sqlite loads libsqlitejdbc.dylib from Frameworks");
+    }
+    // lz4-java only asks System.loadLibrary("lz4-java"), and Frameworks is already on java.library.path
+
     // video.resolution (percent) for the SDL path, java shrinks the pixel size it reports to minecraft
     margv[++margc] = [NSString stringWithFormat:@"-Damethyst.resolutionScale=%.3f", getPrefFloat(@"video.resolution") / 100.0].UTF8String;
 
