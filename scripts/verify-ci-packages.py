@@ -14,6 +14,62 @@ PAIRING = APP + "Frameworks/AmethystPairing.framework/"
 PLATFORMS = ("ios", "tvos", "iossimulator", "tvossimulator")
 
 
+def parse_strings(text):
+    """Parse an Apple .strings file, raising on malformed content."""
+    i, n, pairs = 0, len(text), 0
+    while True:
+        while i < n:
+            if text[i] in " \t\r\n":
+                i += 1
+            elif text.startswith("/*", i):
+                j = text.find("*/", i + 2)
+                if j < 0:
+                    raise ValueError("unterminated comment")
+                i = j + 2
+            elif text.startswith("//", i):
+                j = text.find("\n", i)
+                i = n if j < 0 else j + 1
+            else:
+                break
+        if i >= n:
+            return pairs
+        if text[i] != '"':
+            raise ValueError("unexpected content near %r" % text[max(0, i - 40):i + 40])
+        i += 1
+        while i < n and text[i] != '"':
+            i += 2 if text[i] == "\\" else 1
+        if i >= n:
+            raise ValueError("unterminated key")
+        i += 1
+        while i < n and text[i] in " \t\r\n":
+            i += 1
+        if i < n and text[i] == "=":
+            i += 1
+            while i < n and text[i] in " \t\r\n":
+                i += 1
+            if i >= n or text[i] != '"':
+                raise ValueError("unexpected content near %r" % text[max(0, i - 40):i + 40])
+            i += 1
+            while i < n and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+            if i >= n:
+                raise ValueError("unterminated value")
+            i += 1
+        if i >= n or text[i] != ";":
+            raise ValueError("missing ; near %r" % text[max(0, i - 40):i + 40])
+        i += 1
+        pairs += 1
+
+
+def check_localizations(archive, names):
+    for name in names:
+        if name.endswith(".lproj/Localizable.strings"):
+            try:
+                parse_strings(archive.read(name).decode("utf-8"))
+            except (ValueError, UnicodeDecodeError) as error:
+                raise ValueError("%s is malformed: %s" % (name, error))
+
+
 def require_file(archive, name):
     try:
         info = archive.getinfo(name)
@@ -39,6 +95,17 @@ def verify_archive(path, *, builtin_jit, slimmed, expected_bundle_id=None):
         else:
             for version in (8, 17, 21, 25):
                 require_file(archive, APP + f"java_runtimes/java-{version}-openjdk/release")
+
+        check_localizations(archive, names)
+        for key in ("preference.title.jit_setup", "preference.section.general"):
+            found = False
+            for name in names:
+                if name.endswith(".lproj/Localizable.strings"):
+                    if key in archive.read(name).decode("utf-8", "replace"):
+                        found = True
+                        break
+            if not found:
+                raise ValueError(f"Missing localization key {key}")
 
         if not builtin_jit:
             if any(name.startswith((HELPER, FRAMEWORK, PAIRING)) for name in names):
