@@ -13,14 +13,21 @@ permissions:
 jobs:
   shaderc:
     name: Build iOS shaderc native
-    runs-on: macos-15-intel
+    runs-on: macos-26
     timeout-minutes: 240
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # Homebrew has no bottles left for the Intel image, so that job spent its
+      # time compiling cmake and python from source. The arm64 image has both,
+      # and this pins the CMake 3.x the shaderc sources still expect.
       - name: Install build deps
-        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake python3 || true
+        run: |
+          python3 -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/python3" -m pip install --disable-pip-version-check cmake==3.31.10
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+          cmake --version
 
       - name: Build iOS shaderc
         run: bash lwjgl-ios/build-shaderc-ios-cmake.bash
@@ -70,7 +77,13 @@ jobs:
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos swiftc --version
+          # CMake 4 drops compatibility with the minimum versions these sources declare.
+          python3 -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/python3" -m pip install --disable-pip-version-check cmake==3.31.10
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+          brew unlink openssl@1.1 || true
           brew install --overwrite make ldid temurin@8 xcodegen
+          cmake --version
 
       - name: Download iOS shaderc native
         uses: actions/download-artifact@v4
