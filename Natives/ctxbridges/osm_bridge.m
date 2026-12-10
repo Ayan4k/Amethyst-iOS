@@ -43,18 +43,30 @@ osm_render_window_t* osm_init_context(osm_render_window_t* share) {
     return render_window;
 }
 
+// OSMesa keeps the current context per thread, so a thread that has never applied this bundle has to
+// go through OSMesaMakeCurrent once even when the buffer size has not changed since the last thread.
+static __thread basic_render_window_t *tlsAppliedBundle;
+
+bool osm_thread_has_current(osm_render_window_t *bundle) {
+    return bundle != NULL && tlsAppliedBundle == (basic_render_window_t *)bundle;
+}
+
 void osm_apply_current_ll() {
-    if (currentBundle->osm.width == windowWidth && currentBundle->osm.height == windowHeight) {
+    bool sizeChanged = currentBundle->osm.width != windowWidth || currentBundle->osm.height != windowHeight;
+    if (!sizeChanged && tlsAppliedBundle == currentBundle) {
         return;
     }
 
-    currentBundle->osm.width = windowWidth;
-    currentBundle->osm.height = windowHeight;
-    currentBundle->osm.buffer = reallocf(currentBundle->osm.buffer, windowWidth * windowHeight * 4);
+    if (sizeChanged) {
+        currentBundle->osm.width = windowWidth;
+        currentBundle->osm.height = windowHeight;
+        currentBundle->osm.buffer = reallocf(currentBundle->osm.buffer, windowWidth * windowHeight * 4);
+    }
 
     handle.OSMesaMakeCurrent(currentBundle->osm.context, currentBundle->osm.buffer, GL_UNSIGNED_BYTE, currentBundle->osm.width, currentBundle->osm.height);
     handle.OSMesaPixelStore(OSMESA_ROW_LENGTH, currentBundle->osm.width);
     handle.OSMesaPixelStore(OSMESA_Y_UP, 0);
+    tlsAppliedBundle = currentBundle;
 }
 
 void osm_make_current(osm_render_window_t* bundle) {
@@ -66,6 +78,7 @@ void osm_make_current(osm_render_window_t* bundle) {
         currentBundle->osm.color_space = NULL;
         currentBundle->osm.width = currentBundle->osm.height = 0;
         currentBundle = NULL;
+        tlsAppliedBundle = NULL;
         //technically this does nothing as its not possible to unbind a context in OSMesa
         handle.OSMesaMakeCurrent(NULL, NULL, 0, 0, 0);
         return;
@@ -103,6 +116,21 @@ void osm_swap_interval(int swapInterval) {
 
 void osm_terminate() {
     // Nothing to do here
+}
+
+// frees a context made by osm_init_context, the sdl3 path is the only caller that tears one down
+void osm_destroy_context(osm_render_window_t *bundle) {
+    if (!bundle) return;
+
+    if (currentBundle == (basic_render_window_t *)bundle) {
+        osm_make_current(NULL); // frees the buffer and the color space, clears currentBundle
+        bundle->buffer = NULL;
+        bundle->color_space = NULL;
+    }
+    if (bundle->context) handle.OSMesaDestroyContext(bundle->context);
+    if (bundle->buffer) free(bundle->buffer);
+    if (bundle->color_space) CGColorSpaceRelease(bundle->color_space);
+    free(bundle);
 }
 
 void set_osm_bridge_tbl() {

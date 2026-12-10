@@ -1394,6 +1394,10 @@ public class SDLVideo {
 
    public static long nSDL_GL_GetProcAddress(long proc) {
       long __functionAddress = SDLVideo.Functions.GL_GetProcAddress;
+      long zinkAddress = SDL3GLContext.zinkProc(proc);
+      if (zinkAddress != 0L) {
+         return zinkAddress;
+      }
       long lwjglAddress = SDL3GL.lookup(proc);
       if (lwjglAddress != 0L) {
          return lwjglAddress;
@@ -1460,11 +1464,19 @@ public class SDLVideo {
 
    public static void SDL_GL_UnloadLibrary() {
       long __functionAddress = SDLVideo.Functions.GL_UnloadLibrary;
+      if (SDL3GLContext.zink()) {
+         // zink's library is loaded by amethyst, SDL has nothing of its own to unload
+         return;
+      }
       JNI.invokeV(__functionAddress);
    }
 
    public static boolean nSDL_GL_ExtensionSupported(long extension) {
       long __functionAddress = SDLVideo.Functions.GL_ExtensionSupported;
+      Boolean zink = SDL3GLContext.extensionSupported(extension);
+      if (zink != null) {
+         return zink.booleanValue();
+      }
       return JNI.invokePZ(extension, __functionAddress);
    }
 
@@ -1509,6 +1521,9 @@ public class SDLVideo {
 
    public static boolean nSDL_GL_GetAttribute(int attr, long value) {
       long __functionAddress = SDLVideo.Functions.GL_GetAttribute;
+      if (SDL3GLContext.zink() && SDL3GLContext.getAttribute(attr, value)) {
+         return true;
+      }
       return JNI.invokePZ(attr, value, __functionAddress);
    }
 

@@ -9,8 +9,11 @@
 #include <string.h>
 #include <os/lock.h>
 #include <objc/runtime.h>
+#include <pthread.h>
+#include <stdio.h>
 #include "jni.h"
 #include "renderer_info.h"
+#include "ctxbridges/osm_bridge.h"
 #include "ctxbridges/vk_bridge.h"
 
 #import "GameSurfaceView.h"
@@ -36,12 +39,226 @@ static BOOL gObserversInstalled = NO;
 // Forward declaration for window retry helper
 static void AMScheduleEmbedRetry(int attempt);
 
+//
+// Zink (libOSMesa) has no EGL and no view of its own: it renders into a CPU buffer that amethyst
+// blits into the GameSurfaceView layer. The GLFW path reaches that through the ctxbridges table,
+// this drives the same osmesa bridge for the SDL3 window system, and does nothing unless the
+// selected renderer really is zink, so the Vulkan and the older-game paths are untouched.
+//
+
+extern bool osm_init(void);
+extern osm_render_window_t *osm_init_context(osm_render_window_t *share);
+extern void osm_make_current(osm_render_window_t *bundle);
+extern bool osm_thread_has_current(osm_render_window_t *bundle);
+
+static void *sZinkLib = NULL;
+static bool sZinkUp = false;
+// the context that is current process wide, so any other thread can apply it before it draws
+static osm_render_window_t *sZinkContext = NULL;
+
+static const char *AMZinkThreadName(void) {
+    static char buf[128];
+    NSString *name = NSThread.currentThread.name;
+    if (name.length == 0) {
+        name = [NSString stringWithFormat:@"thread-%p", (void *)pthread_self()];
+    }
+    snprintf(buf, sizeof(buf), "%s", name.UTF8String);
+    return buf;
+}
+
+static bool AMZinkSelected(void) {
+    return ame_renderer_from_name(getenv("AME_RENDERER")) == AME_RENDERER_ZINK;
+}
+
+static void *AMZinkLibrary(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *name = getenv("AME_RENDERER");
+        if (name == NULL || *name == '\0') name = RENDERER_NAME_VK_ZINK;
+        NSString *path = [NSString stringWithFormat:@"@rpath/%s", name];
+        sZinkLib = dlopen(path.UTF8String, RTLD_NOW | RTLD_GLOBAL);
+        if (sZinkLib == NULL) {
+            NSLog(@"[ZinkBridge] could not load %@: %s", path, dlerror());
+        }
+    });
+    return sZinkLib;
+}
+
+// Mesa picks its driver from GALLIUM_DRIVER, the same value the GLFW path sets
+static bool AMZinkStart(void) {
+    if (sZinkUp) return true;
+    if (!AMZinkSelected()) {
+        NSLog(@"[ZinkBridge] renderer is %s, not zink", getenv("AME_RENDERER") ?: "(unset)");
+        return false;
+    }
+    if (AMZinkLibrary() == NULL) return false;
+    setenv("GALLIUM_DRIVER", "zink", 1);
+    if (!osm_init()) return false;
+    sZinkUp = true;
+    NSLog(@"[ZinkBridge] osmesa/zink bridge is up");
+    return true;
+}
+
+// the osmesa bridge sizes its buffer from the surface view, which may not have been laid out yet
+static void AMZinkEnsureSize(void) {
+    if (windowWidth > 0 && windowHeight > 0) return;
+
+    UIView *host = [SurfaceViewController surface];
+    CGRect bounds = host.bounds;
+    CGFloat scale = host.window.screen.scale;
+    if (scale <= 0) scale = UIScreen.mainScreen.scale;
+    int w = (int)lround(bounds.size.width * scale);
+    int h = (int)lround(bounds.size.height * scale);
+    // a real size lands on the next swap, this only keeps the first make-current from being 0x0
+    if (w <= 0) w = 1;
+    if (h <= 0) h = 1;
+    windowWidth = w;
+    windowHeight = h;
+    NSLog(@"[ZinkBridge] window size was unset, using %dx%d until the surface view lays out", w, h);
+}
+
+JNIEXPORT jlong JNICALL
+Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkCreate(JNIEnv *env, jclass clazz, jlong share) {
+    (void)env;
+    (void)clazz;
+
+    if (!AMZinkStart()) return 0;
+
+    osm_render_window_t *context = osm_init_context((osm_render_window_t *)(intptr_t)share);
+    if (context == NULL) {
+        NSLog(@"[ZinkBridge] OSMesaCreateContext failed");
+        return 0;
+    }
+    NSLog(@"[ZinkBridge] zink context %p created", (void *)context);
+    return (jlong)(intptr_t)context;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkMakeCurrent(JNIEnv *env, jclass clazz, jlong context) {
+    (void)env;
+    (void)clazz;
+
+    if (!sZinkUp) return JNI_FALSE;
+    if (context != 0) AMZinkEnsureSize();
+    osm_make_current((osm_render_window_t *)(intptr_t)context);
+    sZinkContext = context != 0 ? (osm_render_window_t *)(intptr_t)context : NULL;
+    return JNI_TRUE;
+}
+
+// minecraft keeps "which context is current" in static fields, so the render thread never calls
+// SDL_GL_MakeCurrent itself; the bridge applies the context on whatever thread asks for it
+JNIEXPORT void JNICALL
+Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkEnsureCurrent(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+
+    if (!sZinkUp || sZinkContext == NULL) return;
+    if (osm_thread_has_current(sZinkContext)) return;
+    NSLog(@"[ZinkBridge] applying the zink context on %s", AMZinkThreadName());
+    osm_make_current(sZinkContext);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkSwap(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+
+    if (!sZinkUp) return JNI_FALSE;
+    osm_swap_buffers();
+    return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkDestroy(JNIEnv *env, jclass clazz, jlong context) {
+    (void)env;
+    (void)clazz;
+
+    if (!sZinkUp || context == 0) return;
+    if (sZinkContext == (osm_render_window_t *)(intptr_t)context) sZinkContext = NULL;
+    osm_destroy_context((osm_render_window_t *)(intptr_t)context);
+}
+
+// SDL can only answer GL lookups for the EAGL context it made itself, zink answers from libOSMesa
+JNIEXPORT jlong JNICALL
+Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkProc(JNIEnv *env, jclass clazz, jlong name) {
+    (void)env;
+    (void)clazz;
+
+    if (name == 0 || !AMZinkStart()) return 0;
+    if (sZinkContext != NULL && !osm_thread_has_current(sZinkContext)) {
+        NSLog(@"[ZinkBridge] applying the zink context on %s", AMZinkThreadName());
+        osm_make_current(sZinkContext);
+    }
+    return (jlong)(intptr_t)dlsym(AMZinkLibrary(), (const char *)(intptr_t)name);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkExtensionSupported(JNIEnv *env, jclass clazz, jlong name) {
+    (void)env;
+    (void)clazz;
+
+    if (name == 0 || !AMZinkStart()) return JNI_FALSE;
+
+    const char *(*getString)(unsigned int) =
+        (const char *(*)(unsigned int))dlsym(AMZinkLibrary(), "glGetString");
+    if (getString == NULL) return JNI_FALSE;
+    const char *list = getString(0x1F03 /* GL_EXTENSIONS */);
+    if (list == NULL) return JNI_FALSE;
+
+    const char *wanted = (const char *)(intptr_t)name;
+    size_t length = strlen(wanted);
+    const char *at = list;
+    while ((at = strstr(at, wanted)) != NULL) {
+        const char *end = at + length;
+        BOOL startsToken = (at == list) || (at[-1] == ' ');
+        BOOL endsToken = (*end == '\0') || (*end == ' ');
+        if (startsToken && endsToken) return JNI_TRUE;
+        at = end;
+    }
+    return JNI_FALSE;
+}
+
+// "4.1 Mesa 25.0.7 zink (Apple A18 GPU)" for the log line
+JNIEXPORT jstring JNICALL
+Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkInfo(JNIEnv *env, jclass clazz) {
+    (void)clazz;
+
+    if (!AMZinkStart()) return (*env)->NewStringUTF(env, "unavailable");
+
+    const char *(*getString)(unsigned int) =
+        (const char *(*)(unsigned int))dlsym(AMZinkLibrary(), "glGetString");
+    const char *version = getString ? getString(0x1F02 /* GL_VERSION */) : NULL;
+    const char *renderer = getString ? getString(0x1F01 /* GL_RENDERER */) : NULL;
+    NSString *info = [NSString stringWithFormat:@"%s / %s",
+                      version ?: "no GL_VERSION", renderer ?: "no GL_RENDERER"];
+    return (*env)->NewStringUTF(env, info.UTF8String);
+}
+
 static BOOL AMIsSDLView(UIView *view) {
     if (view == nil) return NO;
 
     NSString *name = NSStringFromClass(view.class);
-    return [name containsString:@"SDL_uikitmetalview"] ||
-           [name containsString:@"SDL_uikitopenglview"];
+    if ([name containsString:@"SDL_uikitmetalview"] ||
+        [name containsString:@"SDL_uikitopenglview"]) {
+        return YES;
+    }
+
+    // zink presents through the GameSurfaceView layer, so SDL only owns a plain view for its window
+    if (AMZinkSelected() && [name isEqualToString:@"SDL_uikitview"]) {
+        return YES;
+    }
+
+    return NO;
+}
+
+// zink blits into the layer underneath, the SDL view only has to stay out of the way of it
+static void AMClearSDLViewForZink(UIView *view) {
+    if (view == nil || !AMZinkSelected()) return;
+
+    view.backgroundColor = UIColor.clearColor;
+    view.opaque = NO;
+    view.layer.opaque = NO;
+    view.layer.backgroundColor = UIColor.clearColor.CGColor;
 }
 
 static UIView *AMFindSDLView(UIView *root) {
@@ -233,6 +450,7 @@ static void AMEmbedSDLViewOnMain(void) {
         sdlView.hidden = NO;
         sdlView.userInteractionEnabled = NO; // Interaction stays off so touchView handles inputs
         AMApplyPixelFilter(sdlView);
+        AMClearSDLViewForZink(sdlView);
         AmethystSDL3ApplyResolutionScale();
         gSDLInstalled = YES;
 
@@ -278,6 +496,7 @@ static void AMEmbedSDLViewOnMain(void) {
     window.userInteractionEnabled = NO;
 
     AMApplyPixelFilter(sdlView);
+    AMClearSDLViewForZink(sdlView);
     AmethystSDL3ApplyResolutionScale();
     gSDLInstalled = YES;
 
