@@ -356,3 +356,11 @@
 "jit.pairing.error.network" = "无法广播配对主机或接受连接，请允许本地网络访问并连接 Wi-Fi 后重试。";
 "jit.pairing.error.handshake" = "配对失败，请检查系统设置中的配对码后重试。原有配对记录已保留。";
 "jit.pairing.error.timeout" = "配对已超过三分钟，请返回 Amethyst 并重新开始配对。";
+"mods.loading_hint" = "点按可取消。";
+"mods.loading_slow" = "CurseForge 可能需要一段时间，点按可取消。";
+"content.curseforge.key_error" = "无法将 API 密钥保存到钥匙串。";
+"content.curseforge.key_present" = "已保存密钥 · 输入可替换";
+"content.curseforge.key_placeholder" = "CurseForge API 密钥";
+"content.curseforge.remove_key" = "移除密钥";
+"preference.title.curseforge_api_key" = "CurseForge API 密钥（可选）";
+"preference.description.curseforge_api_key" = "可选。不填密钥时 CurseForge 通过公共镜像照常可用，只是可能较慢。如果你有自己的 CurseForge API 密钥，填在这里后请求会直接发往 CurseForge，速度快很多。密钥保存在设备钥匙串中。";

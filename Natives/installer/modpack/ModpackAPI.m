@@ -10,6 +10,7 @@
 - (instancetype)initWithURL:(NSString *)url {
     self = [super init];
     self.baseURL = url;
+    self.requestTimeout = 30;
     return self;
 }
 
@@ -36,6 +37,17 @@
 }
 
 - (id)requestEndpoint:(NSString *)endpoint params:(NSDictionary *)params post:(BOOL)post {
+    id result = [self performRequest:endpoint params:params post:post];
+    if (result) return result;
+    // One retry for a dropped connection or a bad gateway. A real timeout on a
+    // request we deliberately let run long is not retried: that doubles the wait.
+    BOOL timedOut = [self.lastError.domain isEqual:NSURLErrorDomain] && self.lastError.code == NSURLErrorTimedOut;
+    if (timedOut && self.requestTimeout > 120) return nil;
+    NSLog(@"[ModpackAPI] %@ failed (%@), retrying once", endpoint, self.lastError.localizedDescription);
+    return [self performRequest:endpoint params:params post:post];
+}
+
+- (id)performRequest:(NSString *)endpoint params:(NSDictionary *)params post:(BOOL)post {
     self.lastError = nil;
     __block id result;
     dispatch_group_t group = dispatch_group_create();
@@ -43,7 +55,7 @@
     NSString *url = [self.baseURL stringByAppendingPathComponent:endpoint];
     AFHTTPSessionManager *manager = [AFHTTPSessionManager manager];
     if (post) manager.requestSerializer = [AFJSONRequestSerializer serializer];
-    manager.requestSerializer.timeoutInterval = 30;
+    manager.requestSerializer.timeoutInterval = self.requestTimeout;
     if ([self.baseURL containsString:@"api.modrinth.com"] || [self.baseURL containsString:@"mod.mcimirror.top"]) {
         [manager.requestSerializer setValue:@"AngelAuraAmethyst/1.0 (https://github.com/AngelAuraMC/Amethyst-iOS)" forHTTPHeaderField:@"User-Agent"];
     }

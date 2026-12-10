@@ -58,6 +58,8 @@
         @[
             // General settings
             @{@"icon": @"cube"},
+            @{@"key": @"curseforge_api_key", @"icon": @"key", @"type": self.typeButton,
+              @"enableCondition": whenNotInGame, @"action": ^void(){ [self editCurseForgeKey]; }},
             @{@"key": @"jit_setup",
               @"icon": @"bolt",
               @"type": self.typeChildPane,
@@ -489,5 +491,28 @@
     return footer;
 }
 
+- (void)editCurseForgeKey {
+    // Optional by design: CurseForge works with no key through the public mirror.
+    // A key only makes it faster, so nothing here is required or nagged for.
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:localize(@"preference.title.curseforge_api_key", nil) message:localize(@"preference.description.curseforge_api_key", nil) preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.secureTextEntry = YES; field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.textContentType = @"";
+        field.placeholder = [CurseForgeAPI apiKey].length ? localize(@"content.curseforge.key_present", nil) : localize(@"content.curseforge.key_placeholder", nil);
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"Save", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *key = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (!key.length) return;
+        NSError *error;
+        if (![CurseForgeAPI setAPIKey:key error:&error]) showDialog(localize(@"Error", nil), error.localizedDescription);
+    }]];
+    if ([CurseForgeAPI apiKey].length) [alert addAction:[UIAlertAction actionWithTitle:localize(@"content.curseforge.remove_key", nil) style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        NSError *error;
+        if (![CurseForgeAPI setAPIKey:@"" error:&error]) showDialog(localize(@"Error", nil), error.localizedDescription);
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
 
 @end

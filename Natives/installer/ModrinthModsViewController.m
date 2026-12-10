@@ -186,6 +186,7 @@ static NSString *MRCategorySymbol(NSString *category) {
         });
     });
 }
+
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     return section == 0 ? 1 : MAX(1, self.categories.count);
@@ -595,6 +596,7 @@ static NSString *MRCategorySymbol(NSString *category) {
     if (sender.selectedSegmentIndex == 1 && ![CurseForgeAPI isConfigured]) { sender.selectedSegmentIndex = 0; }
     if (self.isInstalledMode) { self.requestGeneration++; [self updateSearchPlaceholder]; [self refreshInstalled:YES]; return; }
     self.provider = sender.selectedSegmentIndex == 1 ? @"curseforge" : @"modrinth";
+    self.results = @[]; // the cached list belongs to the other source
     self.categoryCatalog = nil;
     self.filters[@"categories"] = @[];
     if ([self.provider isEqual:@"curseforge"] && [self.filters[@"index"] isEqual:@"follows"]) self.filters[@"index"] = @"relevance";
@@ -605,7 +607,8 @@ static NSString *MRCategorySymbol(NSString *category) {
 - (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar { [searchBar resignFirstResponder]; [self reloadSearch]; }
 - (void)clearResults {
     self.requestGeneration++;
-    self.results = @[];
+    // Keep the current list on screen while the new request runs: the mirror can
+    // take half a minute, and blanking the tab made that look like a failure.
     self.searchError = nil;
     self.reachedLastPage = NO;
     self.loading = YES;
@@ -614,7 +617,9 @@ static NSString *MRCategorySymbol(NSString *category) {
 - (void)reloadSearch {
     if (self.isInstalledMode) { [self refreshInstalled:NO]; return; }
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(reloadSearch) object:nil];
+    self.filters[@"name"] = self.searchBar.text ?: @"";
     [self clearResults];
+    [self loadCachedPage];
     [self loadPage:NO];
 }
 - (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
@@ -648,10 +653,55 @@ static NSString *MRCategorySymbol(NSString *category) {
             if (results) {
                 self.results = results;
                 self.reachedLastPage = lastPage;
+                [self saveCachedPage:results];
             }
             [self.tableView reloadData];
         });
     });
+}
+
+#pragma mark Last page cache
+
+// The keyless CurseForge mirror answers a first page in 20-60s. Keeping the last
+// answer per filter set means the tab opens with a list instead of a spinner.
+- (NSString *)listCacheKey {
+    NSMutableDictionary *key = self.filters.mutableCopy ?: [NSMutableDictionary new];
+    key[@"provider"] = self.provider ?: @"";
+    key[@"contentType"] = self.contentType ?: @"";
+    NSMutableString *signature = [NSMutableString string];
+    for (NSString *name in [key.allKeys sortedArrayUsingSelector:@selector(compare:)]) [signature appendFormat:@"%@=%@;", name, key[name]];
+    NSData *data = [signature dataUsingEncoding:NSUTF8StringEncoding] ?: [NSData data];
+    NSUInteger hash = 5381;
+    const unsigned char *bytes = data.bytes;
+    for (NSUInteger i = 0; i < data.length; i++) hash = ((hash << 5) + hash) ^ bytes[i];
+    return [NSString stringWithFormat:@"%@-%lx", self.provider ?: @"list", (unsigned long)hash];
+}
+- (NSString *)listCachePath {
+    NSString *directory = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:@"modlist"];
+    [NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:nil];
+    return [directory stringByAppendingPathComponent:[self.listCacheKey stringByAppendingString:@".json"]];
+}
+- (void)loadCachedPage {
+    if (self.results.count) return;
+    NSData *data = [NSData dataWithContentsOfFile:self.listCachePath];
+    if (!data.length) return;
+    id cached = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![cached isKindOfClass:NSArray.class] || ![cached count]) return;
+    self.results = cached;
+    [self.tableView reloadData];
+}
+- (void)saveCachedPage:(NSArray *)results {
+    if (!results.count) return;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:results options:0 error:nil];
+    if (data.length) [data writeToFile:self.listCachePath atomically:YES];
+}
+- (void)cancelLoading {
+    // The request cannot be aborted from here (it runs on its own session), but the
+    // answer is dropped by generation, so this stops the wait immediately.
+    self.requestGeneration++;
+    self.loading = NO;
+    self.searchError = nil;
+    [self.tableView reloadData];
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
@@ -695,9 +745,12 @@ static NSString *MRCategorySymbol(NSString *category) {
         NSString *key = self.loading ? @"mods.loading" : self.searchError ? @"mods.retry" : !self.results.count ? @"mods.empty" : @"mods.load_more";
         BOOL unconfigured = [self.provider isEqual:@"curseforge"] && ![CurseForgeAPI isConfigured];
         cell.textLabel.text = unconfigured ? localize(@"content.curseforge.pending", nil) : localize(key, nil);
-        cell.detailTextLabel.text = self.searchError.localizedDescription;
+        cell.detailTextLabel.text = self.loading
+            ? localize([self.provider isEqual:@"curseforge"] ? @"mods.loading_slow" : @"mods.loading_hint", nil)
+            : self.searchError.localizedDescription;
         if (unconfigured) { cell.selectionStyle = UITableViewCellSelectionStyleNone; return cell; }
-        cell.selectionStyle = self.loading || (!self.searchError && !self.results.count) ? UITableViewCellSelectionStyleNone : UITableViewCellSelectionStyleDefault;
+        if (self.loading) { cell.selectionStyle = UITableViewCellSelectionStyleDefault; return cell; }
+        cell.selectionStyle = (!self.searchError && !self.results.count) ? UITableViewCellSelectionStyleNone : UITableViewCellSelectionStyleDefault;
         return cell;
     }
     ModrinthModCell *cell = [tableView dequeueReusableCellWithIdentifier:@"mod"];
@@ -722,7 +775,9 @@ static NSString *MRCategorySymbol(NSString *category) {
         vc.filters = [self.filters copy];
         [self.searchBar resignFirstResponder];
         [self.navigationController pushViewController:vc animated:YES];
-    } else if (!self.loading) {
+    } else if (self.loading) {
+        [self cancelLoading];
+    } else {
         [self loadPage:self.results.count > 0];
     }
 }

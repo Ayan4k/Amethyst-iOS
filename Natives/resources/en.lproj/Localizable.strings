@@ -393,6 +393,8 @@
 "mods.sort.newest" = "Newest";
 "mods.sort.updated" = "Recently updated";
 "mods.loading" = "Loading…";
+"mods.loading_hint" = "Tap to cancel.";
+"mods.loading_slow" = "CurseForge can take a while. Tap to cancel.";
 "mods.retry" = "Could not load. Tap to retry.";
 "mods.empty" = "No results found. Try another search or change the filters.";
 "mods.load_more" = "Load more results";
@@ -433,10 +435,16 @@
 "content.provider" = "Download source";
 "content.search_placeholder" = "Search on %@";
 "content.curseforge.pending" = "CurseForge is not available right now.";
+"content.curseforge.key_error" = "Could not save the API key in the Keychain.";
+"content.curseforge.key_present" = "Key saved · enter a replacement";
+"content.curseforge.key_placeholder" = "CurseForge API key";
+"content.curseforge.remove_key" = "Remove key";
 "content.invalid_response" = "The service returned an invalid response. Please try again.";
 "content.section_unavailable" = "This section is not available from the selected source.";
 "content.categories.curseforge_help" = "Choose up to 10 categories from CurseForge.";
 "content.sort.popularity" = "Popularity";
+"preference.title.curseforge_api_key" = "CurseForge API key (optional)";
+"preference.description.curseforge_api_key" = "Optional. CurseForge already works without a key through a public mirror, but the mirror can be slow. If you have your own CurseForge API key, enter it here and requests go straight to CurseForge, which is much faster. It is stored in the device Keychain.";
 "content.install.profile" = "%@ folder of profile: %@";
 "content.open_project" = "Open on %@";
 "content.download.hint" = "Save this file in the selected profile’s %@ folder.";

@@ -1,8 +1,10 @@
 #import <Foundation/Foundation.h>
 #import "CurseForgeAPI.h"
 #import "ModrinthSearchFilters.h"
+#import <Security/Security.h>
 
 static NSString *CFString(id value) { return [value isKindOfClass:NSString.class] ? value : @""; }
+static NSString *CFKey(void) { return [CurseForgeAPI apiKey]; }
 static NSString *CFIdentifier(id value) { return [value isKindOfClass:NSNumber.class] ? [value stringValue] : CFString(value); }
 
 // MCIM exposes a keyless CurseForge-compatible API and file proxy.
@@ -24,9 +26,51 @@ static NSNumber *CFLoader(NSDictionary *filters) {
 }
 
 @implementation CurseForgeAPI
++ (NSDictionary *)keyQuery {
+    return @{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrService: @"Amethyst.CurseForge", (__bridge id)kSecAttrAccount: @"api-key"};
+}
+// Optional. CurseForge is usable with no key at all; the key only buys speed.
++ (NSString *)apiKey {
+    NSMutableDictionary *query = [self.keyQuery mutableCopy];
+    query[(__bridge id)kSecReturnData] = @YES;
+    CFTypeRef result = NULL;
+    OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
+    NSData *data = CFBridgingRelease(result);
+    return status == errSecSuccess ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"" : @"";
+}
++ (BOOL)setAPIKey:(NSString *)key error:(NSError **)error {
+    key = [key stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSDictionary *query = self.keyQuery;
+    OSStatus status;
+    if (!key.length) {
+        status = SecItemDelete((__bridge CFDictionaryRef)query);
+        if (status == errSecItemNotFound) status = errSecSuccess;
+    } else {
+        NSDictionary *values = @{(__bridge id)kSecValueData: [key dataUsingEncoding:NSUTF8StringEncoding]};
+        status = SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)values);
+        if (status == errSecItemNotFound) {
+            NSMutableDictionary *item = [query mutableCopy];
+            [item addEntriesFromDictionary:values];
+            item[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
+            status = SecItemAdd((__bridge CFDictionaryRef)item, NULL);
+        }
+    }
+    if (status != errSecSuccess) {
+        if (error) *error = [NSError errorWithDomain:NSOSStatusErrorDomain code:status userInfo:@{NSLocalizedDescriptionKey: NSLocalizedString(@"content.curseforge.key_error", nil)}];
+        return NO;
+    }
+    [NSNotificationCenter.defaultCenter postNotificationName:@"CurseForgeConfigurationDidChange" object:nil];
+    return YES;
+}
 - (instancetype)init {
-    // The MCIM mirror is the only transport: it needs no key from the user.
-    return [super initWithURL:@"https://mod.mcimirror.top/curseforge/v1"];
+    // Keyless by default: the MCIM mirror needs no key from the user. A user-supplied
+    // key is optional and only switches the transport to CurseForge's own API, which
+    // answers in seconds where the mirror can take the better part of a minute.
+    NSString *baseURL = CFKey().length
+        ? @"https://api.curseforge.com/v1"
+        : @"https://mod.mcimirror.top/curseforge/v1";
+    return [super initWithURL:baseURL];
 }
 
 + (BOOL)isConfigured { return YES; }
@@ -34,8 +78,17 @@ static NSNumber *CFLoader(NSDictionary *filters) {
 - (BOOL)checkConfiguration {
     return YES;
 }
+- (NSDictionary *)requestHeaders {
+    NSString *key = CFKey();
+    return key.length ? @{@"x-api-key": key} : @{};
+}
 - (id)getEndpoint:(NSString *)endpoint params:(NSDictionary *)params {
-    return [self checkConfiguration] ? [super getEndpoint:endpoint params:params] : nil;
+    if (![self checkConfiguration]) return nil;
+    // List and detail requests are allowed to run until they answer: the keyless
+    // mirror can take 20-60s and used to be cut off at 30s. Categories stay short
+    // so a dead mirror still fails visibly instead of hanging.
+    self.requestTimeout = [endpoint hasPrefix:@"mods"] ? 600 : 20;
+    return [super getEndpoint:endpoint params:params];
 }
 - (id)postEndpoint:(NSString *)endpoint params:(NSDictionary *)params {
     return [self checkConfiguration] ? [super postEndpoint:endpoint params:params] : nil;
@@ -80,7 +133,11 @@ static NSNumber *CFLoader(NSDictionary *filters) {
 }
 + (NSDictionary *)searchParameters:(NSDictionary *)filters classID:(NSNumber *)classID offset:(NSUInteger)offset {
     NSNumber *sort = @{@"relevance": @2, @"downloads": @6, @"newest": @11, @"updated": @3}[filters[@"index"]] ?: @2;
-    NSMutableDictionary *params = [@{@"gameId": @432, @"classId": classID, @"searchFilter": CFString(filters[@"name"]), @"index": @(offset), @"pageSize": @50, @"sortField": sort, @"sortOrder": @"desc"} mutableCopy];
+    // pageSize 20 instead of 50 and no empty searchFilter: measured against the
+    // mirror, that is 20s instead of 56s for the same first page.
+    NSMutableDictionary *params = [@{@"gameId": @432, @"classId": classID, @"index": @(offset), @"pageSize": @20, @"sortField": sort, @"sortOrder": @"desc"} mutableCopy];
+    NSString *searchFilter = CFString(filters[@"name"]);
+    if (searchFilter.length) params[@"searchFilter"] = searchFilter;
     NSString *game = CFString(filters[@"mcVersion"]);
     if (game.length) params[@"gameVersion"] = game;
     NSNumber *loader = CFLoader(filters);
