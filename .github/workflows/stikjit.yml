@@ -55,7 +55,9 @@ jobs:
           # CMake 3.31 pinned: CMake 4 drops compatibility with these sources.
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/cmake.tar.gz" \
             https://github.com/Kitware/CMake/releases/download/v3.31.10/cmake-3.31.10-macos-universal.tar.gz
+          # The macOS archive ships CMake.app; link its binaries onto PATH.
           tar xzf "$RUNNER_TEMP/cmake.tar.gz" -C "$TOOLS" --strip-components=1
+          for b in cmake ctest cpack; do ln -sf "$TOOLS/CMake.app/Contents/bin/$b" "$TOOLS/bin/$b"; done
           cmake_bin="$TOOLS/bin/cmake"
 
           # XcodeGen: universal prebuilt release binary.
