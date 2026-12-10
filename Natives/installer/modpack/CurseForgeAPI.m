@@ -5,6 +5,18 @@
 
 static NSString *CFString(id value) { return [value isKindOfClass:NSString.class] ? value : @""; }
 static NSString *CFKey(void) { return [CurseForgeAPI apiKey]; }
+// JSON null arrives as NSNull, and NSNull answers no selector at all: -[NSNull boolValue]
+// is a crash, not a NO. Every scalar read from an API response goes through these.
+static BOOL CFBool(id value) {
+    if ([value isKindOfClass:NSNumber.class]) return [value boolValue];
+    if ([value isKindOfClass:NSString.class]) return [(NSString *)value boolValue];
+    return NO;
+}
+static NSUInteger CFUnsigned(id value) {
+    if ([value isKindOfClass:NSNumber.class]) return [value unsignedIntegerValue];
+    if ([value isKindOfClass:NSString.class]) return [(NSString *)value integerValue] > 0 ? (NSUInteger)[(NSString *)value integerValue] : 0;
+    return 0;
+}
 static NSString *CFIdentifier(id value) { return [value isKindOfClass:NSNumber.class] ? [value stringValue] : CFString(value); }
 
 // MCIM exposes a keyless CurseForge-compatible API and file proxy.
@@ -125,7 +137,7 @@ static NSNumber *CFLoader(NSDictionary *filters) {
     if (!categories) return nil;
     NSMutableArray *records = [NSMutableArray new];
     for (id item in categories) {
-        if (![item isKindOfClass:NSDictionary.class] || ![item[@"id"] isKindOfClass:NSNumber.class] || [item[@"isClass"] boolValue]) continue;
+        if (![item isKindOfClass:NSDictionary.class] || ![item[@"id"] isKindOfClass:NSNumber.class] || CFBool(item[@"isClass"])) continue;
         if (![item[@"classId"] isEqual:classID]) continue;
         [records addObject:@{@"id": CFIdentifier(item[@"id"]), @"name": CFString(item[@"name"]), @"slug": CFString(item[@"slug"])}];
     }
@@ -166,7 +178,7 @@ static NSNumber *CFLoader(NSDictionary *filters) {
         [result addObject:@{@"id": CFIdentifier(item[@"id"]), @"provider": @"curseforge", @"contentType": [ModrinthSearchFilters contentTypeForFilters:filters], @"title": CFString(item[@"name"]), @"description": CFString(item[@"summary"]), @"author": [authors componentsJoinedByString:@", "], @"imageUrl": CFString(logo[@"thumbnailUrl"]), @"websiteUrl": CFString(links[@"websiteUrl"])}];
     }
     NSDictionary *pagination = [response[@"pagination"] isKindOfClass:NSDictionary.class] ? response[@"pagination"] : @{};
-    self.reachedLastPage = !hits.count || previous.count + hits.count >= MIN(10000, [pagination[@"totalCount"] unsignedIntegerValue]);
+    self.reachedLastPage = !hits.count || previous.count + hits.count >= MIN(10000, CFUnsigned(pagination[@"totalCount"]));
     return result;
 }
 + (NSDictionary *)versionFromFile:(NSDictionary *)file {
@@ -181,7 +193,9 @@ static NSNumber *CFLoader(NSDictionary *filters) {
         else [versions addObject:game];
     }
     NSDictionary *download = @{@"filename": CFString(file[@"fileName"]), @"url": CFMirrorDownloadURL(CFString(file[@"downloadUrl"])), @"size": [file[@"fileLength"] isKindOfClass:NSNumber.class] ? file[@"fileLength"] : @0, @"hashes": @{@"sha1": sha1}, @"primary": @YES};
-    BOOL available = [file[@"isAvailable"] boolValue] && ![file[@"isServerPack"] boolValue] && ![file[@"isEarlyAccessContent"] boolValue] && CFString(file[@"downloadUrl"]).length;
+    // isEarlyAccessContent is null for ordinary files on the mirror, which is what crashed
+    // the versions screen: [NSNull boolValue] is an unrecognized selector.
+    BOOL available = CFBool(file[@"isAvailable"]) && !CFBool(file[@"isServerPack"]) && !CFBool(file[@"isEarlyAccessContent"]) && CFString(file[@"downloadUrl"]).length;
     NSMutableArray *dependencies = [NSMutableArray new];
     for (id dep in [file[@"dependencies"] isKindOfClass:NSArray.class] ? file[@"dependencies"] : @[]) {
         if (![dep isKindOfClass:NSDictionary.class]) continue;
@@ -202,7 +216,7 @@ static NSNumber *CFLoader(NSDictionary *filters) {
         if (!files) return nil;
         for (id file in files) { NSDictionary *version = [self.class versionFromFile:file]; if (version) [versions addObject:version]; }
         NSDictionary *pagination = [response[@"pagination"] isKindOfClass:NSDictionary.class] ? response[@"pagination"] : @{};
-        if (!files.count || offset + files.count >= [pagination[@"totalCount"] unsignedIntegerValue]) break;
+        if (!files.count || offset + files.count >= CFUnsigned(pagination[@"totalCount"])) break;
     }
     return [[ModrinthSearchFilters versions:versions matchingFilters:filters] sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"date_published" ascending:NO]]];
 }
