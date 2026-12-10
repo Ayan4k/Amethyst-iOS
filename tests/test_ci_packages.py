@@ -49,6 +49,9 @@ class CIPackageTests(unittest.TestCase):
                 VERIFY.FRAMEWORK + "Info.plist": plistlib.dumps({"CFBundleExecutable": "StikJIT",
                     "AmethystJITMemoryFix": "full-width-v1"}),
                 VERIFY.FRAMEWORK + "StikJIT": b"framework fixture",
+                VERIFY.PAIRING + "Info.plist": plistlib.dumps({
+                    "CFBundleIdentifier": bundle_id + ".Pairing"}),
+                VERIFY.PAIRING + "AmethystPairing": b"pairing framework fixture",
             })
         return files
 
@@ -93,7 +96,7 @@ class CIPackageTests(unittest.TestCase):
     def test_missing_or_empty_helper_files_are_rejected(self):
         for member in (VERIFY.HELPER + "Info.plist", VERIFY.HELPER + "AmethystJITHelper",
                        VERIFY.FRAMEWORK + "Info.plist", VERIFY.FRAMEWORK + "StikJIT",
-                       VERIFY.FRAMEWORK + "StikJIT"):
+                       VERIFY.PAIRING + "Info.plist", VERIFY.PAIRING + "AmethystPairing"):
             for empty in (False, True):
                 with self.subTest(member=member, empty=empty):
                     files = self.fixture()
