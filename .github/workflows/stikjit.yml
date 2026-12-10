@@ -11,39 +11,10 @@ permissions:
   contents: read
 
 jobs:
-  shaderc:
-    name: Build iOS shaderc native
-    runs-on: macos-26
-    timeout-minutes: 240
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      # Homebrew has no bottles left for the Intel image, so that job spent its
-      # time compiling cmake and python from source. The arm64 image has both,
-      # and this pins the CMake 3.x the shaderc sources still expect.
-      - name: Install build deps
-        run: |
-          python3 -m venv "$RUNNER_TEMP/tools"
-          "$RUNNER_TEMP/tools/bin/python3" -m pip install --disable-pip-version-check cmake==3.31.10
-          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
-          cmake --version
-
-      - name: Build iOS shaderc
-        run: bash lwjgl-ios/build-shaderc-ios-cmake.bash
-
-      - name: Upload shaderc native
-        uses: actions/upload-artifact@v4
-        with:
-          name: libshaderc-ios
-          path: lwjgl-ios/out/libshaderc.dylib
-          if-no-files-found: error
-
   build:
     name: StikJIT build
-    needs: shaderc
     runs-on: xcode-27
-    timeout-minutes: 180
+    timeout-minutes: 240
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       HOMEBREW_NO_AUTO_UPDATE: 1
@@ -85,11 +56,10 @@ jobs:
           brew install --overwrite make ldid temurin@8 xcodegen
           cmake --version
 
-      - name: Download iOS shaderc native
-        uses: actions/download-artifact@v4
-        with:
-          name: libshaderc-ios
-          path: lwjgl-ios/out
+      - name: Build iOS shaderc
+        run: |
+          export PATH="$RUNNER_TEMP/tools/bin:/opt/homebrew/bin:$PATH"
+          bash lwjgl-ios/build-shaderc-ios-cmake.bash
 
       - name: Install iOS shaderc native
         run: |
@@ -108,9 +78,9 @@ jobs:
           echo "installed:"
           xcrun nm -gU Natives/resources/Frameworks/lwjgl34/libshaderc.dylib | grep -E 'spvSoftwareVersionString|spvContextCreate|shaderc_compile_into_spv'
 
-      - name: Build for ios
+      - name: Build packages
         run: |
-          export PATH=/usr/local/bin:/opt/homebrew/bin:$PATH
+          export PATH="$RUNNER_TEMP/tools/bin:/opt/homebrew/bin:$PATH"
           gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=2
           gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=2 TROLLSTORE_JIT_ENT=1
 
