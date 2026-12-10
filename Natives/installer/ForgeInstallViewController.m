@@ -526,6 +526,12 @@
         NSString *minorComponent = components[1];
         
         if ([self isNumeric:majorComponent] && [self isNumeric:minorComponent]) {
+            // NeoForge drops the leading "1." of the Minecraft version it is built for:
+            // 21.4.114 is Minecraft 1.21.4, but 26.4.0.13 is Minecraft 26.4, whose own id has
+            // no leading "1." any more.
+            if (majorComponent.integerValue >= 26) {
+                return [NSString stringWithFormat:@"%@.%@", majorComponent, minorComponent];
+            }
             NSString *mcVersion = [NSString stringWithFormat:@"1.%@.%@", majorComponent, minorComponent];
             return mcVersion;
         }
