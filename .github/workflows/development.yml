@@ -68,7 +68,11 @@ jobs:
           xcode-version: '26.2'
 
       - name: Install Dependencies
-        run: brew install make ldid temurin@8
+        run: |
+          # openssl@1.1 is linked as /usr/local/bin/openssl on the Intel image, which makes
+          # Homebrew's link of openssl@3 fail and takes the whole install down with it.
+          brew unlink openssl@1.1 || true
+          brew install --overwrite make ldid temurin@8
 
       - name: Download iOS shaderc native
         uses: actions/download-artifact@v4
