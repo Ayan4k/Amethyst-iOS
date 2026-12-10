@@ -6,6 +6,7 @@ static PLProfiles* current;
 NSNotificationName const PLProfilesDidChangeNotification = @"PLProfilesDidChange";
 
 @interface PLProfiles()
+- (void)adoptOrphanedModLoaderVersions;
 @end
 
 @implementation PLProfiles
@@ -31,6 +32,7 @@ NSNotificationName const PLProfilesDidChangeNotification = @"PLProfilesDidChange
 
 + (void)updateCurrent {
     current = [[PLProfiles alloc] initWithCurrentInstance];
+    [current adoptOrphanedModLoaderVersions];
     [NSNotificationCenter.defaultCenter postNotificationName:PLProfilesDidChangeNotification object:current];
 }
 
@@ -76,6 +78,69 @@ NSNotificationName const PLProfilesDidChangeNotification = @"PLProfilesDidChange
 
 - (id)profiles {
     return self.profileDict[@"profiles"];
+}
+
+// The Forge and NeoForge installers only add their launcher profile in the last step of the
+// install ("Injecting profile"), after the vanilla client, the mod loader libraries and the
+// binary patchers. When that step never runs, the version is installed but no profile points at
+// it, so it never shows up in the Profiles list. Adopt any installed Forge/NeoForge version that
+// no profile references yet.
+- (void)adoptOrphanedModLoaderVersions {
+    NSMutableDictionary *profiles = self.profileDict[@"profiles"];
+    if (![profiles isKindOfClass:NSMutableDictionary.class]) {
+        return;
+    }
+
+    NSString *versionsPath = [@(getenv("GAME_DIR")) stringByAppendingPathComponent:@"versions"];
+    NSArray<NSString *> *versionIds = [NSFileManager.defaultManager contentsOfDirectoryAtPath:versionsPath error:nil];
+    NSArray *adopted = getPrefObject(@"internal.adopted_modloader_profiles");
+    if (![adopted isKindOfClass:NSArray.class]) {
+        adopted = @[];
+    }
+    NSMutableArray<NSString *> *adoptedIds = adopted.mutableCopy;
+    BOOL didAdd = NO;
+
+    for (NSString *versionId in versionIds) {
+        if (![versionId.lowercaseString containsString:@"forge"]) {
+            continue;
+        }
+        if ([adoptedIds containsObject:versionId]) {
+            // Added here before, so the user deleted it on purpose. Do not bring it back.
+            continue;
+        }
+
+        BOOL isProfiled = NO;
+        for (NSDictionary *profile in profiles.allValues) {
+            if ([profile[@"lastVersionId"] isEqualToString:versionId]) {
+                isProfiled = YES;
+                break;
+            }
+        }
+        if (isProfiled) {
+            continue;
+        }
+
+        // A version directory without its json never finished installing, there is nothing to launch.
+        NSString *versionJson = [[versionsPath stringByAppendingPathComponent:versionId]
+            stringByAppendingPathComponent:[versionId stringByAppendingString:@".json"]];
+        if (![NSFileManager.defaultManager fileExistsAtPath:versionJson]) {
+            continue;
+        }
+
+        NSLog(@"[PLProfiles] Adding missing profile for installed version %@", versionId);
+        profiles[versionId] = [@{
+            @"name": versionId,
+            @"type": @"custom",
+            @"lastVersionId": versionId
+        } mutableCopy];
+        [adoptedIds addObject:versionId];
+        didAdd = YES;
+    }
+
+    if (didAdd) {
+        setPrefObject(@"internal.adopted_modloader_profiles", adoptedIds);
+        [self save];
+    }
 }
 
 - (id)selectedProfile {
