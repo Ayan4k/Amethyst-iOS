@@ -503,7 +503,6 @@ dep_dh:
 stikjit: native
 ifeq ($(BUILTIN_STIKJIT),1)
 	bash $(SOURCEDIR)/scripts/build-stikjit-helper.sh build $(SOURCEDIR) $(WORKINGDIR) "$(SDKPATH)" $(CMAKE_BUILD_TYPE)
-	bash $(SOURCEDIR)/scripts/build-ondevice-pairing.sh build $(SOURCEDIR) $(WORKINGDIR) "$(SDKPATH)" $(CMAKE_BUILD_TYPE)
 endif
 
 payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan dep_jna dep_dh java jre assets stikjit
@@ -525,9 +524,8 @@ payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan dep_jna dep_dh ja
 	cp $(WORKINGDIR)/libjnidispatch.jnilib $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1
 ifeq ($(BUILTIN_STIKJIT),1)
 	bash $(SOURCEDIR)/scripts/build-stikjit-helper.sh embed $(SOURCEDIR) $(WORKINGDIR)
-	bash $(SOURCEDIR)/scripts/build-ondevice-pairing.sh embed $(SOURCEDIR) $(WORKINGDIR)
 else
-	rm -rf $(WORKINGDIR)/AngelAuraAmethyst.app/PlugIns/AmethystJITHelper.appex $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/StikJIT.framework $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/AmethystPairing.framework
+	rm -rf $(WORKINGDIR)/AngelAuraAmethyst.app/PlugIns/AmethystJITHelper.appex $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/StikJIT.framework
 endif
 	cp -R $(SOURCEDIR)/JavaApp/libs/others/* $(WORKINGDIR)/AngelAuraAmethyst.app/libs/ || exit 1
 	for sub in $(LWJGL_SUBS); do mkdir -p $(WORKINGDIR)/AngelAuraAmethyst.app/libs/$$sub || exit 1; done

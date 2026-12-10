@@ -21,7 +21,7 @@
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return section == 0 ? 3 : 8;
+    return section == 0 ? 3 : 7;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
@@ -46,7 +46,7 @@
         cell.accessoryType = [getPrefObject(@"jit.method") isEqual:method] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
         cell.userInteractionEnabled = !jit.busy && (indexPath.row != 1 || available);
     } else {
-        NSArray *titles = @[@"jit.status.title", jit.pairing ? @"jit.pairing.local.cancel" : @"jit.pairing.local", @"jit.pairing.import", @"jit.prepare", @"jit.txm.title", @"jit.force_script", @"jit.reset_ddi", @"jit.pairing.remove"];
+        NSArray *titles = @[@"jit.status.title", @"jit.pairing.import", @"jit.prepare", @"jit.txm.title", @"jit.force_script", @"jit.reset_ddi", @"jit.pairing.remove"];
         cell.textLabel.text = localize(titles[indexPath.row], nil);
         cell.userInteractionEnabled = available && !jit.busy;
         switch (indexPath.row) {
@@ -56,23 +56,18 @@
                 cell.userInteractionEnabled = NO;
                 break;
             case 1:
-                cell.detailTextLabel.text = jit.pairing ? localize(@"jit.pairing.local.cancel_detail", nil) :
-                    (BuiltinJIT.onDevicePairingUnavailableReason ?: localize(@"jit.pairing.local.detail", nil));
-                cell.userInteractionEnabled = jit.pairing || (!jit.busy && BuiltinJIT.onDevicePairingUnavailableReason == nil);
-                break;
-            case 2:
                 cell.detailTextLabel.text = jit.pairingFileName ?: localize(@"jit.pairing.missing", nil);
                 cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
                 break;
-            case 3:
+            case 2:
                 cell.userInteractionEnabled &= jit.hasPairingFile;
                 break;
-            case 4:
+            case 3:
                 cell.detailTextLabel.text = localize(jit.txmPresent ? (jit.txmPresent.boolValue ? @"jit.txm.present" : @"jit.txm.absent") : @"jit.txm.unknown", nil);
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
                 cell.userInteractionEnabled = NO;
                 break;
-            case 5: {
+            case 4: {
                 UISwitch *toggle = [UISwitch new];
                 toggle.on = getPrefBool(@"jit.force_script");
                 toggle.enabled = cell.userInteractionEnabled;
@@ -82,14 +77,14 @@
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
                 break;
             }
-            case 7:
+            case 6:
                 cell.textLabel.textColor = UIColor.systemRedColor;
                 cell.userInteractionEnabled &= jit.hasPairingFile;
                 break;
         }
     }
     // Status rows remain legible while an operation is running.
-    cell.textLabel.enabled = cell.userInteractionEnabled || (indexPath.section == 1 && (indexPath.row == 0 || indexPath.row == 4));
+    cell.textLabel.enabled = cell.userInteractionEnabled || (indexPath.section == 1 && (indexPath.row == 0 || indexPath.row == 3));
     return cell;
 }
 
@@ -111,26 +106,15 @@
     };
     switch (indexPath.row) {
         case 1: {
-            if (BuiltinJIT.shared.pairing) { [BuiltinJIT.shared cancelOnDevicePairing]; break; }
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:localize(@"jit.pairing.local", nil)
-                message:localize(@"jit.pairing.local.instructions", nil) preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:nil]];
-            [alert addAction:[UIAlertAction actionWithTitle:localize(@"jit.pairing.local.start", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-                [BuiltinJIT.shared startOnDevicePairingWithCompletion:completion];
-            }]];
-            [self presentViewController:alert animated:YES completion:nil];
-            break;
-        }
-        case 2: {
             UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
             picker.delegate = self;
             picker.allowsMultipleSelection = NO;
             [self presentViewController:picker animated:YES completion:nil];
             break;
         }
-        case 3: [BuiltinJIT.shared prepareWithCompletion:completion]; break;
-        case 6: [BuiltinJIT.shared resetDDIWithCompletion:completion]; break;
-        case 7: {
+        case 2: [BuiltinJIT.shared prepareWithCompletion:completion]; break;
+        case 5: [BuiltinJIT.shared resetDDIWithCompletion:completion]; break;
+        case 6: {
             UIAlertController *alert = [UIAlertController alertControllerWithTitle:localize(@"jit.pairing.remove", nil) message:localize(@"jit.pairing.remove_confirm", nil) preferredStyle:UIAlertControllerStyleAlert];
             [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:nil]];
             [alert addAction:[UIAlertAction actionWithTitle:localize(@"jit.pairing.remove", nil) style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
