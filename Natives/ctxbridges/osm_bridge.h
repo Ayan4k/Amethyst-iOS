@@ -24,5 +24,6 @@ typedef struct {
 } osm_render_window_t;
 
 void osm_swap_buffers();
+bool osm_thread_has_current(osm_render_window_t *bundle);
 void osm_destroy_context(osm_render_window_t *bundle);
 void set_osm_bridge_tbl();

@@ -106,6 +106,8 @@ final class SDL3GLContext {
     private static boolean zinkChecked;
     private static boolean zinkSelected;
     private static boolean zinkFailed;
+    // last zink context made current anywhere, so a second thread can pick it up before it draws
+    private static long lastZinkContext;
 
     // libOSMesa renders through Mesa's zink driver, it has no EGL and no view of its own
     static boolean zink() {
@@ -377,6 +379,7 @@ final class SDL3GLContext {
     private static native void nativeSetDrawableSize(long layer, int w, int h);
 
     private static native long nativeZinkCreate(long share);
+    private static native void nativeZinkEnsureCurrent();
     private static native boolean nativeZinkMakeCurrent(long context);
     private static native boolean nativeZinkSwap();
     private static native void nativeZinkDestroy(long context);
@@ -390,6 +393,7 @@ final class SDL3GLContext {
             return 0L;
         }
         try {
+            ensureCurrent();
             return nativeZinkProc(namePtr);
         } catch (Throwable t) {
             SDL3GL.once("zink.proc", "gl lookups through zink are off: " + t);
@@ -573,6 +577,7 @@ final class SDL3GLContext {
         long[] cur = current.get();
         cur[0] = window;
         cur[1] = context;
+        lastZinkContext = context;
         SDL3GL.once("zink.context", "Zink context created: " + zinkInfo()
             + " (minecraft asked " + attr(SDLVideo.SDL_GL_CONTEXT_MAJOR_VERSION, 0) + "." + attr(SDLVideo.SDL_GL_CONTEXT_MINOR_VERSION, 0) + ")");
         return context;
@@ -618,6 +623,7 @@ final class SDL3GLContext {
                 }
                 cur[0] = target;
                 cur[1] = context;
+                lastZinkContext = context;
                 return true;
             }
             long target = window != 0L ? window : c.window;
@@ -640,8 +646,18 @@ final class SDL3GLContext {
         }
     }
 
+    // minecraft tracks "the context is current" in static fields, so a thread that never called
+    // SDL_GL_MakeCurrent still draws on it; osmesa has to apply the context on that thread first
+    static void ensureCurrent() {
+        if (!zink() || lastZinkContext == 0L) {
+            return;
+        }
+        nativeZinkEnsureCurrent();
+    }
+
     static boolean swap(long window) {
         if (zink()) {
+            ensureCurrent();
             return nativeZinkSwap();
         }
         Win w;
@@ -702,6 +718,9 @@ final class SDL3GLContext {
                     nativeZinkMakeCurrent(0L);
                     cur[0] = 0L;
                     cur[1] = 0L;
+                }
+                if (lastZinkContext == context) {
+                    lastZinkContext = 0L;
                 }
                 nativeZinkDestroy(context);
                 return true;

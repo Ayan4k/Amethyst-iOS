@@ -9,6 +9,8 @@
 #include <string.h>
 #include <os/lock.h>
 #include <objc/runtime.h>
+#include <pthread.h>
+#include <stdio.h>
 #include "jni.h"
 #include "renderer_info.h"
 #include "ctxbridges/osm_bridge.h"
@@ -47,9 +49,22 @@ static void AMScheduleEmbedRetry(int attempt);
 extern bool osm_init(void);
 extern osm_render_window_t *osm_init_context(osm_render_window_t *share);
 extern void osm_make_current(osm_render_window_t *bundle);
+extern bool osm_thread_has_current(osm_render_window_t *bundle);
 
 static void *sZinkLib = NULL;
 static bool sZinkUp = false;
+// the context that is current process wide, so any other thread can apply it before it draws
+static osm_render_window_t *sZinkContext = NULL;
+
+static const char *AMZinkThreadName(void) {
+    static char buf[128];
+    NSString *name = NSThread.currentThread.name;
+    if (name.length == 0) {
+        name = [NSString stringWithFormat:@"thread-%p", (void *)pthread_self()];
+    }
+    snprintf(buf, sizeof(buf), "%s", name.UTF8String);
+    return buf;
+}
 
 static bool AMZinkSelected(void) {
     return ame_renderer_from_name(getenv("AME_RENDERER")) == AME_RENDERER_ZINK;
@@ -126,7 +141,21 @@ Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkMakeCurrent(JNIEnv *env, jclass clazz
     if (!sZinkUp) return JNI_FALSE;
     if (context != 0) AMZinkEnsureSize();
     osm_make_current((osm_render_window_t *)(intptr_t)context);
+    sZinkContext = context != 0 ? (osm_render_window_t *)(intptr_t)context : NULL;
     return JNI_TRUE;
+}
+
+// minecraft keeps "which context is current" in static fields, so the render thread never calls
+// SDL_GL_MakeCurrent itself; the bridge applies the context on whatever thread asks for it
+JNIEXPORT void JNICALL
+Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkEnsureCurrent(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+
+    if (!sZinkUp || sZinkContext == NULL) return;
+    if (osm_thread_has_current(sZinkContext)) return;
+    NSLog(@"[ZinkBridge] applying the zink context on %s", AMZinkThreadName());
+    osm_make_current(sZinkContext);
 }
 
 JNIEXPORT jboolean JNICALL
@@ -145,6 +174,7 @@ Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkDestroy(JNIEnv *env, jclass clazz, jl
     (void)clazz;
 
     if (!sZinkUp || context == 0) return;
+    if (sZinkContext == (osm_render_window_t *)(intptr_t)context) sZinkContext = NULL;
     osm_destroy_context((osm_render_window_t *)(intptr_t)context);
 }
 
@@ -155,6 +185,10 @@ Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkProc(JNIEnv *env, jclass clazz, jlong
     (void)clazz;
 
     if (name == 0 || !AMZinkStart()) return 0;
+    if (sZinkContext != NULL && !osm_thread_has_current(sZinkContext)) {
+        NSLog(@"[ZinkBridge] applying the zink context on %s", AMZinkThreadName());
+        osm_make_current(sZinkContext);
+    }
     return (jlong)(intptr_t)dlsym(AMZinkLibrary(), (const char *)(intptr_t)name);
 }
 
