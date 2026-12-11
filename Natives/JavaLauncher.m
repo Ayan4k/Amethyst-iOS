@@ -141,19 +141,25 @@ static BOOL versionHasVulkanBackend(NSString *versionId) {
     return found;
 }
 
-// the graphicsApi the game will actually boot with, read back from its own options.txt
+// the graphics api the game will actually boot with, read back from its own options.txt.
+// 26.4 stores it under preferredGraphicsBackend (the label is options.graphicsApi, the key is not)
 static NSString *AMGameGraphicsApi(NSString *gameDir, NSString *fallback) {
     if (gameDir.length == 0) return fallback;
     NSString *path = [gameDir stringByAppendingPathComponent:@"options.txt"];
     NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
-    if (text.length == 0) return fallback;
+    if (text.length == 0) {
+        NSLog(@"[JavaLauncher] no options.txt at %@, graphics api falls back to %@", path, fallback);
+        return fallback;
+    }
     for (NSString *line in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
-        if (![line hasPrefix:@"graphicsApi:"]) continue;
-        NSString *value = [line substringFromIndex:@"graphicsApi:".length];
+        if (![line hasPrefix:@"preferredGraphicsBackend:"]) continue;
+        NSString *value = [line substringFromIndex:@"preferredGraphicsBackend:".length];
         value = [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
         value = [value stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\""]];
+        NSLog(@"[JavaLauncher] options.txt says preferredGraphicsBackend=%@ (%@)", value, path);
         return value.length ? value : fallback;
     }
+    NSLog(@"[JavaLauncher] options.txt has no preferredGraphicsBackend line (%@), graphics api falls back to %@", path, fallback);
     return fallback;
 }
 

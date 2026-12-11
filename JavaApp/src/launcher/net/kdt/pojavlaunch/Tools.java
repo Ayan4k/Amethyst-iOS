@@ -73,42 +73,87 @@ public final class Tools {
             
         Class<?> clazz = loader.loadClass(versionInfo.mainClass);
         Method method = clazz.getMethod("main", String[].class);
-        installShutdownDump();
+        installShutdownDump(Thread.currentThread());
         try {
             method.invoke(null, new Object[]{launchArgs});
-            System.out.println("[Amethyst] Main.main returned normally");
+            log("[Amethyst] Main.main returned normally");
         } catch (java.lang.reflect.InvocationTargetException e) {
             Throwable cause = e.getCause() != null ? e.getCause() : e;
-            System.out.println("[Amethyst] Main.main threw " + cause);
+            log("[Amethyst] Main.main threw " + cause);
             cause.printStackTrace();
             throw cause;
         }
     }
 
-    // the game can end without an exception and without a crash report, so leave a trace of
-    // which thread was where when the jvm started to go down
-    private static void installShutdownDump() {
+    private static void log(String line) {
+        System.out.println(line);
+        System.out.flush();
+        System.err.println(line);
+        System.err.flush();
+    }
+
+    private static volatile StackTraceElement[] lastGameThreadFrames;
+
+    private static void dumpThread(Thread thread, StackTraceElement[] frames) {
+        log("[Amethyst] thread \"" + thread.getName() + "\" state=" + thread.getState()
+            + " daemon=" + thread.isDaemon() + " alive=" + thread.isAlive());
+        for (StackTraceElement frame : frames) {
+            log("[Amethyst]     at " + frame);
+        }
+    }
+
+    private static void dumpAllThreads(String why) {
         try {
+            Map<Thread, StackTraceElement[]> all = Thread.getAllStackTraces();
+            log("[Amethyst] " + why + ", live threads=" + all.size());
+            for (Map.Entry<Thread, StackTraceElement[]> entry : all.entrySet()) {
+                dumpThread(entry.getKey(), entry.getValue());
+            }
+            StackTraceElement[] game = lastGameThreadFrames;
+            if (game != null && game.length > 0) {
+                log("[Amethyst] last known frames of the game thread:");
+                for (StackTraceElement frame : game) {
+                    log("[Amethyst]     at " + frame);
+                }
+            }
+        } catch (Throwable t) {
+            log("[Amethyst] thread dump failed: " + t);
+        }
+    }
+
+    // the game can end without an exception and without a crash report. sample the game thread while
+    // it runs, so its frames survive the moment it ends, and dump everything when the jvm goes down
+    private static void installShutdownDump(final Thread gameThread) {
+        try {
+            Thread sampler = new Thread(new Runnable() {
+                public void run() {
+                    while (true) {
+                        try {
+                            Thread.sleep(200L);
+                        } catch (InterruptedException e) {
+                            return;
+                        }
+                        if (!gameThread.isAlive()) {
+                            log("[Amethyst] game thread \"" + gameThread.getName() + "\" is gone");
+                            dumpAllThreads("after the game thread ended");
+                            return;
+                        }
+                        StackTraceElement[] frames = gameThread.getStackTrace();
+                        if (frames.length > 0) {
+                            lastGameThreadFrames = frames;
+                        }
+                    }
+                }
+            }, "Amethyst game thread sampler");
+            sampler.setDaemon(true);
+            sampler.start();
             Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() {
                 public void run() {
-                    try {
-                        System.out.println("[Amethyst] jvm shutting down, dumping threads");
-                        Map<Thread, StackTraceElement[]> all = Thread.getAllStackTraces();
-                        for (Map.Entry<Thread, StackTraceElement[]> entry : all.entrySet()) {
-                            Thread thread = entry.getKey();
-                            System.out.println("[Amethyst] thread \"" + thread.getName() + "\" state=" + thread.getState()
-                                + " daemon=" + thread.isDaemon() + " alive=" + thread.isAlive());
-                            for (StackTraceElement frame : entry.getValue()) {
-                                System.out.println("[Amethyst]     at " + frame);
-                            }
-                        }
-                    } catch (Throwable t) {
-                        System.out.println("[Amethyst] thread dump failed: " + t);
-                    }
+                    dumpAllThreads("jvm shutting down");
                 }
             }, "Amethyst shutdown dump"));
         } catch (Throwable t) {
-            System.out.println("[Amethyst] could not install the shutdown dump: " + t);
+            log("[Amethyst] could not install the thread instrumentation: " + t);
         }
     }
 
