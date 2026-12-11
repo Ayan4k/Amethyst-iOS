@@ -62,6 +62,10 @@ embed_framework() {
     rm -rf "$app/Frameworks/$name.framework"
     cp -R "$framework" "$app/Frameworks/"
     install_name_tool -id "@rpath/$name.framework/$name" "$app/Frameworks/$name.framework/$name"
+    # the app is signed with ldid later and that step does not touch embedded frameworks
+    if command -v ldid >/dev/null 2>&1; then
+        ldid -S "$app/Frameworks/$name.framework/$name" || true
+    fi
     echo "[Amethyst] account framework embedded in the app bundle"
 }
 
