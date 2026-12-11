@@ -105,19 +105,28 @@ public class PojavLauncher {
     // fit". Wrapping the function pointer LWJGL hands the game fixes the value at the last point we
     // own and logs every call, so a device log shows whether this is the path the game uses.
     private static void installGlGetIntegervWrapper() {
+        final long address = glWrapperAddress();
         try {
-            final long address = glWrapperAddress();
-            if (address == 0L) {
-                System.out.println("[AmethystGL] wrapper address unavailable, glGetIntegerv left alone");
-                return;
-            }
             Class<?> glClass = Class.forName("org.lwjgl.opengl.GL");
-            org.lwjgl.system.FunctionProvider base =
-                    (org.lwjgl.system.FunctionProvider) glClass.getMethod("getFunctionProvider").invoke(null);
-            if (base == null) {
-                System.out.println("[AmethystGL] no gl function provider yet, glGetIntegerv left alone");
+            Object provider = glClass.getMethod("getFunctionProvider").invoke(null);
+            if (provider instanceof org.lwjgl.system.FunctionProvider) {
+                org.lwjgl.system.FunctionProvider base = (org.lwjgl.system.FunctionProvider) provider;
+                System.out.println("[AmethystGL] provider glGetIntegerv was 0x"
+                        + Long.toHexString(base.getFunctionAddress("glGetIntegerv")));
+            }
+            // This LWJGL has no GL.setFunctionProvider, so the hook that matters is native: rebind
+            // dlsym inside liblwjgl before the game builds its GL function table.
+            org.lwjgl.sdl.SDL3Bridge.nativeInstallGlGetIntegervHook();
+            System.out.println("[AmethystGL] native dlsym hook for glGetIntegerv requested, wrapper 0x"
+                    + Long.toHexString(address));
+            if (address == 0L) {
+                System.out.println("[AmethystGL] no wrapper address, provider swap skipped");
                 return;
             }
+            if (!(provider instanceof org.lwjgl.system.FunctionProvider)) {
+                return;
+            }
+            final org.lwjgl.system.FunctionProvider base = (org.lwjgl.system.FunctionProvider) provider;
             org.lwjgl.system.FunctionProvider wrapper = new org.lwjgl.system.FunctionProvider() {
                 @Override
                 public long getFunctionAddress(CharSequence name) {
@@ -132,12 +141,14 @@ public class PojavLauncher {
                     return base.getFunctionAddress(name);
                 }
             };
-            System.out.println("[AmethystGL] provider glGetIntegerv was 0x"
-                    + Long.toHexString(base.getFunctionAddress("glGetIntegerv")));
-            glClass.getMethod("setFunctionProvider", org.lwjgl.system.FunctionProvider.class).invoke(null, wrapper);
-            System.out.println("[AmethystGL] glGetIntegerv wrapper installed at 0x" + Long.toHexString(address));
+            try {
+                glClass.getMethod("setFunctionProvider", org.lwjgl.system.FunctionProvider.class).invoke(null, wrapper);
+                System.out.println("[AmethystGL] glGetIntegerv wrapper installed at 0x" + Long.toHexString(address));
+            } catch (NoSuchMethodException missing) {
+                System.out.println("[AmethystGL] this LWJGL has no setFunctionProvider, relying on the native dlsym hook");
+            }
         } catch (Throwable t) {
-            System.out.println("[AmethystGL] glGetIntegerv wrapper not installed: " + t);
+            System.out.println("[AmethystGL] glGetIntegerv wrapper setup failed: " + t);
         }
     }
 

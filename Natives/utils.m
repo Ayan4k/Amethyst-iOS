@@ -2,6 +2,8 @@
 
 #include "jni.h"
 #include <dlfcn.h>
+#include <mach-o/dyld.h>
+#include "external/fishhook/fishhook.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -363,4 +365,45 @@ __attribute__((constructor)) static void ame_publish_gl_wrapper_address(void) {
     char address[32];
     snprintf(address, sizeof address, "%p", (void *)&ame_gl_get_integerv);
     setenv(AME_GL_WRAPPER_ENV, address, 1);
+}
+
+#pragma mark - dlsym hook for glGetIntegerv
+
+// This LWJGL has no GL.setFunctionProvider, so the provider cannot be swapped from Java. The game
+// gets every GL entry point through dlsym inside liblwjgl, so rebind dlsym in that image and hand
+// back the wrapper for glGetIntegerv. Everything else is forwarded untouched.
+
+static void *(*ame_orig_dlsym)(void *, const char *);
+
+static void *ame_dlsym_hook(void *handle, const char *symbol) {
+    if (symbol != NULL && (strcmp(symbol, "glGetIntegerv") == 0 || strcmp(symbol, "glGetInteger") == 0)) {
+        NSLog(@"[AmethystGL] dlsym(%s) answered with the wrapper", symbol);
+        return (void *)&ame_gl_get_integerv;
+    }
+    if (ame_orig_dlsym == NULL) {
+        NSLog(@"[AmethystGL] dlsym(%s) has no original to forward to", symbol ? symbol : "(null)");
+        return NULL;
+    }
+    return ame_orig_dlsym(handle, symbol);
+}
+
+void ame_install_gl_get_integerv_dlsym_hook(void) {
+    static int installed;
+    if (installed) {
+        NSLog(@"[AmethystGL] dlsym hook already installed");
+        return;
+    }
+    installed = 1;
+    static struct rebinding rebinding = {"dlsym", (void *)ame_dlsym_hook, (void **)&ame_orig_dlsym};
+    uint32_t count = _dyld_image_count();
+    int rebound = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        const char *name = _dyld_get_image_name(i);
+        if (name == NULL || strstr(name, "lwjgl") == NULL) continue;
+        int rc = rebind_symbols_image((void *)_dyld_get_image_header(i),
+                                      _dyld_get_image_vmaddr_slide(i), &rebinding, 1);
+        NSLog(@"[AmethystGL] dlsym hook in %s -> rc=%d original=%p", name, rc, (void *)ame_orig_dlsym);
+        rebound++;
+    }
+    NSLog(@"[AmethystGL] dlsym hook installed in %d lwjgl image(s)", rebound);
 }
