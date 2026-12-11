@@ -200,7 +200,22 @@ Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkProc(JNIEnv *env, jclass clazz, jlong
         NSLog(@"[ZinkBridge] applying the zink context on %s", AMZinkThreadName());
         osm_make_current(sZinkContext);
     }
-    return (jlong)(intptr_t)dlsym(AMZinkLibrary(), (const char *)(intptr_t)name);
+    void *address = dlsym(AMZinkLibrary(), (const char *)(intptr_t)name);
+    if (address == NULL) {
+        // a missing entry point is what the game reports as "no context is current or a function
+        // that is not available", so name the function once instead of leaving it to guesswork
+        static NSMutableSet<NSString *> *missing;
+        static dispatch_once_t missingOnce;
+        dispatch_once(&missingOnce, ^{ missing = [NSMutableSet set]; });
+        NSString *symbol = @((const char *)(intptr_t)name);
+        @synchronized (missing) {
+            if (![missing containsObject:symbol]) {
+                [missing addObject:symbol];
+                NSLog(@"[SDL3 GL] libOSMesa has no entry point for %@", symbol);
+            }
+        }
+    }
+    return (jlong)(intptr_t)address;
 }
 
 JNIEXPORT jboolean JNICALL

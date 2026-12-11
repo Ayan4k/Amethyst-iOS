@@ -602,14 +602,22 @@ final class SDL3GLContext {
             long[] cur = current.get();
             if (context == 0L) {
                 if (zink()) {
-                    // osmesa keeps the current context per thread, so unbinding only drops it for
-                    // this thread. the shared zink context and its frame buffer stay alive for the
-                    // threads still drawing on it: minecraft unbinds while the render thread keeps
-                    // using the same context, and freeing the buffer here left that thread drawing
-                    // into nothing (glMapBufferRange came back NULL right after the window swap).
-                    nativeZinkReleaseCurrent();
-                    cur[0] = 0L;
-                    cur[1] = 0L;
+                    // osmesa has nothing to unbind: it keeps one context per thread and the game
+                    // has exactly one. minecraft clears the context around the window swap (the
+                    // second SDL_CreateWindow reuses our window and the destroy is skipped) and the
+                    // render thread keeps drawing straight after, so dropping it here left every
+                    // later gl call on that thread without a context: glMapBufferRange returned
+                    // NULL and the game died in RenderSystem.initRenderer. keep it applied.
+                    if (lastZinkContext != 0L) {
+                        cur[0] = lastZinkWindow;
+                        cur[1] = lastZinkContext;
+                    }
+                    String cleared = "clear/" + threadName();
+                    if (!cleared.equals(lastMakeCurrent)) {
+                        lastMakeCurrent = cleared;
+                        SDL3Bridge.warn("[SDL3 GL] SDL_GL_MakeCurrent(window, NULL) on " + threadName()
+                            + ": the zink context stays current, osmesa has nothing to unbind");
+                    }
                     return true;
                 }
                 if (!ensureEgl()) {

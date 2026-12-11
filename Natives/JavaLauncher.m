@@ -198,7 +198,12 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     BOOL gameHasVulkanBackend = NO;
     BOOL lwjglVersionMismatch = NO;
     NSCAssert(launchTarget, @"Unexpected nil launchTarget");
-    if ([launchTarget isKindOfClass:NSDictionary.class]) {
+    // launchTarget is the version json (a dictionary) for a normal launch, and the jar path (an
+    // NSString) when the mod installer runs an installer jar. every read of it has to go through
+    // the dictionary case: reading a jar path directly sent objectForKeyedSubscript: to an
+    // NSPathStore2 and killed the Forge/NeoForge installers before the JVM even started.
+    NSDictionary *targetInfo = [launchTarget isKindOfClass:NSDictionary.class] ? launchTarget : nil;
+    if (targetInfo) {
         // Get preferred Java version from current profile
         int preferredJavaVersion = [PLProfiles resolveKeyForCurrentProfile:@"javaVersion"].intValue;
         if (preferredJavaVersion > 0) {
@@ -216,8 +221,8 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         }
 
 
-        AMLWJGLSelection *lwjglPick = [AMLWJGLVersions selectForRequiredVersion:launchTarget[@"lwjglVersion"]
-                                                                       versionId:launchTarget[@"id"]];
+        AMLWJGLSelection *lwjglPick = [AMLWJGLVersions selectForRequiredVersion:targetInfo[@"lwjglVersion"]
+                                                                       versionId:targetInfo[@"id"]];
         lwjgl = lwjglPick.version;
         if (lwjglPick.warning) {
             lwjglVersionMismatch = YES;
@@ -226,7 +231,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
 
         // Setup AME_RENDERER
         NSString *renderer = [PLProfiles resolveKeyForCurrentProfile:@"renderer"];
-        gameHasVulkanBackend = versionHasVulkanBackend(launchTarget[@"id"]) || versionHasVulkanBackend(launchTarget[@"inheritsFrom"]);
+        gameHasVulkanBackend = versionHasVulkanBackend(targetInfo[@"id"]) || versionHasVulkanBackend(targetInfo[@"inheritsFrom"]);
         if (gameHasVulkanBackend && ame_renderer_from_name(renderer.UTF8String) == AME_RENDERER_AUTO) {
             renderer = @RENDERER_NAME_MOLTENVK;
         }
@@ -307,8 +312,10 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     if (javaHome == nil) {
         UIKit_returnToSplitView();
         BOOL isExecuteJar = [defaultJRETag isEqualToString:@"execute_jar"];
+        id selected = PLProfiles.current.selectedProfile;
+        NSString *selectedVersion = [selected isKindOfClass:NSDictionary.class] ? selected[@"lastVersionId"] : nil;
         showDialog(localize(@"Error", nil), [NSString stringWithFormat:localize(@"java.error.missing_runtime", nil),
-            isExecuteJar ? [launchTarget lastPathComponent] : PLProfiles.current.selectedProfile[@"lastVersionId"], minVersion]);
+            isExecuteJar ? [launchTarget lastPathComponent] : (selectedVersion ?: @"-"), minVersion]);
         return 1;
     } else if ([javaHome hasPrefix:@(getenv("AME_HOME"))]) {
         // Copy libawt_xawt.dylib
@@ -387,7 +394,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     // validation bypass cannot run (TXM devices). The dispatch library in Frameworks is already part of
     // the bundle, so hand that one to JNA instead. Older games keep the old path: they ask for a JNA we
     // still substitute with the 5.13.0 jar and never hit this.
-    NSString *jnaVersion = [launchTarget[@"jnaVersion"] isKindOfClass:NSString.class] ? launchTarget[@"jnaVersion"] : nil;
+    NSString *jnaVersion = [targetInfo[@"jnaVersion"] isKindOfClass:NSString.class] ? targetInfo[@"jnaVersion"] : nil;
     if (jnaVersion.length > 0) {
         NSArray<NSString *> *jnaParts = [jnaVersion componentsSeparatedByString:@"."];
         int jnaMajor = jnaParts.count > 0 ? jnaParts[0].intValue : 0;
@@ -570,8 +577,8 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         margv[++margc] = "-XX:-UseCompressedClassPointers";
     }
 
-    if ([launchTarget isKindOfClass:NSDictionary.class]) {
-        for (NSString *arg in launchTarget[@"arguments"][@"jvm_processed"]) {
+    if (targetInfo) {
+        for (NSString *arg in targetInfo[@"arguments"][@"jvm_processed"]) {
             margv[++margc] = arg.UTF8String;
         }
     }
@@ -599,8 +606,8 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         margv[++margc] = username.UTF8String;
     }
 
-    if ([launchTarget isKindOfClass:NSDictionary.class]) {
-        margv[++margc] = [launchTarget[@"id"] UTF8String];
+    if (targetInfo) {
+        margv[++margc] = [targetInfo[@"id"] UTF8String];
     } else {
         margv[++margc] = [launchTarget UTF8String];
     }
