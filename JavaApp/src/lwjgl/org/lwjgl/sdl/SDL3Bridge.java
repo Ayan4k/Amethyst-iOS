@@ -4,7 +4,7 @@ import java.nio.ByteBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 
-public final class SDL3Bridge {
+final class SDL3Bridge {
     private SDL3Bridge() {
     }
 
@@ -85,7 +85,6 @@ public final class SDL3Bridge {
     }
 
     static native void nativePrepare();
-    public static native void nativeInstallGlGetIntegervHook();
     static native void nativeLoaded();
     static native boolean nativeInit(long functionAddress, int flags);
     static native boolean nativeInitSubSystem(long functionAddress, int flags);

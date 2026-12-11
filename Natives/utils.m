@@ -387,23 +387,30 @@ static void *ame_dlsym_hook(void *handle, const char *symbol) {
     return ame_orig_dlsym(handle, symbol);
 }
 
-void ame_install_gl_get_integerv_dlsym_hook(void) {
-    static int installed;
-    if (installed) {
-        NSLog(@"[AmethystGL] dlsym hook already installed");
+static void ame_rebind_gl_image(const struct mach_header *header, intptr_t slide) {
+    const char *name = NULL;
+    uint32_t count = _dyld_image_count();
+    for (uint32_t i = 0; i < count; i++) {
+        if (_dyld_get_image_header(i) == header) {
+            name = _dyld_get_image_name(i);
+            break;
+        }
+    }
+    if (name == NULL || strstr(name, "lwjgl") == NULL) {
         return;
     }
-    installed = 1;
     static struct rebinding rebinding = {"dlsym", (void *)ame_dlsym_hook, (void **)&ame_orig_dlsym};
+    int rc = rebind_symbols_image((void *)header, slide, &rebinding, 1);
+    NSLog(@"[AmethystGL] dlsym hook in %s -> rc=%d original=%p", name, rc, (void *)ame_orig_dlsym);
+}
+
+// Runs when this image loads, before the JVM exists, and again for every image loaded later, so
+// liblwjgl is rebound the moment it appears rather than when Java code asks for it.
+__attribute__((constructor)) static void ame_install_gl_get_integerv_dlsym_hook(void) {
+    _dyld_register_func_for_add_image(ame_rebind_gl_image);
     uint32_t count = _dyld_image_count();
-    int rebound = 0;
     for (uint32_t i = 0; i < count; i++) {
-        const char *name = _dyld_get_image_name(i);
-        if (name == NULL || strstr(name, "lwjgl") == NULL) continue;
-        int rc = rebind_symbols_image((void *)_dyld_get_image_header(i),
-                                      _dyld_get_image_vmaddr_slide(i), &rebinding, 1);
-        NSLog(@"[AmethystGL] dlsym hook in %s -> rc=%d original=%p", name, rc, (void *)ame_orig_dlsym);
-        rebound++;
+        ame_rebind_gl_image(_dyld_get_image_header(i), _dyld_get_image_vmaddr_slide(i));
     }
-    NSLog(@"[AmethystGL] dlsym hook installed in %d lwjgl image(s)", rebound);
+    NSLog(@"[AmethystGL] dlsym hook registered across %u image(s)", count);
 }

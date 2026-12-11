@@ -1203,14 +1203,3 @@ Java_org_lwjgl_sdl_SDL3Bridge_nativeAttachWindow(JNIEnv *env,
      */
     AMScheduleEmbedRetry(0);
 }
-
-// The launcher asks for this once the GL library is loaded, so dlsym inside liblwjgl can be
-// rebound before the game builds its GL function table.
-extern void ame_install_gl_get_integerv_dlsym_hook(void);
-
-JNIEXPORT void JNICALL
-Java_org_lwjgl_sdl_SDL3Bridge_nativeInstallGlGetIntegervHook(JNIEnv *env, jclass clazz) {
-    (void)env;
-    (void)clazz;
-    ame_install_gl_get_integerv_dlsym_hook();
-}
