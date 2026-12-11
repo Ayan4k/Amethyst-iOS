@@ -156,10 +156,18 @@ def max_texture_size_entry(root):
     old = """    void GetIntegerv(GLenum pname, GLint* params) {
         MGLOG_D("glGetIntegerv, pname: %s", MG_Util::ConvertGLEnumToString(pname).c_str());"""
     new = """    void GetIntegerv(GLenum pname, GLint* params) {
-        // Amethyst: Minecraft sizes its texture atlas straight from this one number, and any
-        // earlier return path leaves the caller's buffer untouched (which is how a game ends up
-        // with a negative atlas size and StitcherException "Unable to fit"). Answer it here,
-        // before anything else can decide to return early, and say what the backend thought.
+        // Amethyst: log the queries this driver actually serves (bounded, so a frame loop cannot
+        // flood the log), then answer GL_MAX_TEXTURE_SIZE before any early return can leave the
+        // caller's buffer untouched.
+        {
+            static int ameLoggedCalls = 0;
+            if (pname == GL_MAX_TEXTURE_SIZE || ameLoggedCalls < 200) {
+                if (pname != GL_MAX_TEXTURE_SIZE) {
+                    ++ameLoggedCalls;
+                }
+                MGLOG_W("[Amethyst] glGetIntegerv pname 0x%X", static_cast<unsigned>(pname));
+            }
+        }
         if (pname == GL_MAX_TEXTURE_SIZE && params != nullptr) {
             const Int backendMaxTextureSize = MG_Backend::pActiveBackendObject
                                                   ? MG_Backend::pActiveBackendObject->GetDynamicParameters().MaxTextureSize
