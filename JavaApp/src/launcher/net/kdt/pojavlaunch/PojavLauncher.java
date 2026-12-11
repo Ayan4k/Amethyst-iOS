@@ -106,7 +106,7 @@ public class PojavLauncher {
     // own and logs every call, so a device log shows whether this is the path the game uses.
     private static void installGlGetIntegervWrapper() {
         try {
-            final long address = Tools.nativeGlGetIntegervAddress();
+            final long address = glWrapperAddress();
             if (address == 0L) {
                 System.out.println("[AmethystGL] wrapper address unavailable, glGetIntegerv left alone");
                 return;
@@ -138,6 +138,21 @@ public class PojavLauncher {
             System.out.println("[AmethystGL] glGetIntegerv wrapper installed at 0x" + Long.toHexString(address));
         } catch (Throwable t) {
             System.out.println("[AmethystGL] glGetIntegerv wrapper not installed: " + t);
+        }
+    }
+
+    // The native side publishes the wrapper address through the environment when the image loads,
+    // because JNI name-based binding for this class did not resolve on device.
+    private static long glWrapperAddress() {
+        String raw = System.getenv("AME_GL_GETINTEGERV_WRAPPER");
+        if (raw == null || raw.isEmpty()) {
+            return 0L;
+        }
+        try {
+            return Long.decode(raw);
+        } catch (NumberFormatException e) {
+            System.out.println("[AmethystGL] unreadable wrapper address: " + raw);
+            return 0L;
         }
     }
 }

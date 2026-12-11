@@ -354,8 +354,13 @@ void ame_gl_get_integerv(unsigned int pname, int *params) {
     NSLog(@"[AmethystGL] glGetIntegerv(0x%X) -> %d", pname, value);
 }
 
-JNIEXPORT jlong JNICALL Java_net_kdt_pojavlaunch_Tools_nativeGlGetIntegervAddress(JNIEnv *env, jclass clazz) {
-    (void)env;
-    (void)clazz;
-    return (jlong)(intptr_t)&ame_gl_get_integerv;
+// JNI name-based binding did not resolve for this class on device, so the wrapper address is
+// published through the environment instead: this runs when the image loads, before the JVM
+// starts, and the launcher reads it from Java with System.getenv.
+#define AME_GL_WRAPPER_ENV "AME_GL_GETINTEGERV_WRAPPER"
+
+__attribute__((constructor)) static void ame_publish_gl_wrapper_address(void) {
+    char address[32];
+    snprintf(address, sizeof address, "%p", (void *)&ame_gl_get_integerv);
+    setenv(AME_GL_WRAPPER_ENV, address, 1);
 }

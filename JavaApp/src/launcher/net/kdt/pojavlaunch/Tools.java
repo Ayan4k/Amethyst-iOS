@@ -565,5 +565,4 @@ createLibraryInfo(libItem);
         write(path, content.getBytes());
     }
 
-    public static native long nativeGlGetIntegervAddress();
 }
