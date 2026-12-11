@@ -69,6 +69,15 @@ void osm_apply_current_ll() {
     tlsAppliedBundle = currentBundle;
 }
 
+// drop the current context for the calling thread only. the shared bundle, its context and its
+// frame buffer belong to the process, so a thread that stops drawing must not free them for the
+// threads that are still drawing on the same context
+void osm_unbind_thread(void) {
+    if (!handle.OSMesaMakeCurrent) return;
+    tlsAppliedBundle = NULL;
+    handle.OSMesaMakeCurrent(NULL, NULL, 0, 0, 0);
+}
+
 void osm_make_current(osm_render_window_t* bundle) {
     if(!bundle) {
         if (!currentBundle) return;

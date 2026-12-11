@@ -37,6 +37,11 @@ NSNotificationName const PLProfilesDidChangeNotification = @"PLProfilesDidChange
 }
 
 + (id)profile:(NSMutableDictionary *)profile resolveKey:(id)key {
+    // a profile value that is not a dictionary (a stray string in launcher_profiles.json) used to
+    // reach objectForKeyedSubscript on an NSString, so check the type before subscripting
+    if (![profile isKindOfClass:NSDictionary.class]) {
+        return nil;
+    }
     NSString *value = profile[key];
     if (value.length > 0) {
         //NSDebugLog(@"[PLProfiles] Applying %@: \"%@\"", key, value);
@@ -86,6 +91,9 @@ NSNotificationName const PLProfilesDidChangeNotification = @"PLProfilesDidChange
 // it, so it never shows up in the Profiles list. Adopt any installed Forge/NeoForge version that
 // no profile references yet.
 - (void)adoptOrphanedModLoaderVersions {
+    if (![self.profileDict isKindOfClass:NSMutableDictionary.class]) {
+        return;
+    }
     NSMutableDictionary *profiles = self.profileDict[@"profiles"];
     if (![profiles isKindOfClass:NSMutableDictionary.class]) {
         return;
@@ -110,8 +118,11 @@ NSNotificationName const PLProfilesDidChangeNotification = @"PLProfilesDidChange
         }
 
         BOOL isProfiled = NO;
-        for (NSDictionary *profile in profiles.allValues) {
-            if ([profile[@"lastVersionId"] isEqualToString:versionId]) {
+        for (id candidate in profiles.allValues) {
+            if (![candidate isKindOfClass:NSDictionary.class]) {
+                continue;
+            }
+            if ([candidate[@"lastVersionId"] isEqualToString:versionId]) {
                 isProfiled = YES;
                 break;
             }
@@ -144,7 +155,11 @@ NSNotificationName const PLProfilesDidChangeNotification = @"PLProfilesDidChange
 }
 
 - (id)selectedProfile {
-    return self.profiles[self.selectedProfileName];
+    NSString *name = self.selectedProfileName;
+    if (name.length == 0) {
+        return nil;
+    }
+    return self.profiles[name];
 }
 
 - (NSString *)selectedProfileName {

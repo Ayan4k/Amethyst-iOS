@@ -108,6 +108,8 @@ final class SDL3GLContext {
     private static boolean zinkFailed;
     // last zink context made current anywhere, so a second thread can pick it up before it draws
     private static long lastZinkContext;
+    private static long lastZinkWindow;
+    private static String lastMakeCurrent;
 
     // libOSMesa renders through Mesa's zink driver, it has no EGL and no view of its own
     static boolean zink() {
@@ -380,6 +382,7 @@ final class SDL3GLContext {
 
     private static native long nativeZinkCreate(long share);
     private static native void nativeZinkEnsureCurrent();
+    private static native void nativeZinkReleaseCurrent();
     private static native boolean nativeZinkMakeCurrent(long context);
     private static native boolean nativeZinkSwap();
     private static native void nativeZinkDestroy(long context);
@@ -578,7 +581,9 @@ final class SDL3GLContext {
         cur[0] = window;
         cur[1] = context;
         lastZinkContext = context;
-        SDL3GL.once("zink.context", "Zink context created: " + zinkInfo()
+        lastZinkWindow = window;
+        SDL3Bridge.warn("[SDL3 GL] zink context 0x" + Long.toHexString(context) + " current on " + threadName()
+            + " for window 0x" + Long.toHexString(window) + ": " + zinkInfo()
             + " (minecraft asked " + attr(SDLVideo.SDL_GL_CONTEXT_MAJOR_VERSION, 0) + "." + attr(SDLVideo.SDL_GL_CONTEXT_MINOR_VERSION, 0) + ")");
         return context;
     }
@@ -597,7 +602,12 @@ final class SDL3GLContext {
             long[] cur = current.get();
             if (context == 0L) {
                 if (zink()) {
-                    nativeZinkMakeCurrent(0L);
+                    // osmesa keeps the current context per thread, so unbinding only drops it for
+                    // this thread. the shared zink context and its frame buffer stay alive for the
+                    // threads still drawing on it: minecraft unbinds while the render thread keeps
+                    // using the same context, and freeing the buffer here left that thread drawing
+                    // into nothing (glMapBufferRange came back NULL right after the window swap).
+                    nativeZinkReleaseCurrent();
                     cur[0] = 0L;
                     cur[1] = 0L;
                     return true;
@@ -624,6 +634,13 @@ final class SDL3GLContext {
                 cur[0] = target;
                 cur[1] = context;
                 lastZinkContext = context;
+                lastZinkWindow = target;
+                String made = Long.toHexString(target) + "/" + Long.toHexString(context) + "/" + threadName();
+                if (!made.equals(lastMakeCurrent)) {
+                    lastMakeCurrent = made;
+                    SDL3Bridge.warn("[SDL3 GL] SDL_GL_MakeCurrent window 0x" + Long.toHexString(target)
+                        + " context 0x" + Long.toHexString(context) + " on " + threadName());
+                }
                 return true;
             }
             long target = window != 0L ? window : c.window;
@@ -699,11 +716,34 @@ final class SDL3GLContext {
     }
 
     static long currentWindow() {
-        return current.get()[0];
+        return currentThread()[0];
     }
 
     static long currentContext() {
-        return current.get()[1];
+        return currentThread()[1];
+    }
+
+    // minecraft keeps "which context is current" in static fields and does its gl work on threads
+    // that never call SDL_GL_MakeCurrent, so a thread with no record of its own still draws on the
+    // zink context. apply it here and answer with it instead of reporting 0, which is what made
+    // the game print "no context is current" and skip gl calls on a healthy context.
+    private static long[] currentThread() {
+        long[] cur = current.get();
+        if (cur[1] != 0L || lastZinkContext == 0L) {
+            return cur;
+        }
+        try {
+            nativeZinkEnsureCurrent();
+        } catch (Throwable t) {
+            return cur;
+        }
+        cur[0] = lastZinkWindow;
+        cur[1] = lastZinkContext;
+        return cur;
+    }
+
+    private static String threadName() {
+        return Thread.currentThread().getName();
     }
 
     static boolean destroyContext(long context) {
@@ -715,13 +755,15 @@ final class SDL3GLContext {
             long[] cur = current.get();
             if (c.zink) {
                 if (cur[1] == context) {
-                    nativeZinkMakeCurrent(0L);
+                    nativeZinkReleaseCurrent();
                     cur[0] = 0L;
                     cur[1] = 0L;
                 }
                 if (lastZinkContext == context) {
                     lastZinkContext = 0L;
+                    lastZinkWindow = 0L;
                 }
+                SDL3Bridge.warn("[SDL3 GL] destroying zink context 0x" + Long.toHexString(context) + " on " + threadName());
                 nativeZinkDestroy(context);
                 return true;
             }

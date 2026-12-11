@@ -158,6 +158,17 @@ Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkEnsureCurrent(JNIEnv *env, jclass cla
     osm_make_current(sZinkContext);
 }
 
+// unbinding is per thread in osmesa: minecraft clears the context on one thread while the render
+// thread keeps drawing on the same one, so this only drops the calling thread's hold on it
+JNIEXPORT void JNICALL
+Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkReleaseCurrent(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+
+    if (!sZinkUp) return;
+    osm_unbind_thread();
+}
+
 JNIEXPORT jboolean JNICALL
 Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkSwap(JNIEnv *env, jclass clazz) {
     (void)env;
@@ -664,6 +675,32 @@ static void AMSDL3SetMainReady(void) {
     });
 }
 
+// Controlify is the only thing that loads the private SDL copy. dlopen'ing it when the mod is not
+// installed puts a second copy of SDL3 (and of every SDL Objective-C class) in the process for
+// nothing, which is what objc warns about as "implemented in both libSDL3.dylib and
+// libSDL3_controlify.dylib". only prepare it when a controlify jar is actually installed.
+static BOOL AMControlifyInstalled(void) {
+    NSString *gameDir = @(getenv("GAME_DIR"));
+    if (gameDir.length == 0) return NO;
+
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSMutableArray<NSString *> *dirs = [NSMutableArray array];
+    [dirs addObject:[gameDir stringByAppendingPathComponent:@"mods"]];
+    NSString *versionsDir = [gameDir stringByAppendingPathComponent:@"versions"];
+    for (NSString *version in [fm contentsOfDirectoryAtPath:versionsDir error:nil]) {
+        NSString *versionDir = [versionsDir stringByAppendingPathComponent:version];
+        [dirs addObject:versionDir];
+        [dirs addObject:[versionDir stringByAppendingPathComponent:@"mods"]];
+    }
+
+    for (NSString *dir in dirs) {
+        for (NSString *file in [fm contentsOfDirectoryAtPath:dir error:nil]) {
+            if ([file.lowercaseString containsString:@"controlify"]) return YES;
+        }
+    }
+    return NO;
+}
+
 static void AMSDL3SetMainReadyForControlify(void) {
     AMRunSyncOnMain(^{
         NSString *controlifyPath = [NSString stringWithFormat:@"@executable_path/Frameworks/%@/libSDL3_controlify.dylib", AMLWJGLNativeSubfolder()];
@@ -692,7 +729,11 @@ void AmethystSDL3Prepare(void) {
         sAppBackground = UIApplication.sharedApplication.applicationState == UIApplicationStateBackground;
     });
     AMSDL3SetMainReady();
-    AMSDL3SetMainReadyForControlify();
+    if (AMControlifyInstalled()) {
+        AMSDL3SetMainReadyForControlify();
+    } else {
+        AMTrace(@"[SDL3] Controlify is not installed, the private SDL copy stays unloaded");
+    }
 
     
     // SDL turns the phone's accelerometer into a fake joystick by default, which controller mods
