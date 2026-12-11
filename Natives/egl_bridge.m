@@ -70,6 +70,14 @@ int pojavInitOpenGL() {
 
     switch (kind) {
         case AME_RENDERER_GL4ES:
+            // gl4es otherwise hands ANGLE client-side vertex arrays, which ANGLE copies on the CPU and
+            // segfaults inside (rx::CopyNativeVertexData) on some 1.12.2 draws. Mode 2 converts the
+            // glLockArrays form as well, so no client array reaches ANGLE. Exported before the renderer
+            // dylib is preloaded below, because gl4es reads its options when it initialises.
+            setenv("LIBGL_USEVBO", "2", 1);
+            NSLog(@"[JavaLauncher] gl4es VBO mode 2 exported (LIBGL_USEVBO=2) before renderer load");
+            set_gl_bridge_tbl();
+            break;
         case AME_RENDERER_ANGLE:
         case AME_RENDERER_MOBILEGLUES:
             set_gl_bridge_tbl();
