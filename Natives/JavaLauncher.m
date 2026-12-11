@@ -141,6 +141,22 @@ static BOOL versionHasVulkanBackend(NSString *versionId) {
     return found;
 }
 
+// the graphicsApi the game will actually boot with, read back from its own options.txt
+static NSString *AMGameGraphicsApi(NSString *gameDir, NSString *fallback) {
+    if (gameDir.length == 0) return fallback;
+    NSString *path = [gameDir stringByAppendingPathComponent:@"options.txt"];
+    NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+    if (text.length == 0) return fallback;
+    for (NSString *line in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+        if (![line hasPrefix:@"graphicsApi:"]) continue;
+        NSString *value = [line substringFromIndex:@"graphicsApi:".length];
+        value = [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        value = [value stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\""]];
+        return value.length ? value : fallback;
+    }
+    return fallback;
+}
+
 int launchJVM(NSString *username, id launchTarget, int width, int height, int minVersion) {
     NSLog(@"[JavaLauncher] Beginning JVM launch");
 
@@ -371,6 +387,22 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         unsetenv("AME_GRAPHICS_BACKEND");
     }
     [MinecraftOptionUtils setupOptionsAtGameDir:gameDir graphicsBackend:graphicsBackend];
+
+    /*
+     * What the game itself asks for decides how a GL context is served. MinecraftOptionUtils only
+     * fills a missing graphicsApi, so a saved "opengl" survives a Vulkan-only renderer preference.
+     */
+    NSString *gameApi = AMGameGraphicsApi(gameDir, graphicsBackend ?: @"default");
+    setenv("AME_GAME_GRAPHICS_API", gameApi.UTF8String, 1);
+    BOOL gameWantsOpenGL = [gameApi caseInsensitiveCompare:@"opengl"] == NSOrderedSame;
+    BOOL rendererIsVulkanDriver = ame_renderer_is_vulkan_native(ame_renderer_from_name(getenv("AME_RENDERER")));
+    if (gameWantsOpenGL && rendererIsVulkanDriver) {
+        // a Vulkan driver has no GL of its own, zink is the only way to give the game a real context
+        setenv("AME_GL_FROM_ZINK", "1", 1);
+        NSLog(@"[JavaLauncher] game wants OpenGL on a Vulkan driver, serving GL from Zink");
+    } else {
+        unsetenv("AME_GL_FROM_ZINK");
+    }
     
     int margc = -1;
     const char *margv[1000];

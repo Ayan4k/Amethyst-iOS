@@ -66,8 +66,15 @@ static const char *AMZinkThreadName(void) {
     return buf;
 }
 
+static bool AMGLComesFromZink(void) {
+    const char *v = getenv("AME_GL_FROM_ZINK");
+    return v != NULL && *v == '1';
+}
+
 static bool AMZinkSelected(void) {
-    return ame_renderer_from_name(getenv("AME_RENDERER")) == AME_RENDERER_ZINK;
+    // the renderer itself is zink, or the launcher asked for the OSMesa bridge because the game
+    // wants OpenGL and the app renderer is a Vulkan driver with no GL context of its own
+    return ame_renderer_from_name(getenv("AME_RENDERER")) == AME_RENDERER_ZINK || AMGLComesFromZink();
 }
 
 static void *AMZinkLibrary(void) {
@@ -75,6 +82,8 @@ static void *AMZinkLibrary(void) {
     dispatch_once(&once, ^{
         const char *name = getenv("AME_RENDERER");
         if (name == NULL || *name == '\0') name = RENDERER_NAME_VK_ZINK;
+        // the GL bridge always comes from libOSMesa, whatever the app renders with
+        if (AMGLComesFromZink()) name = RENDERER_NAME_VK_ZINK;
         NSString *path = [NSString stringWithFormat:@"@rpath/%s", name];
         sZinkLib = dlopen(path.UTF8String, RTLD_NOW | RTLD_GLOBAL);
         if (sZinkLib == NULL) {

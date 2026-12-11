@@ -124,6 +124,18 @@ final class SDL3GLContext {
             if (zinkSelected) {
                 SDL3GL.once("zink", "the gl renderer is Zink, the context comes from libOSMesa instead of SDL");
             }
+            if (!zinkSelected) {
+                // the game wants OpenGL and the renderer is a Vulkan driver, so the launcher asked for the OSMesa bridge
+                String fromZink = null;
+                try {
+                    fromZink = System.getenv("AME_GL_FROM_ZINK");
+                } catch (Throwable ignored) {
+                }
+                if (fromZink != null && fromZink.equals("1")) {
+                    zinkSelected = true;
+                    SDL3GL.once("zink.forgl", "the game wants OpenGL on a Vulkan driver, serving the context from Zink");
+                }
+            }
         }
         return zinkSelected && !zinkFailed;
     }
@@ -137,7 +149,7 @@ final class SDL3GLContext {
         if (vulkanBackend == null) {
             String v = null;
             try {
-                v = System.getenv("AME_GRAPHICS_BACKEND");
+                v = System.getenv("AME_GAME_GRAPHICS_API");
             } catch (Throwable ignored) {
             }
             vulkanBackend = v != null && v.toLowerCase().contains("vulkan");
