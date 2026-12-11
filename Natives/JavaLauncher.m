@@ -405,6 +405,12 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     if (gameWantsOpenGL && rendererIsVulkanDriver) {
         // a Vulkan driver has no GL of its own, zink is the only way to give the game a real context
         setenv("AME_GL_FROM_ZINK", "1", 1);
+        // the same environment the renderer-is-Zink path applies, before any OSMesa call happens
+        [ZinkConfig applyZinkEnvironmentFromPreferences];
+        NSString *zinkSummary = [ZinkConfig activeConfigSummary];
+        NSLog(@"[ZinkConfig] ========== Zink GL bridge for OpenGL mode ==========");
+        NSLog(@"[ZinkConfig] %@", zinkSummary);
+        setenv("ZINK_ACTIVE_CONFIG", zinkSummary.UTF8String, 1);
         NSLog(@"[JavaLauncher] game wants OpenGL on a Vulkan driver, serving GL from Zink");
     } else {
         unsetenv("AME_GL_FROM_ZINK");

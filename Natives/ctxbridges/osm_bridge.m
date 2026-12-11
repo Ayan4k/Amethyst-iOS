@@ -13,8 +13,19 @@
 static osmesa_library handle;
 
 void dlsym_OSMesa() {
-    void* dl_handle = dlopen([NSString stringWithFormat:@"@rpath/%s", getenv("AME_RENDERER")].UTF8String, RTLD_GLOBAL);
-    NSCAssert(dl_handle, @(dlerror()));
+    // the OSMesa entry points always come from libOSMesa, even when the app renders with a Vulkan
+    // driver and only the game's GL request is served by zink
+    const char *name = getenv("AME_RENDERER");
+    const char *fromZink = getenv("AME_GL_FROM_ZINK");
+    if (name == NULL || *name == '\0' || (fromZink != NULL && *fromZink == '1')) {
+        name = "libOSMesa.8.dylib";
+    }
+    void* dl_handle = dlopen([NSString stringWithFormat:@"@rpath/%s", name].UTF8String, RTLD_GLOBAL);
+    if (!dl_handle) {
+        NSLog(@"[ZinkBridge] could not load @rpath/%s: %s", name, dlerror());
+        return;
+    }
+    NSLog(@"[ZinkBridge] OSMesa entry points from @rpath/%s", name);
     handle.OSMesaMakeCurrent = dlsym(dl_handle,"OSMesaMakeCurrent");
     handle.OSMesaGetCurrentContext = dlsym(dl_handle,"OSMesaGetCurrentContext");
     handle.OSMesaCreateContext = dlsym(dl_handle, "OSMesaCreateContext");
@@ -24,14 +35,39 @@ void dlsym_OSMesa() {
     handle.glClearColor = dlsym(dl_handle, "glClearColor");
     handle.glClear = dlsym(dl_handle,"glClear");
     handle.glFinish = dlsym(dl_handle,"glFinish");
+
+    // name the missing entry points instead of letting a null function pointer segfault later
+    struct { const char *name; void *ptr; } table[] = {
+        {"OSMesaMakeCurrent", (void *)handle.OSMesaMakeCurrent},
+        {"OSMesaGetCurrentContext", (void *)handle.OSMesaGetCurrentContext},
+        {"OSMesaCreateContext", (void *)handle.OSMesaCreateContext},
+        {"OSMesaDestroyContext", (void *)handle.OSMesaDestroyContext},
+        {"OSMesaPixelStore", (void *)handle.OSMesaPixelStore},
+        {"glGetString", (void *)handle.glGetString},
+        {"glClearColor", (void *)handle.glClearColor},
+        {"glClear", (void *)handle.glClear},
+        {"glFinish", (void *)handle.glFinish},
+    };
+    for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++) {
+        if (table[i].ptr == NULL) NSLog(@"[ZinkBridge] %s has no %s", name, table[i].name);
+    }
 }
 
 bool osm_init() {
     dlsym_OSMesa();
-    return true; // no more specific initialization required
+    if (!handle.OSMesaCreateContext || !handle.OSMesaMakeCurrent || !handle.OSMesaDestroyContext
+        || !handle.OSMesaPixelStore || !handle.glGetString || !handle.glFinish) {
+        NSLog(@"[ZinkBridge] OSMesa is not usable, refusing to create a context");
+        return false;
+    }
+    return true;
 }
 
 osm_render_window_t* osm_init_context(osm_render_window_t* share) {
+    if (!handle.OSMesaCreateContext) {
+        NSLog(@"[ZinkBridge] OSMesaCreateContext is null, no context can be made");
+        return NULL;
+    }
     osm_render_window_t* render_window = calloc(1, sizeof(osm_render_window_t));
     OSMesaContext context = handle.OSMesaCreateContext(GL_RGBA, share ? share->context : NULL);
     if(!context) {

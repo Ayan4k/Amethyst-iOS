@@ -102,9 +102,13 @@ static bool AMZinkStart(void) {
     }
     if (AMZinkLibrary() == NULL) return false;
     setenv("GALLIUM_DRIVER", "zink", 1);
-    if (!osm_init()) return false;
+    if (!osm_init()) {
+        NSLog(@"[ZinkBridge] OSMesa did not initialise, no zink context will be made");
+        return false;
+    }
     sZinkUp = true;
-    NSLog(@"[ZinkBridge] osmesa/zink bridge is up");
+    NSLog(@"[ZinkBridge] osmesa/zink bridge is up (GL served by zink for a Vulkan renderer: %s)",
+          AMGLComesFromZink() ? "yes" : "no");
     return true;
 }
 
