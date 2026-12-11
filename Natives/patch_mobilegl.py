@@ -145,6 +145,40 @@ def enable_availability(root):
     return APPLIED
 
 
+def max_texture_size(root):
+    old = """        case GL_MAX_TEXTURE_SIZE:
+            *params = dynamicParameters.MaxTextureSize;
+            break;"""
+    new = """        case GL_MAX_TEXTURE_SIZE: {
+            // Amethyst: Minecraft sizes its texture atlas straight from this number, so a
+            // backend that answers nothing or a negative value (a Vulkan "unlimited" limit
+            // narrowed to a signed int) kills the game before the first frame with
+            // StitcherException "Unable to fit". Answer a workable size instead and say so.
+            const Int backendMaxTextureSize = dynamicParameters.MaxTextureSize;
+            if (backendMaxTextureSize <= 0) {
+                MGLOG_W("[Amethyst] glGetIntegerv(GL_MAX_TEXTURE_SIZE): backend reported %d, answering %d",
+                        backendMaxTextureSize, 16384);
+                *params = 16384;
+            } else {
+                MGLOG_I("[Amethyst] glGetIntegerv(GL_MAX_TEXTURE_SIZE): backend reported %d",
+                        backendMaxTextureSize);
+                *params = backendMaxTextureSize;
+            }
+            break;
+        }"""
+    target = root / "MobileGL/MG_Impl/GLImpl/Getter/GL_Getter.cpp"
+    return replace_once(target, old, new, "backendMaxTextureSize", "max_texture_size")
+
+
+def getter_invalid_enum_log(root):
+    old = """            MGLOG_D("glGetIntegerv: Invalid enum %s (0x%X)", MG_Util::ConvertGLEnumToString(pname).c_str(), pname);"""
+    new = """            // Amethyst: at debug this was invisible, and an unhandled pname is exactly what a
+            // game sees as a query that quietly answers nothing.
+            MGLOG_I("glGetIntegerv: Invalid enum %s (0x%X)", MG_Util::ConvertGLEnumToString(pname).c_str(), pname);"""
+    target = root / "MobileGL/MG_Impl/GLImpl/Getter/GL_Getter.cpp"
+    return replace_once(target, old, new, "is exactly what a", "getter_invalid_enum_log", required=False)
+
+
 def glslang(root):
     target = root / "3rdparty/glslang/SPIRV/GlslangToSpv.cpp"
     old = """// Convert a glslang AST swizzle node to a swizzle vector for building SPIR-V.
@@ -197,6 +231,8 @@ STEPS = [
     ("ios_resolution", ios_resolution, True),
     ("hash_shim", hash_shim, True),
     ("enable_availability", enable_availability, True),
+    ("max_texture_size", max_texture_size, True),
+    ("getter_invalid_enum_log", getter_invalid_enum_log, False),
     ("glslang", glslang, False),
     ("log_to_stderr", log_to_stderr, False),
 ]
