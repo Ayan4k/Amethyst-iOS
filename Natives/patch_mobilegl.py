@@ -145,6 +145,44 @@ def enable_availability(root):
     return APPLIED
 
 
+def build_marker(root):
+    old = 'inline const Version CoreVersion = {26, 8, 0, "-dev", VersionType::Development};'
+    new = 'inline const Version CoreVersion = {26, 8, 0, "-dev-ame2", VersionType::Development};'
+    target = root / "MobileGL/Config.h"
+    return replace_once(target, old, new, "-dev-ame2", "build_marker")
+
+
+def max_texture_size_entry(root):
+    old = """    void GetIntegerv(GLenum pname, GLint* params) {
+        MGLOG_D("glGetIntegerv, pname: %s", MG_Util::ConvertGLEnumToString(pname).c_str());"""
+    new = """    void GetIntegerv(GLenum pname, GLint* params) {
+        // Amethyst: Minecraft sizes its texture atlas straight from this one number, and any
+        // earlier return path leaves the caller's buffer untouched (which is how a game ends up
+        // with a negative atlas size and StitcherException "Unable to fit"). Answer it here,
+        // before anything else can decide to return early, and say what the backend thought.
+        if (pname == GL_MAX_TEXTURE_SIZE && params != nullptr) {
+            const Int backendMaxTextureSize = MG_Backend::pActiveBackendObject
+                                                  ? MG_Backend::pActiveBackendObject->GetDynamicParameters().MaxTextureSize
+                                                  : -1;
+            MGLOG_W("[Amethyst] glGetIntegerv(GL_MAX_TEXTURE_SIZE): backend reported %d, answering %d",
+                    backendMaxTextureSize, 16384);
+            *params = 16384;
+            return;
+        }
+        MGLOG_D("glGetIntegerv, pname: %s", MG_Util::ConvertGLEnumToString(pname).c_str());"""
+    target = root / "MobileGL/MG_Impl/GLImpl/Getter/GL_Getter.cpp"
+    return replace_once(target, old, new, "answering %d", "max_texture_size_entry")
+
+
+def max_texture_size_caps(root):
+    old = """        m_dynamicParameters.MaxTextureSize = m_vulkanCaps.MaxTextureSize;"""
+    new = """        // Amethyst: a backend that reports nothing or a negative limit here rejects every
+        // texture the game creates, so keep the stored limit usable.
+        m_dynamicParameters.MaxTextureSize = m_vulkanCaps.MaxTextureSize > 0 ? m_vulkanCaps.MaxTextureSize : 16384;"""
+    target = root / "MobileGL/MG_Backend/DirectVulkan/BackendObject_DirectVulkan.cpp"
+    return replace_once(target, old, new, "keep the stored limit usable", "max_texture_size_caps")
+
+
 def max_texture_size(root):
     old = """        case GL_MAX_TEXTURE_SIZE:
             *params = dynamicParameters.MaxTextureSize;
@@ -231,6 +269,9 @@ STEPS = [
     ("ios_resolution", ios_resolution, True),
     ("hash_shim", hash_shim, True),
     ("enable_availability", enable_availability, True),
+    ("build_marker", build_marker, True),
+    ("max_texture_size_entry", max_texture_size_entry, True),
+    ("max_texture_size_caps", max_texture_size_caps, True),
     ("max_texture_size", max_texture_size, True),
     ("getter_invalid_enum_log", getter_invalid_enum_log, False),
     ("glslang", glslang, False),
