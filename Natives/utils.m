@@ -322,16 +322,43 @@ typedef void (*ame_gl_get_integerv_fn)(unsigned int pname, int *params);
 #define AME_GL_MAX_TEXTURE_SIZE 0x0D33u
 #define AME_GL_FALLBACK_MAX_TEXTURE_SIZE 16384
 
+void ame_gl_get_integerv(unsigned int pname, int *params);
+
+// The active renderer is chosen in the launcher and published in AME_RENDERER before the JVM
+// starts, so it is only readable once launch is under way, not from a load-time constructor.
+static const char *ame_active_renderer(void) {
+    const char *name = getenv("AME_RENDERER");
+    return (name != NULL && name[0] != '\0') ? name : NULL;
+}
+
+static int ame_renderer_is_mobilegl(void) {
+    const char *name = ame_active_renderer();
+    return name != NULL && strstr(name, "MobileGL") != NULL;
+}
+
+// The real getter must come from the renderer that is actually driving GL. Taking it from a fixed
+// library is what crashed on gl4es: MobileGL is not the driver there, its backend is uninitialised,
+// and the call segfaulted inside GetIntegerv before it could return.
 static ame_gl_get_integerv_fn ame_real_gl_get_integerv(void) {
     static ame_gl_get_integerv_fn fn;
     static int tried;
-    if (!tried) {
-        tried = 1;
-        void *handle = dlopen("@rpath/libMobileGL.dylib", RTLD_NOW | RTLD_LOCAL);
-        if (!handle) handle = dlopen("libMobileGL.dylib", RTLD_NOW | RTLD_LOCAL);
-        if (handle) fn = (ame_gl_get_integerv_fn)dlsym(handle, "glGetIntegerv");
-        NSLog(@"[AmethystGL] real glGetIntegerv = %p (libMobileGL handle %p)", (void *)fn, handle);
+    if (tried) return fn;
+    tried = 1;
+    const char *name = ame_active_renderer();
+    void *handle = NULL;
+    if (name != NULL) {
+        // RTLD_NOLOAD attaches to the renderer dylib the launcher already opened.
+        handle = dlopen(name, RTLD_NOW | RTLD_NOLOAD);
+        if (handle == NULL) handle = dlopen(name, RTLD_NOW | RTLD_LOCAL);
+        if (handle != NULL) fn = (ame_gl_get_integerv_fn)dlsym(handle, "glGetIntegerv");
     }
+    if (fn == NULL) {
+        void *symbol = dlsym(RTLD_DEFAULT, "glGetIntegerv");
+        if (symbol != NULL && symbol != (void *)&ame_gl_get_integerv) fn = (ame_gl_get_integerv_fn)symbol;
+    }
+    if (fn == (ame_gl_get_integerv_fn)&ame_gl_get_integerv) fn = NULL;
+    NSLog(@"[AmethystGL] real glGetIntegerv = %p (renderer %s, handle %p)", (void *)fn,
+          name != NULL ? name : "(unset)", handle);
     return fn;
 }
 
@@ -376,13 +403,24 @@ __attribute__((constructor)) static void ame_publish_gl_wrapper_address(void) {
 static void *(*ame_orig_dlsym)(void *, const char *);
 
 static void *ame_dlsym_hook(void *handle, const char *symbol) {
-    if (symbol != NULL && (strcmp(symbol, "glGetIntegerv") == 0 || strcmp(symbol, "glGetInteger") == 0)) {
-        NSLog(@"[AmethystGL] dlsym(%s) answered with the wrapper", symbol);
-        return (void *)&ame_gl_get_integerv;
-    }
     if (ame_orig_dlsym == NULL) {
         NSLog(@"[AmethystGL] dlsym(%s) has no original to forward to", symbol ? symbol : "(null)");
         return NULL;
+    }
+    if (symbol != NULL && (strcmp(symbol, "glGetIntegerv") == 0 || strcmp(symbol, "glGetInteger") == 0)) {
+        // Only MobileGL needs the wrapper. On gl4es, Zink and ANGLE the driver's own getter is the
+        // one the game must reach, so the symbol is forwarded untouched.
+        if (ame_renderer_is_mobilegl()) {
+            NSLog(@"[AmethystGL] dlsym(%s) answered with the wrapper", symbol);
+            return (void *)&ame_gl_get_integerv;
+        }
+        static int logged;
+        if (!logged) {
+            logged = 1;
+            const char *name = ame_active_renderer();
+            NSLog(@"[AmethystGL] renderer %s is not MobileGL, glGetIntegerv left to the driver",
+                  name != NULL ? name : "(unset)");
+        }
     }
     return ame_orig_dlsym(handle, symbol);
 }
