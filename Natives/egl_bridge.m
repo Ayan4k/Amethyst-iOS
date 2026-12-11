@@ -79,7 +79,12 @@ int pojavInitOpenGL() {
             // for an indexed draw reaches ANGLE as a client pointer and ANGLE copies from null. This
             // knob makes gl4es rebind buffers before each use.
             setenv("LIBGL_BUFFER_FORCE_BIND", "1", 1);
-            NSLog(@"[JavaLauncher] gl4es VBO mode 2 and forced buffer rebinds exported before renderer load");
+            // gl4es keeps stale binding state in its VAO cache: the client deletes a buffer, the driver
+            // unbinds it, gl4es still believes it is bound and skips the rebind, and the draw reaches
+            // ANGLE with the game's offset as a client pointer. Turning the VAO cache off is the last
+            // knob that touches that state.
+            setenv("LIBGL_NOVAOCACHE", "1", 1);
+            NSLog(@"[JavaLauncher] gl4es VBO mode 2, forced buffer rebinds and no VAO cache exported before renderer load");
             set_gl_bridge_tbl();
             break;
         case AME_RENDERER_ANGLE:
