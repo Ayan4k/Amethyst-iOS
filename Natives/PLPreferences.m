@@ -3,6 +3,7 @@
 #import "UIKit+hook.h"
 #import "config.h"
 #import "utils.h"
+#import "renderer_info.h"
 
 @interface PLPreferences()
 @end
@@ -18,7 +19,7 @@
             @"debug_logging": @(!CONFIG_RELEASE),
         }.mutableCopy,
         @"video": @{ // Video & Audio
-            @"renderer": @"auto",
+            @"renderer": @RENDERER_NAME_VK_ZINK,
             @"resolution": @(100),
             @"max_framerate": @YES,
             @"performance_hud": @NO,

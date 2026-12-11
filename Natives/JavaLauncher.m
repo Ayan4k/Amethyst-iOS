@@ -254,8 +254,10 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         // Setup AME_RENDERER
         NSString *renderer = [PLProfiles resolveKeyForCurrentProfile:@"renderer"];
         gameHasVulkanBackend = versionHasVulkanBackend(targetInfo[@"id"]) || versionHasVulkanBackend(targetInfo[@"inheritsFrom"]);
-        if (gameHasVulkanBackend && ame_renderer_from_name(renderer.UTF8String) == AME_RENDERER_AUTO) {
-            renderer = @RENDERER_NAME_MOLTENVK;
+        if (ame_renderer_from_name(renderer.UTF8String) == AME_RENDERER_AUTO) {
+            // zink is the default: it serves GL itself and reaches Vulkan through the loader underneath,
+            // so one renderer covers both a game on OpenGL and a game on Vulkan
+            renderer = @RENDERER_NAME_VK_ZINK;
         }
         NSLog(@"[JavaLauncher] RENDERER is set to %@\n", renderer);
         setenv("AME_RENDERER", renderer.UTF8String, 1);
