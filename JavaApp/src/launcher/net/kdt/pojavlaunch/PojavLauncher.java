@@ -126,6 +126,11 @@ public class PojavLauncher {
                     }
                     return base.getFunctionAddress(name);
                 }
+
+                @Override
+                public long getFunctionAddress(java.nio.ByteBuffer name) {
+                    return base.getFunctionAddress(name);
+                }
             };
             System.out.println("[AmethystGL] provider glGetIntegerv was 0x"
                     + Long.toHexString(base.getFunctionAddress("glGetIntegerv")));
