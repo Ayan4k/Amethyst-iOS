@@ -75,6 +75,8 @@ public class PojavLauncher {
 
         System.setProperty("org.lwjgl.vulkan.libname", System.getProperty("ame.vulkan.libpath", "libMoltenVK.dylib"));
 
+        installGlGetIntegervWrapper();
+
         MinecraftAccount account = MinecraftAccount.load(args[0]);
         JMinecraftVersionList.Version version = Tools.getVersionInfo(args[1]);
         System.out.println("Launching Minecraft " + version.id);
@@ -96,5 +98,41 @@ public class PojavLauncher {
         }
 
         Tools.launchMinecraft(account, version);
+    }
+
+    // Minecraft sizes its texture atlas from glGetIntegerv(GL_MAX_TEXTURE_SIZE), and a driver that
+    // answers nothing leaves the game with a negative atlas size and StitcherException "Unable to
+    // fit". Wrapping the function pointer LWJGL hands the game fixes the value at the last point we
+    // own and logs every call, so a device log shows whether this is the path the game uses.
+    private static void installGlGetIntegervWrapper() {
+        try {
+            final long address = Tools.nativeGlGetIntegervAddress();
+            if (address == 0L) {
+                System.out.println("[AmethystGL] wrapper address unavailable, glGetIntegerv left alone");
+                return;
+            }
+            Class<?> glClass = Class.forName("org.lwjgl.opengl.GL");
+            org.lwjgl.system.FunctionProvider base =
+                    (org.lwjgl.system.FunctionProvider) glClass.getMethod("getFunctionProvider").invoke(null);
+            if (base == null) {
+                System.out.println("[AmethystGL] no gl function provider yet, glGetIntegerv left alone");
+                return;
+            }
+            org.lwjgl.system.FunctionProvider wrapper = new org.lwjgl.system.FunctionProvider() {
+                @Override
+                public long getFunctionAddress(CharSequence name) {
+                    if ("glGetIntegerv".contentEquals(name) || "glGetInteger".contentEquals(name)) {
+                        return address;
+                    }
+                    return base.getFunctionAddress(name);
+                }
+            };
+            System.out.println("[AmethystGL] provider glGetIntegerv was 0x"
+                    + Long.toHexString(base.getFunctionAddress("glGetIntegerv")));
+            glClass.getMethod("setFunctionProvider", org.lwjgl.system.FunctionProvider.class).invoke(null, wrapper);
+            System.out.println("[AmethystGL] glGetIntegerv wrapper installed at 0x" + Long.toHexString(address));
+        } catch (Throwable t) {
+            System.out.println("[AmethystGL] glGetIntegerv wrapper not installed: " + t);
+        }
     }
 }

@@ -564,4 +564,6 @@ createLibraryInfo(libItem);
     public static void write(String path, String content) throws IOException {
         write(path, content.getBytes());
     }
+
+    public static native long nativeGlGetIntegervAddress();
 }

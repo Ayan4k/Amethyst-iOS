@@ -3,6 +3,7 @@
 #include "jni.h"
 #include <dlfcn.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <dirent.h>
@@ -304,4 +305,57 @@ JITFlags DeviceGetJITFlags(BOOL refresh) {
 }
 BOOL DeviceHasJITFlags(JITFlags flags) {
     return (DeviceGetJITFlags(NO) & flags) == flags;
+}
+
+#pragma mark - GL_MAX_TEXTURE_SIZE wrapper
+
+// Minecraft 1.12.2 sizes its texture atlas from glGetIntegerv(GL_MAX_TEXTURE_SIZE) and treats a
+// value it never received as a negative atlas size, which ends in
+// StitcherException "Unable to fit". Patching the driver's own getter did not help on device,
+// so the value is fixed at the last point we own: the function pointer LWJGL hands the game.
+// Every call is logged so a device log proves whether this is the path the game actually uses.
+
+typedef void (*ame_gl_get_integerv_fn)(unsigned int pname, int *params);
+
+#define AME_GL_MAX_TEXTURE_SIZE 0x0D33u
+#define AME_GL_FALLBACK_MAX_TEXTURE_SIZE 16384
+
+static ame_gl_get_integerv_fn ame_real_gl_get_integerv(void) {
+    static ame_gl_get_integerv_fn fn;
+    static int tried;
+    if (!tried) {
+        tried = 1;
+        void *handle = dlopen("@rpath/libMobileGL.dylib", RTLD_NOW | RTLD_LOCAL);
+        if (!handle) handle = dlopen("libMobileGL.dylib", RTLD_NOW | RTLD_LOCAL);
+        if (handle) fn = (ame_gl_get_integerv_fn)dlsym(handle, "glGetIntegerv");
+        NSLog(@"[AmethystGL] real glGetIntegerv = %p (libMobileGL handle %p)", (void *)fn, handle);
+    }
+    return fn;
+}
+
+void ame_gl_get_integerv(unsigned int pname, int *params) {
+    ame_gl_get_integerv_fn real = ame_real_gl_get_integerv();
+    if (real) {
+        real(pname, params);
+    } else {
+        NSLog(@"[AmethystGL] glGetIntegerv(0x%X) has no driver implementation", pname);
+    }
+    if (params == NULL) return;
+    int value = params[0];
+    if (pname == AME_GL_MAX_TEXTURE_SIZE) {
+        int reported = value;
+        if (value <= 0) {
+            params[0] = AME_GL_FALLBACK_MAX_TEXTURE_SIZE;
+        }
+        NSLog(@"[AmethystGL] glGetIntegerv(GL_MAX_TEXTURE_SIZE) driver=%d answer=%d",
+              reported, params[0]);
+        return;
+    }
+    NSLog(@"[AmethystGL] glGetIntegerv(0x%X) -> %d", pname, value);
+}
+
+JNIEXPORT jlong JNICALL Java_net_kdt_pojavlaunch_Tools_nativeGlGetIntegervAddress(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+    return (jlong)(intptr_t)&ame_gl_get_integerv;
 }
