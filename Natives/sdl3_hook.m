@@ -189,6 +189,24 @@ Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkDestroy(JNIEnv *env, jclass clazz, jl
     osm_destroy_context((osm_render_window_t *)(intptr_t)context);
 }
 
+// libOSMesa exports only part of the GL entry points: the 4.5 direct state access family and several
+// 3.3-4.4 additions are compiled in but not exported as symbols, so dlsym cannot see them. Mesa's own
+// resolver reaches them, so a dlsym miss asks it before the lookup is called a failure.
+typedef void (*AMZinkGLProc)(void);
+typedef AMZinkGLProc (*AMZinkGetProcAddressFn)(const char *);
+
+static AMZinkGLProc AMZinkDispatcherResolve(const char *symbol) {
+    static AMZinkGetProcAddressFn getProcAddress = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        getProcAddress = (AMZinkGetProcAddressFn)dlsym(AMZinkLibrary(), "OSMesaGetProcAddress");
+        if (getProcAddress == NULL) {
+            NSLog(@"[SDL3 GL] libOSMesa does not export OSMesaGetProcAddress, there is no dispatcher fallback");
+        }
+    });
+    return getProcAddress != NULL ? getProcAddress(symbol) : NULL;
+}
+
 // SDL can only answer GL lookups for the EAGL context it made itself, zink answers from libOSMesa
 JNIEXPORT jlong JNICALL
 Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkProc(JNIEnv *env, jclass clazz, jlong name) {
@@ -200,18 +218,37 @@ Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkProc(JNIEnv *env, jclass clazz, jlong
         NSLog(@"[ZinkBridge] applying the zink context on %s", AMZinkThreadName());
         osm_make_current(sZinkContext);
     }
-    void *address = dlsym(AMZinkLibrary(), (const char *)(intptr_t)name);
+    const char *symbolName = (const char *)(intptr_t)name;
+    void *address = dlsym(AMZinkLibrary(), symbolName);
     if (address == NULL) {
+        AMZinkGLProc dispatched = AMZinkDispatcherResolve(symbolName);
+        if (dispatched != NULL) {
+            // one line for the first one and a tally every fifty keeps this readable at ~500 lookups
+            static NSUInteger fromDispatcher;
+            static NSObject *counterLock;
+            static dispatch_once_t counterOnce;
+            dispatch_once(&counterOnce, ^{ counterLock = [NSObject new]; });
+            @synchronized (counterLock) {
+                fromDispatcher++;
+                if (fromDispatcher == 1) {
+                    NSLog(@"[SDL3 GL] OSMesaGetProcAddress answered for %s (no libOSMesa export, dispatcher supplied it)", symbolName);
+                } else if (fromDispatcher % 50 == 0) {
+                    NSLog(@"[SDL3 GL] %lu entry points so far came from OSMesaGetProcAddress (last %s)",
+                          (unsigned long)fromDispatcher, symbolName);
+                }
+            }
+            return (jlong)(intptr_t)dispatched;
+        }
         // a missing entry point is what the game reports as "no context is current or a function
         // that is not available", so name the function once instead of leaving it to guesswork
         static NSMutableSet<NSString *> *missing;
         static dispatch_once_t missingOnce;
         dispatch_once(&missingOnce, ^{ missing = [NSMutableSet set]; });
-        NSString *symbol = @((const char *)(intptr_t)name);
+        NSString *symbol = @(symbolName);
         @synchronized (missing) {
             if (![missing containsObject:symbol]) {
                 [missing addObject:symbol];
-                NSLog(@"[SDL3 GL] libOSMesa has no entry point for %@", symbol);
+                NSLog(@"[SDL3 GL] libOSMesa has no entry point for %@ and the dispatcher has none either", symbol);
             }
         }
     }
