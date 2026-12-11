@@ -75,8 +75,6 @@ public class PojavLauncher {
 
         System.setProperty("org.lwjgl.vulkan.libname", System.getProperty("ame.vulkan.libpath", "libMoltenVK.dylib"));
 
-        installGlGetIntegervWrapper();
-
         MinecraftAccount account = MinecraftAccount.load(args[0]);
         JMinecraftVersionList.Version version = Tools.getVersionInfo(args[1]);
         System.out.println("Launching Minecraft " + version.id);
@@ -100,69 +98,4 @@ public class PojavLauncher {
         Tools.launchMinecraft(account, version);
     }
 
-    // Minecraft sizes its texture atlas from glGetIntegerv(GL_MAX_TEXTURE_SIZE), and a driver that
-    // answers nothing leaves the game with a negative atlas size and StitcherException "Unable to
-    // fit". Wrapping the function pointer LWJGL hands the game fixes the value at the last point we
-    // own and logs every call, so a device log shows whether this is the path the game uses.
-    private static void installGlGetIntegervWrapper() {
-        final long address = glWrapperAddress();
-        try {
-            Class<?> glClass = Class.forName("org.lwjgl.opengl.GL");
-            Object provider = glClass.getMethod("getFunctionProvider").invoke(null);
-            if (provider instanceof org.lwjgl.system.FunctionProvider) {
-                org.lwjgl.system.FunctionProvider base = (org.lwjgl.system.FunctionProvider) provider;
-                System.out.println("[AmethystGL] provider glGetIntegerv was 0x"
-                        + Long.toHexString(base.getFunctionAddress("glGetIntegerv")));
-            }
-            // This LWJGL has no GL.setFunctionProvider, so the hook that matters is native and is
-            // installed by the app image itself: it rebinds dlsym inside liblwjgl as that image loads.
-            System.out.println("[AmethystGL] native dlsym hook is installed by the app image, wrapper 0x"
-                    + Long.toHexString(address));
-            if (address == 0L) {
-                System.out.println("[AmethystGL] no wrapper address, provider swap skipped");
-                return;
-            }
-            if (!(provider instanceof org.lwjgl.system.FunctionProvider)) {
-                return;
-            }
-            final org.lwjgl.system.FunctionProvider base = (org.lwjgl.system.FunctionProvider) provider;
-            org.lwjgl.system.FunctionProvider wrapper = new org.lwjgl.system.FunctionProvider() {
-                @Override
-                public long getFunctionAddress(CharSequence name) {
-                    if ("glGetIntegerv".contentEquals(name) || "glGetInteger".contentEquals(name)) {
-                        return address;
-                    }
-                    return base.getFunctionAddress(name);
-                }
-
-                @Override
-                public long getFunctionAddress(java.nio.ByteBuffer name) {
-                    return base.getFunctionAddress(name);
-                }
-            };
-            try {
-                glClass.getMethod("setFunctionProvider", org.lwjgl.system.FunctionProvider.class).invoke(null, wrapper);
-                System.out.println("[AmethystGL] glGetIntegerv wrapper installed at 0x" + Long.toHexString(address));
-            } catch (NoSuchMethodException missing) {
-                System.out.println("[AmethystGL] this LWJGL has no setFunctionProvider, relying on the native dlsym hook");
-            }
-        } catch (Throwable t) {
-            System.out.println("[AmethystGL] glGetIntegerv wrapper setup failed: " + t);
-        }
-    }
-
-    // The native side publishes the wrapper address through the environment when the image loads,
-    // because JNI name-based binding for this class did not resolve on device.
-    private static long glWrapperAddress() {
-        String raw = System.getenv("AME_GL_GETINTEGERV_WRAPPER");
-        if (raw == null || raw.isEmpty()) {
-            return 0L;
-        }
-        try {
-            return Long.decode(raw);
-        } catch (NumberFormatException e) {
-            System.out.println("[AmethystGL] unreadable wrapper address: " + raw);
-            return 0L;
-        }
-    }
 }
