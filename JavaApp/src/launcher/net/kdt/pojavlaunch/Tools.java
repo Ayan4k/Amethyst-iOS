@@ -73,7 +73,43 @@ public final class Tools {
             
         Class<?> clazz = loader.loadClass(versionInfo.mainClass);
         Method method = clazz.getMethod("main", String[].class);
-        method.invoke(null, new Object[]{launchArgs});
+        installShutdownDump();
+        try {
+            method.invoke(null, new Object[]{launchArgs});
+            System.out.println("[Amethyst] Main.main returned normally");
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            System.out.println("[Amethyst] Main.main threw " + cause);
+            cause.printStackTrace();
+            throw cause;
+        }
+    }
+
+    // the game can end without an exception and without a crash report, so leave a trace of
+    // which thread was where when the jvm started to go down
+    private static void installShutdownDump() {
+        try {
+            Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() {
+                public void run() {
+                    try {
+                        System.out.println("[Amethyst] jvm shutting down, dumping threads");
+                        Map<Thread, StackTraceElement[]> all = Thread.getAllStackTraces();
+                        for (Map.Entry<Thread, StackTraceElement[]> entry : all.entrySet()) {
+                            Thread thread = entry.getKey();
+                            System.out.println("[Amethyst] thread \"" + thread.getName() + "\" state=" + thread.getState()
+                                + " daemon=" + thread.isDaemon() + " alive=" + thread.isAlive());
+                            for (StackTraceElement frame : entry.getValue()) {
+                                System.out.println("[Amethyst]     at " + frame);
+                            }
+                        }
+                    } catch (Throwable t) {
+                        System.out.println("[Amethyst] thread dump failed: " + t);
+                    }
+                }
+            }, "Amethyst shutdown dump"));
+        } catch (Throwable t) {
+            System.out.println("[Amethyst] could not install the shutdown dump: " + t);
+        }
     }
 
     public static String[] getMinecraftArgs(MinecraftAccount profile, JMinecraftVersionList.Version versionInfo) {

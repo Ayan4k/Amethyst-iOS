@@ -1543,6 +1543,11 @@ public class SDLVideo {
          Checks.check(window);
       }
 
+      if (SDL3GLContext.vulkan()) {
+         SDL3GL.once("createContext.vulkan", "SDL_GL_CreateContext skipped, the graphics backend is Vulkan");
+         return 0L;
+      }
+
       long context = SDL3GLContext.active() ? SDL3GLContext.createContext(window) : JNI.invokePP(window, __functionAddress);
       SDL3GL.once("createContext", "SDL_GL_CreateContext(window=0x" + Long.toHexString(window) + ") -> 0x"
          + Long.toHexString(context) + (context == 0L ? " error: " + SDL3Bridge.lastError() : ""));

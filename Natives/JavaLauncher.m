@@ -364,6 +364,12 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         // Graphics API choice is kept between launches (#42)
         NSLog(@"[JavaLauncher] preferredGraphicsBackend=%@", graphicsBackend ?: @"(untouched)");
     }
+    // the SDL shims read this: a Vulkan run must not create a GL window or a GL context
+    if (graphicsBackend != nil) {
+        setenv("AME_GRAPHICS_BACKEND", graphicsBackend.UTF8String, 1);
+    } else {
+        unsetenv("AME_GRAPHICS_BACKEND");
+    }
     [MinecraftOptionUtils setupOptionsAtGameDir:gameDir graphicsBackend:graphicsBackend];
     
     int margc = -1;

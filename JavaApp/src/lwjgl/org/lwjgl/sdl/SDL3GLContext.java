@@ -128,6 +128,23 @@ final class SDL3GLContext {
         return zinkSelected && !zinkFailed;
     }
 
+    // the launcher sets AME_GRAPHICS_BACKEND when the game will run on a Vulkan driver. a vulkan run
+    // must never ask SDL for a GL window or a GL context: the failed attempt leaves a second SDL
+    // window and view behind, and that view fights with the metal view the vulkan surface is made from
+    private static Boolean vulkanBackend;
+
+    static boolean vulkan() {
+        if (vulkanBackend == null) {
+            String v = null;
+            try {
+                v = System.getenv("AME_GRAPHICS_BACKEND");
+            } catch (Throwable ignored) {
+            }
+            vulkanBackend = v != null && v.toLowerCase().contains("vulkan");
+        }
+        return vulkanBackend;
+    }
+
     // ---------- window creation ----------
 
     // OPENGL windows become METAL ones, the metal layer is what MobileGL draws into.
@@ -135,6 +152,10 @@ final class SDL3GLContext {
     static long windowFlags(long flags) {
         if ((flags & SDL_WINDOW_OPENGL) == 0L) {
             return flags;
+        }
+        if (vulkan()) {
+            SDL3GL.once("window.vulkan", "window asked for SDL_WINDOW_OPENGL, creating it as a plain window for Vulkan");
+            return (flags & ~SDL_WINDOW_OPENGL) | SDL_WINDOW_HIGH_PIXEL_DENSITY;
         }
         if (zink()) {
             SDL3GL.once("window.zink", "window asked for SDL_WINDOW_OPENGL, creating it as a plain window for Zink");

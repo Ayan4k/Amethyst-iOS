@@ -339,8 +339,20 @@ static UIView *AMFindSDLView(UIView *root) {
     return nil;
 }
 
+static BOOL AMViewHasMetalLayer(UIView *view) {
+    return view != nil && [view.layer isKindOfClass:NSClassFromString(@"CAMetalLayer")];
+}
+
+// games on a Vulkan driver have no GL context behind them, so a leftover GL window is only in the way
+static BOOL AMRendererIsVulkanNative(void) {
+    return ame_renderer_is_vulkan_native(ame_renderer_from_name(getenv("AME_RENDERER")));
+}
+
 static UIWindow *AMFindSDLWindow(void) {
     NSSet<UIScene *> *scenes = UIApplication.sharedApplication.connectedScenes;
+    UIWindow *fallback = nil;
+    // a Vulkan run wants the window SDL made for the surface, not the plain one the GL attempt left behind
+    BOOL wantMetal = AMRendererIsVulkanNative();
 
     for (UIScene *scene in scenes) {
         if (![scene isKindOfClass:UIWindowScene.class])
@@ -351,13 +363,13 @@ static UIWindow *AMFindSDLWindow(void) {
         for (UIWindow *window in windowScene.windows) {
             UIView *sdlView = AMFindSDLView(window.rootViewController.view);
 
-            if (sdlView != nil) {
-                return window;
-            }
+            if (sdlView == nil) continue;
+            if (!wantMetal || AMViewHasMetalLayer(sdlView)) return window;
+            if (fallback == nil) fallback = window;
         }
     }
 
-    return nil;
+    return fallback;
 }
 
 static void AMRunSyncOnMain(void (^block)(void)) {
@@ -452,7 +464,7 @@ void AmethystSDL3ApplyResolutionScale(void) {
 
 static void AMLogSDLViewGeometry(const char *when) {
     UIView *view = gSDLView;
-    if (view == nil || !AMTraceOn()) return;
+    if (view == nil) return;
 
     CGSize drawable = CGSizeZero;
     @try {
@@ -461,10 +473,11 @@ static void AMLogSDLViewGeometry(const char *when) {
     } @catch (NSException *exception) {
     }
 
-    NSLog(@"[SDL3 EMBED] %s: bounds=%.1fx%.1f contentsScale=%.2f drawableSize=%.0fx%.0f",
+    NSLog(@"[SDL3 EMBED] %s: bounds=%.1fx%.1f contentsScale=%.2f layer=%@ drawableSize=%.0fx%.0f",
           when,
           view.bounds.size.width, view.bounds.size.height,
           view.layer.contentsScale,
+          NSStringFromClass([view.layer class]),
           drawable.width, drawable.height);
 }
 
@@ -488,6 +501,21 @@ static void AMEmbedSDLViewOnMain(void) {
     if (sdlView == nil) {
         AMTrace(@"[SDL3 EMBED] SDL UIKit view not found yet");
         return;
+    }
+
+    /*
+     * Embed once. When the game tried OpenGL before picking Vulkan there can be a second SDL
+     * window, and re-parenting views between them is what left the metal layer without a drawable.
+     * A metal view may replace a non-metal one exactly once; anything else is ignored.
+     */
+    if (gSDLInstalled && gSDLView != nil && sdlView != gSDLView) {
+        BOOL embeddedIsMetal = AMViewHasMetalLayer(gSDLView);
+        BOOL candidateIsMetal = AMViewHasMetalLayer(sdlView);
+        if (embeddedIsMetal || !candidateIsMetal) {
+            NSLog(@"[SDL3 EMBED] keeping embedded SDL view %p, ignoring second SDL view %p", gSDLView, sdlView);
+            return;
+        }
+        NSLog(@"[SDL3 EMBED] replacing non-metal SDL view %p with metal view %p", gSDLView, sdlView);
     }
 
     gSDLWindow = window;
@@ -565,6 +593,7 @@ static void AMEmbedSDLViewOnMain(void) {
 
     NSLog(@"[SDL3 EMBED] SUCCESS: %@ embedded into GameSurfaceView",
           NSStringFromClass(sdlView.class));
+    AMLogSDLViewGeometry("right after embed");
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         AMLogSDLViewGeometry("1s after embed");
