@@ -1,5 +1,5 @@
 diff --git a/src/gl/buffers.c b/src/gl/buffers.c
-index f4a0e16..74d7d58 100644
+index f4a0e16..a090ac9 100644
 --- a/src/gl/buffers.c
 +++ b/src/gl/buffers.c
 @@ -11,6 +11,16 @@
@@ -120,18 +120,19 @@ index f4a0e16..74d7d58 100644
                      for (int j = 0; j < hardext.maxvattrib; j++)
                          if (glstate->vao->vertexattrib[j].buffer == buff)
                              glstate->vao->vertexattrib[j].buffer = NULL;
-@@ -433,8 +489,10 @@ void gl4es_glGetNamedBufferParameteriv(GLuint buffer, GLenum value, GLint * data
+@@ -433,8 +489,11 @@ void gl4es_glGetNamedBufferParameteriv(GLuint buffer, GLenum value, GLint * data
  }
  
  void *gl4es_glMapBuffer(GLenum target, GLenum access) {
-+    LogPrintf("Amethyst map entry: glMapBuffer target=0x%04X access=0x%X\n", target, access);
++    { static int amethyst_mapentry_log = 0; if (amethyst_mapentry_log < 40) { amethyst_mapentry_log++;
++      LogPrintf("Amethyst map entry: glMapBuffer target=0x%04X access=0x%X\n", target, access); } }
      DBG(printf("glMapBuffer(%s, %s)\n", PrintEnum(target), PrintEnum(access));)
  	if (!buffer_target(target)) {
 +        LogPrintf("Amethyst map: unsupported target 0x%04X for glMapBuffer\n", target);
  		errorShim(GL_INVALID_ENUM);
  		return (void*)NULL;
  	}
-@@ -444,12 +502,26 @@ void *gl4es_glMapBuffer(GLenum target, GLenum access) {
+@@ -444,12 +503,26 @@ void *gl4es_glMapBuffer(GLenum target, GLenum access) {
  
  	glbuffer_t *buff = getbuffer_buffer(target);
  	if (buff==NULL) {
@@ -160,11 +161,12 @@ index f4a0e16..74d7d58 100644
      }
  	buff->access = access;	// not used
  	buff->mapped = 1;
-@@ -609,20 +681,39 @@ void gl4es_glGetNamedBufferPointerv(GLuint buffer, GLenum pname, GLvoid ** param
+@@ -609,20 +682,40 @@ void gl4es_glGetNamedBufferPointerv(GLuint buffer, GLenum pname, GLvoid ** param
  
  void* gl4es_glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access)
  {
-+    LogPrintf("Amethyst map entry: glMapBufferRange target=0x%04X offset=%ld length=%ld access=0x%X\n", target, (long)offset, (long)length, access);
++    { static int amethyst_mapentry_log2 = 0; if (amethyst_mapentry_log2 < 40) { amethyst_mapentry_log2++;
++      LogPrintf("Amethyst map entry: glMapBufferRange target=0x%04X offset=%ld length=%ld access=0x%X\n", target, (long)offset, (long)length, access); } }
      DBG(printf("glMapBufferRange(%s, %p, %d, 0x%x)\n", PrintEnum(target), offset, length, access);)
  	if (!buffer_target(target)) {
 +        LogPrintf("Amethyst map: unsupported target 0x%04X for glMapBufferRange\n", target);
@@ -218,3 +220,51 @@ index dc8c5e1..5be8a15 100755
      // locked arrays
      int       locked;
      GLsizei   count;
+diff --git a/src/gl/fpe.c b/src/gl/fpe.c
+index e674d88..9c541df 100755
+--- a/src/gl/fpe.c
++++ b/src/gl/fpe.c
+@@ -417,6 +417,10 @@ void fpe_program(int ispoint) {
+ 
+ program_t* fpe_CustomShader(program_t* glprogram, fpe_state_t* state)
+ {
++    // Amethyst: a program whose shaders failed to compile has no source to specialise. Without this
++    // guard the code below dereferences a null last_vert/last_frag and kills the whole process.
++    if(glprogram==NULL || glprogram->last_vert==NULL || glprogram->last_frag==NULL)
++        return glprogram;
+     // state is not empty and glprogram already has some cache (it may be empty, but kh'thingy is initialized)
+     // TODO: what if program is composed of more then 1 vertex or fragment shader?
+     fpe_fpe_t *fpe = fpe_GetCache((fpe_cache_t*)glprogram->fpe_cache, state, 0);
+diff --git a/src/gl/shaderconv.c b/src/gl/shaderconv.c
+index 6f048ec..89f5e50 100644
+--- a/src/gl/shaderconv.c
++++ b/src/gl/shaderconv.c
+@@ -517,9 +517,14 @@ char* ConvertShader(const char* pEntry, int isVertex, shaderconv_need_t *need, i
+   int fragdepth = (strstr(pBuffer, "gl_FragDepth"))?1:0;
+   const char* GLESUseFragDepth = "#extension GL_EXT_frag_depth : enable\n";
+   const char* GLESFakeFragDepth = "mediump float fakeFragDepth = 0.0;\n";
++  // Amethyst: an ES3 header (300 es and up) declares gl_FragDepth in core and does not know the
++  // GL_EXT_frag_depth spelling, so the extension line must not be added to those headers.
++  int es3header = (versionHeader >= 2);
+   if (fragdepth) {
+     /* If #extension is used, it should be placed before the second line of the header. */
+-    if(hardext.fragdepth)
++    if(es3header)
++      ; /* gl_FragDepth is core here, nothing to declare */
++    else if(hardext.fragdepth)
+       Tmp = InplaceInsert(GetLine(Tmp, 1), GLESUseFragDepth, Tmp, &tmpsize);
+     else
+       Tmp = InplaceInsert(GetLine(Tmp, headline-1), GLESFakeFragDepth, Tmp, &tmpsize);
+@@ -678,7 +683,11 @@ char* ConvertShader(const char* pEntry, int isVertex, shaderconv_need_t *need, i
+     }
+     newptr++;
+   }
+-  Tmp = InplaceReplace(Tmp, &tmpsize, "gl_FragDepth", (hardext.fragdepth)?"gl_FragDepthEXT":"fakeFragDepth");
++  // Amethyst: ES3 headers declare gl_FragDepth itself, so the EXT spelling is only for ES2 ones.
++  if(es3header)
++    Tmp = InplaceReplace(Tmp, &tmpsize, "gl_FragDepthEXT", "gl_FragDepth");
++  else
++    Tmp = InplaceReplace(Tmp, &tmpsize, "gl_FragDepth", (hardext.fragdepth)?"gl_FragDepthEXT":"fakeFragDepth");
+   // builtin attribs
+   if(isVertex) {
+   // ANGLE already has ftransform, so skip it
