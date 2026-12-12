@@ -1,8 +1,59 @@
 diff --git a/src/gl/buffers.c b/src/gl/buffers.c
-index f4a0e16..642f7cd 100644
+index f4a0e16..74d7d58 100644
 --- a/src/gl/buffers.c
 +++ b/src/gl/buffers.c
-@@ -159,6 +159,14 @@ void gl4es_glBindBuffer(GLenum target, GLuint buffer) {
+@@ -11,6 +11,16 @@
+ #include "loader.h"
+ 
+ //#define DEBUG
++// Amethyst: buffer targets that GLES does not have. They are kept as CPU shadows only.
++#ifndef GL_COPY_READ_BUFFER
++#define GL_COPY_READ_BUFFER 0x8F36
++#endif
++#ifndef GL_COPY_WRITE_BUFFER
++#define GL_COPY_WRITE_BUFFER 0x8F37
++#endif
++#ifndef GL_UNIFORM_BUFFER
++#define GL_UNIFORM_BUFFER 0x8A11
++#endif
+ #ifdef DEBUG
+ #define DBG(a) a
+ #else
+@@ -38,6 +48,12 @@ glbuffer_t** BUFF(GLenum target) {
+         break;
+      case GL_PIXEL_UNPACK_BUFFER:
+         return &glstate->vao->unpack;
++     case GL_COPY_READ_BUFFER:
++        return &glstate->vao->copy_read;
++     case GL_COPY_WRITE_BUFFER:
++        return &glstate->vao->copy_write;
++     case GL_UNIFORM_BUFFER:
++        return &glstate->vao->uniform;
+         break;
+      default:
+        LOGD("Warning, unknown buffer target 0x%04X\n", target);
+@@ -82,6 +98,12 @@ int buffer_target(GLenum target) {
+ 		return 1;
+ 	if (target==GL_PIXEL_UNPACK_BUFFER)
+ 		return 1;
++	if (target==GL_COPY_READ_BUFFER)
++		return 1;
++	if (target==GL_COPY_WRITE_BUFFER)
++		return 1;
++	if (target==GL_UNIFORM_BUFFER)
++		return 1;
+ 	return 0;
+ }
+ 
+@@ -132,6 +154,7 @@ void gl4es_glBindBuffer(GLenum target, GLuint buffer) {
+    	int ret;
+ 	khash_t(buff) *list = glstate->buffers;
+ 	if (!buffer_target(target)) {
++        LogPrintf("Amethyst bind: unsupported target 0x%04X\n", target);
+ 		errorShim(GL_INVALID_ENUM);
+ 		return;
+ 	}
+@@ -159,6 +182,14 @@ void gl4es_glBindBuffer(GLenum target, GLuint buffer) {
              buff->type = target;    //TODO: check if old binding?
          }
          bind_buffer(target, buff);
@@ -17,7 +68,7 @@ index f4a0e16..642f7cd 100644
      }
      noerrorShim();
  }
-@@ -212,6 +220,14 @@ void gl4es_glBufferData(GLenum target, GLsizeiptr size, const GLvoid * data, GLe
+@@ -212,6 +243,14 @@ void gl4es_glBufferData(GLenum target, GLsizeiptr size, const GLvoid * data, GLe
      buff->size = size;
      buff->usage = usage;
      DBG(printf("\t buff->data = %p (size=%d)\n", buff->data, size);)
@@ -32,7 +83,7 @@ index f4a0e16..642f7cd 100644
      buff->access = GL_READ_WRITE;
      if (data)
          memcpy(buff->data, data, size);
-@@ -337,9 +353,20 @@ void gl4es_glDeleteBuffers(GLsizei n, const GLuint * buffers) {
+@@ -337,9 +376,20 @@ void gl4es_glDeleteBuffers(GLsizei n, const GLuint * buffers) {
                  if (k != kh_end(list)) {
                      buff = kh_value(list, k);
                      if(buff->real_buffer) {
@@ -56,7 +107,31 @@ index f4a0e16..642f7cd 100644
                      }
                      if (glstate->vao->vertex == buff)
                          glstate->vao->vertex = NULL;
-@@ -444,12 +471,26 @@ void *gl4es_glMapBuffer(GLenum target, GLenum access) {
+@@ -349,6 +399,12 @@ void gl4es_glDeleteBuffers(GLsizei n, const GLuint * buffers) {
+                         glstate->vao->pack = NULL;
+                     if (glstate->vao->unpack == buff)
+                         glstate->vao->unpack = NULL;
++                    if (glstate->vao->copy_read == buff)
++                        glstate->vao->copy_read = NULL;
++                    if (glstate->vao->copy_write == buff)
++                        glstate->vao->copy_write = NULL;
++                    if (glstate->vao->uniform == buff)
++                        glstate->vao->uniform = NULL;
+                     for (int j = 0; j < hardext.maxvattrib; j++)
+                         if (glstate->vao->vertexattrib[j].buffer == buff)
+                             glstate->vao->vertexattrib[j].buffer = NULL;
+@@ -433,8 +489,10 @@ void gl4es_glGetNamedBufferParameteriv(GLuint buffer, GLenum value, GLint * data
+ }
+ 
+ void *gl4es_glMapBuffer(GLenum target, GLenum access) {
++    LogPrintf("Amethyst map entry: glMapBuffer target=0x%04X access=0x%X\n", target, access);
+     DBG(printf("glMapBuffer(%s, %s)\n", PrintEnum(target), PrintEnum(access));)
+ 	if (!buffer_target(target)) {
++        LogPrintf("Amethyst map: unsupported target 0x%04X for glMapBuffer\n", target);
+ 		errorShim(GL_INVALID_ENUM);
+ 		return (void*)NULL;
+ 	}
+@@ -444,12 +502,26 @@ void *gl4es_glMapBuffer(GLenum target, GLenum access) {
  
  	glbuffer_t *buff = getbuffer_buffer(target);
  	if (buff==NULL) {
@@ -85,7 +160,17 @@ index f4a0e16..642f7cd 100644
      }
  	buff->access = access;	// not used
  	buff->mapped = 1;
-@@ -617,12 +658,29 @@ void* gl4es_glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length,
+@@ -609,20 +681,39 @@ void gl4es_glGetNamedBufferPointerv(GLuint buffer, GLenum pname, GLvoid ** param
+ 
+ void* gl4es_glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access)
+ {
++    LogPrintf("Amethyst map entry: glMapBufferRange target=0x%04X offset=%ld length=%ld access=0x%X\n", target, (long)offset, (long)length, access);
+     DBG(printf("glMapBufferRange(%s, %p, %d, 0x%x)\n", PrintEnum(target), offset, length, access);)
+ 	if (!buffer_target(target)) {
++        LogPrintf("Amethyst map: unsupported target 0x%04X for glMapBufferRange\n", target);
+ 		errorShim(GL_INVALID_ENUM);
+ 		return NULL;
+ 	}
  
  	glbuffer_t *buff = getbuffer_buffer(target);
  	if (buff==NULL) {
@@ -117,3 +202,19 @@ index f4a0e16..642f7cd 100644
      }
  	buff->access = access;
  	buff->mapped = 1;
+diff --git a/src/gl/buffers.h b/src/gl/buffers.h
+index dc8c5e1..5be8a15 100755
+--- a/src/gl/buffers.h
++++ b/src/gl/buffers.h
+@@ -181,6 +181,11 @@ typedef struct {
+     glbuffer_t *elements;
+     glbuffer_t *pack;
+     glbuffer_t *unpack;
++    // Amethyst: targets GLES has no equivalent for, kept as CPU shadows so LWJGL 2 code
++    // that binds, fills and maps them does not fail.
++    glbuffer_t *copy_read;
++    glbuffer_t *copy_write;
++    glbuffer_t *uniform;
+     // locked arrays
+     int       locked;
+     GLsizei   count;
