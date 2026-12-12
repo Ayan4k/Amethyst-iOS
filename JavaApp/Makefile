@@ -16,6 +16,7 @@ TARGETS := $(filter-out $(OUTPUTDIR)/lwjgl.jar,$(TARGETS:$(SOURCEDIR)/%=$(OUTPUT
 LWJGL_MANIFEST := ../Natives/resources/lwjgl_versions.txt
 LWJGL_VERSIONS := $(shell awk '/^[ \t]*\#/ {next} NF {print $$1}' $(LWJGL_MANIFEST))
 LWJGL_SDL_VERSIONS := $(shell awk '/^[ \t]*\#/ {next} {for (i = 3; i <= NF; i++) if ($$i == "sdl") print $$1}' $(LWJGL_MANIFEST))
+LWJGL2_VERSIONS := $(shell awk '/^[ \t]*\#/ {next} {for (i = 3; i <= NF; i++) if ($$i == "lwjgl2") print $$1}' $(LWJGL_MANIFEST))
 ifeq ($(LWJGL_VERSIONS),)
 $(error No LWJGL versions found in $(LWJGL_MANIFEST))
 endif
@@ -73,6 +74,11 @@ $$(OUTPUTDIR)/lwjgl-$(1).jar: $$(CLASSES) check_empty_classes
 	@cd $$(OUTPUTDIR)/lwjgl_lib_$(1) && find ../../libs/lwjgl-$(1) -name 'lwjgl*.jar' -exec $$(BOOTJDK)/jar -xf {} \;
 	@cd $$(OUTPUTDIR)/lwjgl_lib_$(1) && rm -f META-INF/MANIFEST.MF META-INF/*.SF META-INF/*.RSA META-INF/*.DSA
 	@cp -R $$(OUTPUTDIR)/lwjgl/. $$(OUTPUTDIR)/lwjgl_lib_$(1)/
+	@if echo " $(LWJGL2_VERSIONS) " | grep -q " $(1) "; then \
+		rm -rf $$(OUTPUTDIR)/gl32compat && mkdir -p $$(OUTPUTDIR)/gl32compat && \
+		$$(BOOTJDK)/javac -nowarn -cp $$(OUTPUTDIR)/lwjgl_lib_$(1) -d $$(OUTPUTDIR)/gl32compat $$(SOURCEDIR)/../gl32compat/org/lwjgl/opengl/GL32.java && \
+		cp -R $$(OUTPUTDIR)/gl32compat/. $$(OUTPUTDIR)/lwjgl_lib_$(1)/; \
+	fi
 	@$$(BOOTJDK)/jar -cf $$@ -C $$(OUTPUTDIR)/lwjgl_lib_$(1) .
 endef
 $(foreach version,$(LWJGL_VERSIONS),$(eval $(call LWJGL_JAR_RULE,$(version))))
