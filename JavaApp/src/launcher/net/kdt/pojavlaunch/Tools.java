@@ -54,14 +54,9 @@ public final class Tools {
 
     public static void launchMinecraft(MinecraftAccount profile, final JMinecraftVersionList.Version versionInfo) throws Throwable {
         String[] launchArgs = getMinecraftArgs(profile, versionInfo);
+        boolean dhTweakerRequested = false;
         try {
-            if (DhCompat.prepare(new File(Tools.DIR_GAME_PROFILE))) {
-                String[] withTweaker = new String[launchArgs.length + 2];
-                System.arraycopy(launchArgs, 0, withTweaker, 0, launchArgs.length);
-                withTweaker[launchArgs.length] = "--tweakClass";
-                withTweaker[launchArgs.length + 1] = "net.kdt.pojavlaunch.DhConnectorTweaker";
-                launchArgs = withTweaker;
-            }
+            dhTweakerRequested = DhCompat.prepare(new File(Tools.DIR_GAME_PROFILE));
         } catch (Throwable t) {
             log("[Amethyst] DH compat preparation failed (continuing): " + t);
         }
@@ -81,7 +76,45 @@ public final class Tools {
                 loader.addURL(new File(s).toURI().toURL());
             }
         }
-            
+
+        if (dhTweakerRequested) {
+            // DhConnectorTweaker lives in launcher.jar, which is on the
+            // initial classpath, so LaunchWrapper's parent-first delegation
+            // defines it with the AppClassLoader. That loader cannot see
+            // net.minecraft.launchwrapper.ITweaker (the launchwrapper jar is
+            // only added to the Pojav/Launch loaders above), which crashed
+            // launch with NoClassDefFoundError. Add the launchwrapper jar to
+            // the AppClassLoader too: parent-first delegation then resolves
+            // ITweaker to that single copy for every loader. Preflight-load
+            // the tweaker here; if anything fails, launch without it rather
+            // than letting Launch die on an unloadable tweak class.
+            try {
+                File launchwrapperJar = null;
+                for (String s : launchClassPath.split(":")) {
+                    if (s.toLowerCase().contains("launchwrapper") && new File(s).isFile()) {
+                        launchwrapperJar = new File(s);
+                        break;
+                    }
+                }
+                if (launchwrapperJar == null) {
+                    throw new IllegalStateException("launchwrapper jar not on launch classpath");
+                }
+                ClassLoader appLoader = loader.getParent();
+                Method addURL = URLClassLoader.class.getDeclaredMethod("addURL", URL.class);
+                addURL.setAccessible(true);
+                addURL.invoke(appLoader, launchwrapperJar.toURI().toURL());
+                Class.forName("net.kdt.pojavlaunch.DhConnectorTweaker", false, appLoader);
+                String[] withTweaker = new String[launchArgs.length + 2];
+                System.arraycopy(launchArgs, 0, withTweaker, 0, launchArgs.length);
+                withTweaker[launchArgs.length] = "--tweakClass";
+                withTweaker[launchArgs.length + 1] = "net.kdt.pojavlaunch.DhConnectorTweaker";
+                launchArgs = withTweaker;
+                log("[Amethyst] DH compat: connector tweaker loadable, injected");
+            } catch (Throwable t) {
+                log("[Amethyst] DH compat: connector tweaker not loadable, launching without it: " + t);
+            }
+        }
+
         Class<?> clazz = loader.loadClass(versionInfo.mainClass);
         Method method = clazz.getMethod("main", String[].class);
         installShutdownDump(Thread.currentThread());
