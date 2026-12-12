@@ -1,5 +1,5 @@
 diff --git a/src/gl/buffers.c b/src/gl/buffers.c
-index f4a0e16..5ceb497 100644
+index f4a0e16..b168a94 100644
 --- a/src/gl/buffers.c
 +++ b/src/gl/buffers.c
 @@ -337,9 +337,20 @@ void gl4es_glDeleteBuffers(GLsizei n, const GLuint * buffers) {
@@ -26,3 +26,48 @@ index f4a0e16..5ceb497 100644
                      }
                      if (glstate->vao->vertex == buff)
                          glstate->vao->vertex = NULL;
+@@ -447,9 +458,20 @@ void *gl4es_glMapBuffer(GLenum target, GLenum access) {
+         errorShim(GL_INVALID_VALUE);
+ 		return NULL;
+     }
++    // Amethyst: mapping is emulated with a CPU shadow copy, so a tracked buffer can always be
++    // mapped. Allocate the shadow on demand, and if the app maps again without unmapping, hand
++    // back the existing mapping instead of failing with GL_INVALID_OPERATION: a null result is
++    // fatal to callers (Essential's hover-outline readback maps a pixel buffer every frame and
++    // throws "Failed to map buffer").
++    if (buff->data==NULL && buff->size>0) {
++        buff->data = malloc(buff->size);
++        memset(buff->data, 0, buff->size);
++    }
+     if(buff->mapped) {
+-        errorShim(GL_INVALID_OPERATION);
+-        return NULL;
++        LOGE("Amethyst: glMapBuffer on already mapped buffer %u, reusing the existing mapping\n", buff->buffer);
++        buff->access = access;
++        noerrorShim();
++        return buff->data;
+     }
+ 	buff->access = access;	// not used
+ 	buff->mapped = 1;
+@@ -620,9 +642,19 @@ void* gl4es_glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length,
+         errorShim(GL_INVALID_VALUE);
+ 		return NULL;		// Should generate an error!
+     }
++    // Amethyst: same as glMapBuffer, the shadow is a CPU copy so it can always be handed out.
++    if (buff->data==NULL && (offset+length)>0) {
++        GLsizeiptr need = offset + length;
++        buff->data = malloc(need);
++        memset(buff->data, 0, need);
++        if (buff->size < need)
++            buff->size = need;
++    }
+     if(buff->mapped) {
+-        errorShim(GL_INVALID_OPERATION);
+-        return NULL;
++        LOGE("Amethyst: glMapBufferRange on already mapped buffer %u, reusing the existing mapping\n", buff->buffer);
++        buff->access = access;
++        noerrorShim();
++        return (void*)((uintptr_t)buff->data + offset);
+     }
+ 	buff->access = access;
+ 	buff->mapped = 1;
