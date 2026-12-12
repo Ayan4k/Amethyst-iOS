@@ -1,4 +1,4 @@
-name: Zink Mesa 25 harmonise iOS test
+name: Zink Mesa 25 harmonise-v2 iOS test
 
 on:
   push:
@@ -1046,7 +1046,7 @@ jobs:
                  if (!missing)
                     continue;
                  if (io->slot_map[slot] == (unsigned char)-1) {
-          @@ -3168,6 +3233,247 @@
+          @@ -3168,10 +3233,273 @@
               return progress;
            }
            
@@ -1130,12 +1130,17 @@ jobs:
           + * target_frac covering target_vec components. The io intrinsics carry the
           + * location and component, so the extra variables are demoted and dropped. */
           +static bool
-          +harmonize_slot_side(nir_shader *shader, nir_variable **vars, unsigned n,
+          +harmonize_slot_side(nir_variable **vars, unsigned n,
           +                    unsigned target_frac, unsigned target_vec,
           +                    enum glsl_base_type base_type)
           +{
           +   bool changed = false;
           +   nir_variable *anchor = NULL;
+          +
+          +   /* one side can have no variable for this slot at all: the fragment may
+          +    * read a varying the vertex stage never writes. Nothing to merge here. */
+          +   if (!n)
+          +      return false;
           +
           +   for (unsigned i = 0; i < n; i++) {
           +      if (vars[i]->data.location_frac == target_frac)
@@ -1159,11 +1164,6 @@ jobs:
           +      changed = true;
           +   }
           +
-          +   if (changed) {
-          +      nir_fixup_deref_modes(shader);
-          +      nir_fixup_deref_types(shader);
-          +      NIR_PASS_V(shader, nir_remove_dead_variables, nir_var_shader_temp, NULL);
-          +   }
           +   return changed;
           +}
           +
@@ -1176,7 +1176,7 @@ jobs:
           +   unsigned n_skipped = 0;
           +
           +   for (unsigned slot = 0; slot < VARYING_SLOT_MAX; slot++) {
-          +      nir_variable *p[8], *c[8];
+          +      nir_variable *p[8] = {0}, *c[8] = {0};
           +      unsigned np = 0, nc = 0;
           +
           +      if (harmonize_slot_is_builtin(slot))
@@ -1271,8 +1271,11 @@ jobs:
           +         continue;
           +      }
           +
-          +      bool producer_side = harmonize_slot_side(producer, p, np, target_frac, target_vec, base_type);
-          +      bool consumer_side = harmonize_slot_side(consumer, c, nc, target_frac, target_vec, base_type);
+          +      mesa_loge("ZINK: harmonise slot=%u producer_parts=%u consumer_parts=%u frac=%u vec=%u base=%u last-vs=%08x fs=%08x",
+          +                slot, np, nc, target_frac, target_vec, (unsigned)base_type,
+          +                producer_hash, fragment_hash);
+          +      bool producer_side = harmonize_slot_side(p, np, target_frac, target_vec, base_type);
+          +      bool consumer_side = harmonize_slot_side(c, nc, target_frac, target_vec, base_type);
           +      if (!producer_side && !consumer_side)
           +         continue;
           +
@@ -1288,13 +1291,36 @@ jobs:
           +      }
           +   }
           +
+          +   if (progress) {
+          +      nir_fixup_deref_modes(producer);
+          +      nir_fixup_deref_types(producer);
+          +      NIR_PASS_V(producer, nir_remove_dead_variables, nir_var_shader_temp, NULL);
+          +      nir_fixup_deref_modes(consumer);
+          +      nir_fixup_deref_types(consumer);
+          +      NIR_PASS_V(consumer, nir_remove_dead_variables, nir_var_shader_temp, NULL);
+          +   }
+          +
           +   return progress;
           +}
           +
            bool
            zink_compiler_assign_io(struct zink_screen *screen, nir_shader *producer, nir_shader *consumer,
                                    uint32_t producer_hash, uint32_t fragment_hash)
-          @@ -3189,6 +3495,9 @@
+           {
+          +   /* proof that this pass ran at all, even if the process dies inside it */
+          +   static unsigned assign_io_logged;
+          +   if (assign_io_logged < 24) {
+          +      mesa_loge("ZINK: assign_io enter pair=%08x/%08x producer=%s consumer=%s synthesis_gate=%u",
+          +                producer_hash, fragment_hash,
+          +                _mesa_shader_stage_to_string(producer->info.stage),
+          +                _mesa_shader_stage_to_string(consumer->info.stage),
+          +                zink_needs_varying_synthesis(screen));
+          +      assign_io_logged++;
+          +   }
+              uint64_t slot_track[4] = {0};
+              uint64_t patch_slot_track[4] = {0};
+              unsigned char slot_map[VARYING_SLOT_MAX];
+          @@ -3189,6 +3517,9 @@
               uint8_t synthesized[VARYING_SLOT_MAX] = {0};
               bool did_synthesize = false;
               bool do_fixup = false;
@@ -1304,10 +1330,12 @@ jobs:
               nir_shader *nir = producer->info.stage == MESA_SHADER_TESS_CTRL ? producer : consumer;
               nir_variable *var = nir_find_variable_with_location(producer, nir_var_shader_out, VARYING_SLOT_PSIZ);
               if (var) {
-          @@ -3224,12 +3533,26 @@
-                       do_fixup = true;
-                 }
+          @@ -3226,12 +3557,33 @@
               } else {
+                 nir_foreach_variable_with_modes(var_out, producer, nir_var_shader_out)
+                    assign_producer_var_io(producer->info.stage, var_out, &io);
+          +      if (assign_io_logged <= 24)
+          +         mesa_loge("ZINK: assign_io producer assigned pair=%08x/%08x", producer_hash, fragment_hash);
           +      if (producer->info.stage == MESA_SHADER_VERTEX &&
           +          consumer->info.stage == MESA_SHADER_FRAGMENT &&
           +          zink_needs_varying_synthesis(screen)) {
@@ -1315,9 +1343,10 @@ jobs:
           +                                            producer_hash, fragment_hash);
           +         if (did_harmonize)
           +            do_fixup = true;
+          +         if (assign_io_logged <= 24)
+          +            mesa_loge("ZINK: assign_io harmonise done applied=%u slots=%u pair=%08x/%08x",
+          +                      (unsigned)did_harmonize, n_harmonized, producer_hash, fragment_hash);
           +      }
-                 nir_foreach_variable_with_modes(var_out, producer, nir_var_shader_out)
-                    assign_producer_var_io(producer->info.stage, var_out, &io);
                  if (consumer->info.stage == MESA_SHADER_FRAGMENT &&
                      zink_needs_varying_synthesis(screen)) {
           +         unsigned fs_inputs = 0;
@@ -1330,11 +1359,17 @@ jobs:
           +                   did_synthesize ? "applied" : "no-change");
                     do_fixup |= did_synthesize;
                  }
+          +      if (assign_io_logged <= 24)
+          +         mesa_loge("ZINK: assign_io consumer assigning pair=%08x/%08x", producer_hash, fragment_hash);
                  nir_foreach_variable_with_modes_safe(var_in, consumer, nir_var_shader_in) {
-          @@ -3239,6 +3562,22 @@
+                    if (!assign_consumer_var_io(consumer->info.stage, var_in, &io)) {
+                       do_fixup = true;
+          @@ -3239,6 +3591,24 @@
                        nir_shader_instructions_pass(consumer, rewrite_read_as_0, nir_metadata_dominance, var_in);
                     }
                  }
+          +      if (assign_io_logged <= 24)
+          +         mesa_loge("ZINK: assign_io consumer assigned pair=%08x/%08x", producer_hash, fragment_hash);
           +      for (unsigned i = 0; i < n_harmonized; i++) {
           +         unsigned driver_location = UINT_MAX;
           +         nir_foreach_variable_with_modes(var_log, producer, nir_var_shader_out)
@@ -1354,9 +1389,14 @@ jobs:
                  if (consumer->info.stage == MESA_SHADER_FRAGMENT && screen->driver_compiler_workarounds.needs_sanitised_layer)
                     do_fixup |= clamp_layer_output(producer, consumer, &io.reserved);
               }
-          @@ -3253,11 +3592,11 @@
+          @@ -3252,12 +3622,16 @@
+                       do_fixup |= nir_shader_intrinsics_pass(consumer, fill_zero_reads, nir_metadata_dominance, &wc);
                  }
               }
+          +   if (assign_io_logged <= 24)
+          +      mesa_loge("ZINK: assign_io fixup start fixup=%u synth=%u harm=%u pair=%08x/%08x",
+          +                (unsigned)do_fixup, (unsigned)did_synthesize, (unsigned)did_harmonize,
+          +                producer_hash, fragment_hash);
               if (!do_fixup)
           -      return did_synthesize;
           +      return did_synthesize || did_harmonize;
@@ -1368,7 +1408,7 @@ jobs:
            }
            
            /* all types that hit this function contain something that is 64bit */
-          @@ -3635,6 +3974,111 @@
+          @@ -3635,6 +4009,111 @@
               }
            }
            
@@ -1480,7 +1520,7 @@ jobs:
            struct zink_shader_object
            zink_shader_spirv_compile(struct zink_screen *screen, struct zink_shader *zs, struct spirv_shader *spirv, bool can_shobj, struct zink_program *pg)
            {
-          @@ -3644,6 +4088,8 @@
+          @@ -3644,6 +4123,8 @@
               if (!spirv)
                  spirv = zs->spirv;
            
@@ -1489,7 +1529,7 @@ jobs:
               if (zink_debug & ZINK_DEBUG_SPIRV) {
                  char buf[256];
                  static int i;
-          @@ -6681,7 +7127,11 @@
+          @@ -6681,7 +7162,11 @@
               if (nir->xfb_info && nir->xfb_info->output_count && nir->info.outputs_written)
                  update_so_info(zs, nir, nir->info.outputs_written, have_psiz);
               zink_shader_serialize_blob(nir, &zs->blob);
@@ -1501,7 +1541,7 @@ jobs:
            }
            
            char *
-          @@ -6999,3 +7449,149 @@
+          @@ -6999,3 +7484,149 @@
               nir_print_shader(nir, fp);
               ralloc_free(nir);
            }
@@ -1971,6 +2011,9 @@ jobs:
           grep -F 'iface wrote %s' "$work/strings.txt"
           grep -F 'harmonised split varying slot=' "$work/strings.txt"
           grep -F 'harmonise skipped slot=' "$work/strings.txt"
+          grep -F 'assign_io enter pair=' "$work/strings.txt"
+          grep -F 'harmonise slot=%u producer_parts=' "$work/strings.txt"
+          grep -F 'assign_io fixup start fixup=' "$work/strings.txt"
           xcrun nm -gU -j "$GITHUB_WORKSPACE/Natives/resources/Frameworks/libMoltenVK.dylib" > "$work/mvk-exports.txt"
           grep -Fx '_vkGetInstanceProcAddr' "$work/mvk-exports.txt"
           grep -Fx '_vkGetDeviceProcAddr' "$work/mvk-exports.txt"
@@ -1978,7 +2021,7 @@ jobs:
       - name: Upload the checked iOS dylib
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Mesa-25.0.7-Zink-harmonise-iOS-arm64
+          name: Mesa-25.0.7-Zink-harmonise2-iOS-arm64
           path: mesa-out/
           if-no-files-found: error
       - name: Retrieve the known macOS 27 build of Amethyst
@@ -2034,7 +2077,7 @@ jobs:
       - name: Upload the test IPA (no release)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Amethyst-Zink-1.12.2-harmonise-iOS-test
+          name: Amethyst-Zink-1.12.2-harmonise2-iOS-test
           path: |
             mesa-out/*.ipa
             mesa-out/IPA-SHA256.txt
