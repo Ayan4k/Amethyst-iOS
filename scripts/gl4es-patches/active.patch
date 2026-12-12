@@ -1059,6 +1059,19 @@ index f156880..e939979 100755
      const char* p = pBuffer;
      int lS = strlen(S);
      while((p = strstr(p, S)))
+diff --git a/src/gl/texture_params.c b/src/gl/texture_params.c
+index 5322a15..1a6c3da 100755
+--- a/src/gl/texture_params.c
++++ b/src/gl/texture_params.c
+@@ -844,7 +844,7 @@ void realize_textures(int drawing) {
+ #endif
+     for (int i=0; i<glstate->bound_changed; i++) {
+         // get highest priority texture unit
+-        int tmp = glstate->enable.texture[glstate->texture.active];
++        int tmp = glstate->enable.texture[i];
+         int tgt = ENABLED_TEX2D; // default to TEX2D
+         if(IS_TEX3D(tmp))
+             tgt = ENABLED_TEX3D;
 diff --git a/src/gl/vgpu/shaderconv.c b/src/gl/vgpu/shaderconv.c
 index 52b9272..750ac1e 100644
 --- a/src/gl/vgpu/shaderconv.c
