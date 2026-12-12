@@ -1249,6 +1249,223 @@ jobs:
           +   return 0;
           +}
           +#endif
+          --- a/src/gallium/drivers/zink/zink_pipeline.c
+          +++ b/src/gallium/drivers/zink/zink_pipeline.c
+          @@ -33,12 +33,206 @@
+           #include "zink_screen.h"
+           #include "zink_state.h"
+
+          +#include <inttypes.h>
+          +
+          +#include "util/simple_mtx.h"
+           #include "util/u_debug.h"
+           #include "util/u_prim.h"
+
+           /* Pipeline creation failure is negative-cached by the callers, so this
+            * logs once per shader pair/state; include the identifiers zink has
+            * (shader name + hash) so the failing pair can be found in a dump. */
+          +/* ---- interface dump for refused pipelines -------------------------------
+          + * Decodes the SPIR-V we hand to the driver and prints every Input/Output
+          + * variable with the decorations that SPIRV-Cross turns into MSL member names
+          + * and types: Location, Component, RelaxedPrecision and interpolation. Also
+          + * writes the raw modules beside the instance so the same SPIRV-Cross MoltenVK
+          + * pins can translate them offline. Bounded: one dump per distinct pair, a
+          + * handful of pairs, a handful of variables each.
+          + */
+          +#define ZINK_IFACE_MAX_DECOR 96
+          +#define ZINK_IFACE_MAX_VARS 40
+          +#define ZINK_IFACE_MAX_PAIRS 8
+          +
+          +#define SPV_OP_TYPE_FLOAT 22
+          +#define SPV_OP_TYPE_VECTOR 23
+          +#define SPV_OP_TYPE_POINTER 32
+          +#define SPV_OP_VARIABLE 59
+          +#define SPV_OP_DECORATE 71
+          +#define SPV_DECOR_RELAXED 0
+          +#define SPV_DECOR_NOPERSP 13
+          +#define SPV_DECOR_FLAT 14
+          +#define SPV_DECOR_PATCH 15
+          +#define SPV_DECOR_CENTROID 16
+          +#define SPV_DECOR_SAMPLE 17
+          +#define SPV_DECOR_LOCATION 30
+          +#define SPV_DECOR_COMPONENT 31
+          +
+          +struct iface_decor {
+          +   uint32_t id;
+          +   uint32_t location, component;
+          +   bool has_location, has_component, relaxed, flat, nopersp, centroid, sample, patch;
+          +};
+          +
+          +static const char *
+          +iface_type_name(const uint32_t *words, size_t n, uint32_t id,
+          +                unsigned *bits, unsigned *comps, char *buf, size_t buflen)
+          +{
+          +   *bits = 0;
+          +   *comps = 0;
+          +   for (size_t i = 5; i < n;) {
+          +      uint32_t wc = words[i] >> 16, op = words[i] & 0xffff;
+          +      if (!wc)
+          +         break;
+          +      if (op == SPV_OP_TYPE_FLOAT && words[i + 1] == id) {
+          +         *bits = words[i + 2];
+          +         *comps = 1;
+          +         snprintf(buf, buflen, "float%u", *bits);
+          +         return buf;
+          +      }
+          +      if (op == SPV_OP_TYPE_VECTOR && words[i + 1] == id) {
+          +         unsigned cb = 0, cc = 0;
+          +         char inner[32];
+          +         iface_type_name(words, n, words[i + 2], &cb, &cc, inner, sizeof(inner));
+          +         *bits = cb;
+          +         *comps = words[i + 3];
+          +         snprintf(buf, buflen, "%sx%u", inner, *comps);
+          +         return buf;
+          +      }
+          +      if (op == SPV_OP_TYPE_POINTER && words[i + 1] == id)
+          +         return iface_type_name(words, n, words[i + 3], bits, comps, buf, buflen);
+          +      i += wc;
+          +   }
+          +   snprintf(buf, buflen, "id%u", id);
+          +   return buf;
+          +}
+          +
+          +static void
+          +dump_stage_iface(const char *stage, struct zink_shader *zs, uint64_t pair)
+          +{
+          +   if (!zs || !zs->spirv || !zs->spirv->words)
+          +      return;
+          +   const uint32_t *words = zs->spirv->words;
+          +   size_t n = zs->spirv->num_words;
+          +   struct iface_decor dec[ZINK_IFACE_MAX_DECOR] = {0};
+          +   unsigned ndec = 0;
+          +
+          +   for (size_t i = 5; i < n;) {
+          +      uint32_t wc = words[i] >> 16, op = words[i] & 0xffff;
+          +      if (!wc)
+          +         break;
+          +      if (op == SPV_OP_DECORATE && wc >= 3) {
+          +         uint32_t target = words[i + 1], d = words[i + 2];
+          +         struct iface_decor *e = NULL;
+          +         for (unsigned k = 0; k < ndec; k++) {
+          +            if (dec[k].id == target) {
+          +               e = &dec[k];
+          +               break;
+          +            }
+          +         }
+          +         if (!e && ndec < ZINK_IFACE_MAX_DECOR) {
+          +            e = &dec[ndec++];
+          +            e->id = target;
+          +         }
+          +         if (e) {
+          +            switch (d) {
+          +            case SPV_DECOR_LOCATION:
+          +               e->has_location = true;
+          +               e->location = words[i + 3];
+          +               break;
+          +            case SPV_DECOR_COMPONENT:
+          +               e->has_component = true;
+          +               e->component = words[i + 3];
+          +               break;
+          +            case SPV_DECOR_RELAXED: e->relaxed = true; break;
+          +            case SPV_DECOR_FLAT: e->flat = true; break;
+          +            case SPV_DECOR_NOPERSP: e->nopersp = true; break;
+          +            case SPV_DECOR_CENTROID: e->centroid = true; break;
+          +            case SPV_DECOR_SAMPLE: e->sample = true; break;
+          +            case SPV_DECOR_PATCH: e->patch = true; break;
+          +            default: break;
+          +            }
+          +         }
+          +      }
+          +      i += wc;
+          +   }
+          +
+          +   unsigned nvar = 0;
+          +   for (size_t i = 5; i < n && nvar < ZINK_IFACE_MAX_VARS;) {
+          +      uint32_t wc = words[i] >> 16, op = words[i] & 0xffff;
+          +      if (!wc)
+          +         break;
+          +      if (op == SPV_OP_VARIABLE && wc >= 4) {
+          +         uint32_t type_id = words[i + 1], id = words[i + 2], storage = words[i + 3];
+          +         if (storage == 1 || storage == 3) {
+          +            struct iface_decor *e = NULL;
+          +            for (unsigned k = 0; k < ndec; k++) {
+          +               if (dec[k].id == id) {
+          +                  e = &dec[k];
+          +                  break;
+          +               }
+          +            }
+          +            unsigned bits = 0, comps = 0;
+          +            char buf[40];
+          +            iface_type_name(words, n, type_id, &bits, &comps, buf, sizeof(buf));
+          +            mesa_logi("ZINK: iface pair=%016" PRIx64 " %s %s id=%u loc=%d comp=%u type=%s "
+          +                      "bits=%u comps=%u relaxed=%u flat=%u nopersp=%u centroid=%u sample=%u patch=%u",
+          +                      pair, stage, storage == 1 ? "IN" : "OUT", id,
+          +                      e && e->has_location ? (int)e->location : -1,
+          +                      e && e->has_component ? e->component : 0,
+          +                      buf, bits, comps,
+          +                      e ? (unsigned)e->relaxed : 0, e ? (unsigned)e->flat : 0,
+          +                      e ? (unsigned)e->nopersp : 0, e ? (unsigned)e->centroid : 0,
+          +                      e ? (unsigned)e->sample : 0, e ? (unsigned)e->patch : 0);
+          +            nvar++;
+          +         }
+          +      }
+          +      i += wc;
+          +   }
+          +}
+          +
+          +static void
+          +zink_dump_gfx_interface(struct zink_gfx_program *prog)
+          +{
+          +   struct zink_shader *vs = prog->shaders[MESA_SHADER_VERTEX];
+          +   struct zink_shader *fs = prog->shaders[MESA_SHADER_FRAGMENT];
+          +   uint64_t pair = ((uint64_t)(vs ? vs->hash : 0) << 32) | (fs ? fs->hash : 0);
+          +   static uint64_t seen[ZINK_IFACE_MAX_PAIRS];
+          +   static unsigned nseen;
+          +   static simple_mtx_t lock = SIMPLE_MTX_INITIALIZER;
+          +   bool already = false;
+          +
+          +   simple_mtx_lock(&lock);
+          +   for (unsigned i = 0; i < nseen; i++) {
+          +      if (seen[i] == pair)
+          +         already = true;
+          +   }
+          +   if (!already && nseen < ZINK_IFACE_MAX_PAIRS)
+          +      seen[nseen++] = pair;
+          +   simple_mtx_unlock(&lock);
+          +   if (already)
+          +      return;
+          +
+          +   dump_stage_iface("VS", vs, pair);
+          +   dump_stage_iface("FS", fs, pair);
+          +
+          +   struct zink_shader *stages[2] = {vs, fs};
+          +   const char *tags[2] = {"vs", "fs"};
+          +   for (unsigned s = 0; s < 2; s++) {
+          +      struct zink_shader *zs = stages[s];
+          +      if (!zs || !zs->spirv || !zs->spirv->words)
+          +         continue;
+          +      char name[128];
+          +      snprintf(name, sizeof(name), "zink-iface-%016" PRIx64 "-%s.spv", pair, tags[s]);
+          +      FILE *f = fopen(name, "wb");
+          +      if (!f)
+          +         continue;
+          +      fwrite(zs->spirv->words, 4, zs->spirv->num_words, f);
+          +      fclose(f);
+          +   }
+          +}
+          +/* ----------------------------------------------------------------------- */
+          +
+           static void
+           log_gfx_pipeline_failure(struct zink_gfx_program *prog, VkResult result)
+           {
+          @@ -59,6 +253,7 @@
+                        prog->varying_synthesis == 2 ? "applied" :
+                        prog->varying_synthesis == 1 ? "ran-no-change" : "not-run",
+                        (unsigned)prog->is_separable);
+          +   zink_dump_gfx_interface(prog);
+           }
+
+           VkPipeline
           MESA_PATCH
           python3 -m venv "$work/venv"
           export PATH="$work/venv/bin:$PATH"
