@@ -1,4 +1,4 @@
-name: Zink Mesa 25 synthesis-logging iOS test
+name: Zink Mesa 25 interface-dump iOS test
 
 on:
   push:
@@ -941,38 +941,12 @@ jobs:
                  bool broken_l4a4;
           MESA_PATCH
           patch -p1 -F0 <<'MESA_PATCH'
-          --- a/src/gallium/drivers/zink/zink_program.c
-          +++ b/src/gallium/drivers/zink/zink_program.c
-          @@ -1012,13 +1012,22 @@
-                     nir_shader *shaders[ZINK_GFX_SHADER_COUNT], struct zink_gfx_program *prog)
-           {
-              for (unsigned i = 0; i < MESA_SHADER_FRAGMENT;) {
-          +      /* the pairing producer is the stage this search starts from; the loop
-          +       * below advances `i` across empty stages, so `i` at the call is the
-          +       * stage before the consumer, not the producer */
-          +      const unsigned producer_idx = i;
-                 nir_shader *producer = shaders[i];
-          +      if (!producer) {
-          +         i++;
-          +         continue;
-          +      }
-                 for (unsigned j = i + 1; j < ZINK_GFX_SHADER_COUNT; i++, j++) {
-                    nir_shader *consumer = shaders[j];
-                    if (!consumer)
-                       continue;
-                    bool synthesized = zink_compiler_assign_io(screen, producer, consumer,
-          -                                                    prog->shaders[i]->hash, prog->shaders[j]->hash);
-          +                                                    prog->shaders[producer_idx]->hash,
-          +                                                    prog->shaders[j]->hash);
-                    if (j == MESA_SHADER_FRAGMENT && screen->driver_compiler_workarounds.needs_varying_synthesis)
-                       prog->varying_synthesis = synthesized ? 2 : 1;
-                    i = j;
           --- a/src/gallium/drivers/zink/zink_compiler.c
           +++ b/src/gallium/drivers/zink/zink_compiler.c
           @@ -2935,6 +2935,39 @@
               uint32_t component_mask;
            };
-
+           
           +struct synth_var_mask {
           +   nir_variable *var;
           +   uint32_t mask;
@@ -1087,7 +1061,128 @@ jobs:
                     do_fixup |= did_synthesize;
                  }
                  nir_foreach_variable_with_modes_safe(var_in, consumer, nir_var_shader_in) {
-          @@ -6681,7 +6752,11 @@
+          @@ -3635,6 +3706,111 @@
+              }
+           }
+           
+          +/* ---- captured SPIR-V for the interface dump ----------------------------
+          + * compile_module() hands the SPIR-V to the returned zink_shader_object and
+          + * frees it as soon as the VkShaderModule exists, so there is nothing to read
+          + * back when a pipeline is refused. Keep the last vertex and fragment modules
+          + * here, keyed by shader hash, so the failure path can print the declarations
+          + * the refused pipeline was actually built from.
+          + */
+          +#define ZINK_IFACE_RING 32
+          +
+          +struct iface_spv_entry {
+          +   uint64_t key;
+          +   uint32_t *words;
+          +   size_t num_words;
+          +};
+          +
+          +static struct iface_spv_entry iface_ring[ZINK_IFACE_RING];
+          +static unsigned iface_ring_count;
+          +static unsigned iface_ring_next;
+          +static bool iface_capture_reported;
+          +static simple_mtx_t iface_ring_lock = SIMPLE_MTX_INITIALIZER;
+          +
+          +static const char *
+          +iface_stage_tag(gl_shader_stage stage)
+          +{
+          +   switch (stage) {
+          +   case MESA_SHADER_VERTEX: return "vs";
+          +   case MESA_SHADER_TESS_CTRL: return "tcs";
+          +   case MESA_SHADER_TESS_EVAL: return "tes";
+          +   case MESA_SHADER_GEOMETRY: return "gs";
+          +   case MESA_SHADER_FRAGMENT: return "fs";
+          +   case MESA_SHADER_COMPUTE: return "cs";
+          +   default: return "??";
+          +   }
+          +}
+          +
+          +static uint64_t
+          +iface_ring_key(struct zink_shader *zs)
+          +{
+          +   return ((uint64_t)zs->hash << 8) | (unsigned)zs->info.stage;
+          +}
+          +
+          +static void
+          +zink_iface_capture(struct zink_shader *zs, struct spirv_shader *spirv)
+          +{
+          +   if (!zs || !spirv || !spirv->words || !spirv->num_words)
+          +      return;
+          +   if (zs->info.stage != MESA_SHADER_VERTEX && zs->info.stage != MESA_SHADER_FRAGMENT)
+          +      return;
+          +
+          +   uint32_t *copy = malloc(spirv->num_words * sizeof(uint32_t));
+          +   if (!copy)
+          +      return;
+          +   memcpy(copy, spirv->words, spirv->num_words * sizeof(uint32_t));
+          +
+          +   const uint64_t key = iface_ring_key(zs);
+          +   bool first = false;
+          +
+          +   simple_mtx_lock(&iface_ring_lock);
+          +   unsigned slot = ZINK_IFACE_RING;
+          +   for (unsigned i = 0; i < iface_ring_count; i++) {
+          +      if (iface_ring[i].key == key) {
+          +         slot = i;
+          +         break;
+          +      }
+          +   }
+          +   if (slot == ZINK_IFACE_RING) {
+          +      if (iface_ring_count < ZINK_IFACE_RING) {
+          +         slot = iface_ring_count++;
+          +      } else {
+          +         slot = iface_ring_next;
+          +         iface_ring_next = (iface_ring_next + 1) % ZINK_IFACE_RING;
+          +      }
+          +   }
+          +   free(iface_ring[slot].words);
+          +   iface_ring[slot].key = key;
+          +   iface_ring[slot].words = copy;
+          +   iface_ring[slot].num_words = spirv->num_words;
+          +   first = !iface_capture_reported;
+          +   iface_capture_reported = true;
+          +   simple_mtx_unlock(&iface_ring_lock);
+          +
+          +   if (first)
+          +      mesa_logi("ZINK: iface capture active first=%s/%08x words=%zu",
+          +                iface_stage_tag(zs->info.stage), zs->hash, spirv->num_words);
+          +}
+          +
+          +const uint32_t *
+          +zink_iface_lookup(struct zink_shader *zs, size_t *num_words)
+          +{
+          +   const uint32_t *ret = NULL;
+          +   if (!zs || !num_words)
+          +      return NULL;
+          +   const uint64_t key = iface_ring_key(zs);
+          +   simple_mtx_lock(&iface_ring_lock);
+          +   for (unsigned i = 0; i < iface_ring_count; i++) {
+          +      if (iface_ring[i].key == key) {
+          +         ret = iface_ring[i].words;
+          +         *num_words = iface_ring[i].num_words;
+          +         break;
+          +      }
+          +   }
+          +   simple_mtx_unlock(&iface_ring_lock);
+          +   return ret;
+          +}
+          +
+           struct zink_shader_object
+           zink_shader_spirv_compile(struct zink_screen *screen, struct zink_shader *zs, struct spirv_shader *spirv, bool can_shobj, struct zink_program *pg)
+           {
+          @@ -3644,6 +3820,8 @@
+              if (!spirv)
+                 spirv = zs->spirv;
+           
+          +   zink_iface_capture(zs, spirv);
+          +
+              if (zink_debug & ZINK_DEBUG_SPIRV) {
+                 char buf[256];
+                 static int i;
+          @@ -6681,7 +6859,11 @@
               if (nir->xfb_info && nir->xfb_info->output_count && nir->info.outputs_written)
                  update_so_info(zs, nir, nir->info.outputs_written, have_psiz);
               zink_shader_serialize_blob(nir, &zs->blob);
@@ -1097,9 +1192,9 @@ jobs:
               memcpy(&zs->info, &nir->info, sizeof(nir->info));
           +   zs->info.name = shader_name;
            }
-
+           
            char *
-          @@ -6999,3 +7074,149 @@
+          @@ -6999,3 +7181,149 @@
               nir_print_shader(nir, fp);
               ralloc_free(nir);
            }
@@ -1249,18 +1344,32 @@ jobs:
           +   return 0;
           +}
           +#endif
+          --- a/src/gallium/drivers/zink/zink_compiler.h
+          +++ b/src/gallium/drivers/zink/zink_compiler.h
+          @@ -69,6 +69,11 @@
+           bool
+           zink_compiler_assign_io(struct zink_screen *screen, nir_shader *producer, nir_shader *consumer,
+                                   uint32_t producer_hash, uint32_t fragment_hash);
+          +
+          +/* SPIR-V captured at compile time for the interface dump; NULL when this
+          + * shader's module was not retained (only vertex and fragment are). */
+          +const uint32_t *
+          +zink_iface_lookup(struct zink_shader *zs, size_t *num_words);
+           /* pass very large shader key data with extra_data */
+           struct zink_shader_object
+           zink_shader_compile(struct zink_screen *screen, bool can_shobj, struct zink_shader *zs, nir_shader *nir, const struct zink_shader_key *key, const void *extra_data, struct zink_program *pg);
           --- a/src/gallium/drivers/zink/zink_pipeline.c
           +++ b/src/gallium/drivers/zink/zink_pipeline.c
-          @@ -33,12 +33,206 @@
+          @@ -33,12 +33,222 @@
            #include "zink_screen.h"
            #include "zink_state.h"
-
+           
           +#include <inttypes.h>
           +
           +#include "util/simple_mtx.h"
            #include "util/u_debug.h"
            #include "util/u_prim.h"
-
+           
            /* Pipeline creation failure is negative-cached by the callers, so this
             * logs once per shader pair/state; include the identifiers zink has
             * (shader name + hash) so the failing pair can be found in a dump. */
@@ -1332,10 +1441,13 @@ jobs:
           +static void
           +dump_stage_iface(const char *stage, struct zink_shader *zs, uint64_t pair)
           +{
-          +   if (!zs || !zs->spirv || !zs->spirv->words)
+          +   size_t n = 0;
+          +   const uint32_t *words = zink_iface_lookup(zs, &n);
+          +   if (!words || !n) {
+          +      mesa_logi("ZINK: iface pair=%016" PRIx64 " %s hash=%08x no captured spirv",
+          +                pair, stage, zs ? zs->hash : 0);
           +      return;
-          +   const uint32_t *words = zs->spirv->words;
-          +   size_t n = zs->spirv->num_words;
+          +   }
           +   struct iface_decor dec[ZINK_IFACE_MAX_DECOR] = {0};
           +   unsigned ndec = 0;
           +
@@ -1441,16 +1553,29 @@ jobs:
           +   struct zink_shader *stages[2] = {vs, fs};
           +   const char *tags[2] = {"vs", "fs"};
           +   for (unsigned s = 0; s < 2; s++) {
-          +      struct zink_shader *zs = stages[s];
-          +      if (!zs || !zs->spirv || !zs->spirv->words)
+          +      size_t nwords = 0;
+          +      const uint32_t *words = zink_iface_lookup(stages[s], &nwords);
+          +      if (!words || !nwords)
           +         continue;
-          +      char name[128];
+          +      char name[512];
           +      snprintf(name, sizeof(name), "zink-iface-%016" PRIx64 "-%s.spv", pair, tags[s]);
           +      FILE *f = fopen(name, "wb");
-          +      if (!f)
+          +      if (!f) {
+          +         const char *tmp = getenv("TMPDIR");
+          +         if (tmp && tmp[0]) {
+          +            snprintf(name, sizeof(name), "%s/zink-iface-%016" PRIx64 "-%s.spv",
+          +                     tmp, pair, tags[s]);
+          +            f = fopen(name, "wb");
+          +         }
+          +      }
+          +      if (!f) {
+          +         mesa_logi("ZINK: iface %s spv file open failed", tags[s]);
           +         continue;
-          +      fwrite(zs->spirv->words, 4, zs->spirv->num_words, f);
+          +      }
+          +      if (fwrite(words, 4, nwords, f) != nwords)
+          +         mesa_logi("ZINK: iface %s spv short write", tags[s]);
           +      fclose(f);
+          +      mesa_logi("ZINK: iface wrote %s (%zu words)", name, nwords);
           +   }
           +}
           +/* ----------------------------------------------------------------------- */
@@ -1458,13 +1583,13 @@ jobs:
            static void
            log_gfx_pipeline_failure(struct zink_gfx_program *prog, VkResult result)
            {
-          @@ -59,6 +253,7 @@
+          @@ -59,6 +269,7 @@
                         prog->varying_synthesis == 2 ? "applied" :
                         prog->varying_synthesis == 1 ? "ran-no-change" : "not-run",
                         (unsigned)prog->is_separable);
           +   zink_dump_gfx_interface(prog);
            }
-
+           
            VkPipeline
           MESA_PATCH
           python3 -m venv "$work/venv"
@@ -1533,6 +1658,10 @@ jobs:
           grep -F 'varying synthesis %s' "$work/strings.txt"
           grep -F 'synthesised varying last-vs=' "$work/strings.txt"
           grep -F 'synthesis=%s separable=' "$work/strings.txt"
+          grep -F 'iface capture active first=' "$work/strings.txt"
+          grep -F 'iface pair=%016' "$work/strings.txt"
+          grep -F 'no captured spirv' "$work/strings.txt"
+          grep -F 'iface wrote %s' "$work/strings.txt"
           xcrun nm -gU -j "$GITHUB_WORKSPACE/Natives/resources/Frameworks/libMoltenVK.dylib" > "$work/mvk-exports.txt"
           grep -Fx '_vkGetInstanceProcAddr' "$work/mvk-exports.txt"
           grep -Fx '_vkGetDeviceProcAddr' "$work/mvk-exports.txt"
@@ -1540,7 +1669,7 @@ jobs:
       - name: Upload the checked iOS dylib
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Mesa-25.0.7-Zink-synthlog-iOS-arm64
+          name: Mesa-25.0.7-Zink-ifacedump-iOS-arm64
           path: mesa-out/
           if-no-files-found: error
       - name: Retrieve the known macOS 27 build of Amethyst
@@ -1596,7 +1725,7 @@ jobs:
       - name: Upload the test IPA (no release)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Amethyst-Zink-1.12.2-synthlog-iOS-test
+          name: Amethyst-Zink-1.12.2-ifacedump-iOS-test
           path: |
             mesa-out/*.ipa
             mesa-out/IPA-SHA256.txt
