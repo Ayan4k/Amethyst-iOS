@@ -64,6 +64,12 @@ $(OUTPUTDIR)/launcher.jar: $(CLASSES) check_empty_classes
 	@set -e
 	@echo "Creating $@"
 	@$(BOOTJDK)/jar -cf $@ -C $(basename $@) .
+	@echo "Compiling DH connector tweaker against LaunchWrapper stubs"
+	@mkdir -p $(OUTPUTDIR)/tweaker-classes
+	@$(BOOTJDK)/javac -cp tweaker-stubs -d $(OUTPUTDIR)/tweaker-classes tweaker/net/kdt/pojavlaunch/DhConnectorTweaker.java
+	@$(BOOTJDK)/jar -uf $@ -C $(OUTPUTDIR)/tweaker-classes net/kdt/pojavlaunch/DhConnectorTweaker.class
+	@$(BOOTJDK)/jar -tf $@ | grep -Fx 'net/kdt/pojavlaunch/DhConnectorTweaker.class'
+	@if $(BOOTJDK)/jar -tf $@ | grep -q '^net/minecraft/launchwrapper/'; then echo "LaunchWrapper stubs must not ship in launcher.jar"; exit 1; fi
 
 # one fat jar per bundled version: its lwjgl jars plus our classes from src/lwjgl
 define LWJGL_JAR_RULE

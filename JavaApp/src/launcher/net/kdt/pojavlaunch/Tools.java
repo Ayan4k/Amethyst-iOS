@@ -54,6 +54,17 @@ public final class Tools {
 
     public static void launchMinecraft(MinecraftAccount profile, final JMinecraftVersionList.Version versionInfo) throws Throwable {
         String[] launchArgs = getMinecraftArgs(profile, versionInfo);
+        try {
+            if (DhCompat.prepare(new File(Tools.DIR_GAME_PROFILE))) {
+                String[] withTweaker = new String[launchArgs.length + 2];
+                System.arraycopy(launchArgs, 0, withTweaker, 0, launchArgs.length);
+                withTweaker[launchArgs.length] = "--tweakClass";
+                withTweaker[launchArgs.length + 1] = "net.kdt.pojavlaunch.DhConnectorTweaker";
+                launchArgs = withTweaker;
+            }
+        } catch (Throwable t) {
+            log("[Amethyst] DH compat preparation failed (continuing): " + t);
+        }
         // System.out.println("Minecraft Args: " + Arrays.toString(launchArgs));
 
         final String launchClassPath = generateLaunchClassPath(versionInfo);
