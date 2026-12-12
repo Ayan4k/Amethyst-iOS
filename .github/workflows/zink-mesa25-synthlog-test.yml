@@ -969,7 +969,67 @@ jobs:
                     i = j;
           --- a/src/gallium/drivers/zink/zink_compiler.c
           +++ b/src/gallium/drivers/zink/zink_compiler.c
-          @@ -3009,8 +3009,13 @@
+          @@ -2935,6 +2935,39 @@
+              uint32_t component_mask;
+           };
+
+          +struct synth_var_mask {
+          +   nir_variable *var;
+          +   uint32_t mask;
+          +};
+          +
+          +/* Components actually stored into one producer variable, unioned across every
+          + * store to it: store_deref on the variable itself and store_output intrinsics
+          + * whose io location is the variable's. Control flow is deliberately ignored -
+          + * a store inside a branch still declares the output in the SPIR-V module, and
+          + * the question here is whether the module has an output at that component at
+          + * all, not whether every invocation executes the store. */
+          +static bool
+          +synth_var_store_mask_instr(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+          +{
+          +   struct synth_var_mask *vm = data;
+          +   if (intr->intrinsic == nir_intrinsic_store_deref) {
+          +      if (nir_intrinsic_get_var(intr, 0) != vm->var)
+          +         return false;
+          +      nir_deref_instr *deref = nir_src_as_deref(intr->src[0]);
+          +      if (!deref || deref->deref_type != nir_deref_type_var)
+          +         return false;
+          +      vm->mask |= nir_intrinsic_write_mask(intr);
+          +      return false;
+          +   }
+          +   if (intr->intrinsic == nir_intrinsic_store_output) {
+          +      nir_io_semantics s = nir_intrinsic_io_semantics(intr);
+          +      if (s.location != vm->var->data.location)
+          +         return false;
+          +      vm->mask |= nir_intrinsic_write_mask(intr) << nir_intrinsic_component(intr);
+          +   }
+          +   return false;
+          +}
+          +
+           /* written components from deref stores, honouring the store write mask:
+            * a declared vec4 that is only stored .xyz must not count .w as written */
+           static bool
+          @@ -2992,6 +3025,19 @@
+              bool progress = false;
+              nir_foreach_variable_with_modes(var_in, consumer, nir_var_shader_in) {
+                 unsigned slot = var_in->data.location;
+          +      if (!var_in->data.patch && slot < VARYING_SLOT_PATCH0 &&
+          +          (slot >= VARYING_SLOT_VAR0 || is_texcoord(MESA_SHADER_FRAGMENT, var_in) ||
+          +           slot == VARYING_SLOT_COL0 || slot == VARYING_SLOT_COL1 ||
+          +           slot == VARYING_SLOT_BFC0 || slot == VARYING_SLOT_BFC1 ||
+          +           slot == VARYING_SLOT_FOGC))
+          +         mesa_logi("ZINK: varying synthesis fs input seen last-vs=%08x fs=%08x loc=%u frac=%u "
+          +                   "vec%u base=%u type=%s",
+          +                   producer_hash, fragment_hash, slot, var_in->data.location_frac,
+          +                   glsl_type_is_vector_or_scalar(var_in->type) ?
+          +                      glsl_get_vector_elements(var_in->type) : 0,
+          +                   glsl_type_is_vector_or_scalar(var_in->type) ?
+          +                      (unsigned)glsl_get_base_type(var_in->type) : 0,
+          +                   glsl_get_type_name(var_in->type));
+                 if (var_in->data.patch || slot >= VARYING_SLOT_PATCH0)
+                    continue;
+                 switch (slot) {
+          @@ -3009,8 +3055,13 @@
                        continue;
                     break;
                  }
@@ -984,7 +1044,24 @@ jobs:
                  enum glsl_base_type base_type = glsl_get_base_type(var_in->type);
                  switch (base_type) {
                  case GLSL_TYPE_FLOAT:
-          @@ -3055,6 +3060,10 @@
+          @@ -3045,6 +3096,16 @@
+                 nir_foreach_variable_with_modes(var_out, producer, nir_var_shader_out) {
+                    if (var_out->data.location != slot || var_out->data.patch)
+                       continue;
+          +         struct synth_var_mask vm = {var_out, 0};
+          +         nir_shader_intrinsics_pass(producer, synth_var_store_mask_instr,
+          +                                    nir_metadata_all, &vm);
+          +         mesa_logi("ZINK: varying synthesis producer var last-vs=%08x loc=%u frac=%u vec%u "
+          +                   "type=%s mask=0x%x xfb=%u",
+          +                   producer_hash, slot, var_out->data.location_frac,
+          +                   glsl_type_is_vector_or_scalar(var_out->type) ?
+          +                      glsl_get_vector_elements(var_out->type) : 0,
+          +                   glsl_get_type_name(var_out->type), vm.mask,
+          +                   var_out->data.explicit_xfb_buffer);
+                    xfb |= var_out->data.explicit_xfb_buffer;
+                    /* producer var that could be widened to the FS var's shape */
+                    if (!match_out && glsl_type_is_vector_or_scalar(var_out->type) &&
+          @@ -3055,6 +3116,10 @@
                  if (xfb)
                     continue;
                  uint32_t missing = wanted & ~(written | synthesized[slot]);
@@ -995,7 +1072,7 @@ jobs:
                  if (!missing)
                     continue;
                  if (io->slot_map[slot] == (unsigned char)-1) {
-          @@ -3228,8 +3237,14 @@
+          @@ -3228,8 +3293,14 @@
                     assign_producer_var_io(producer->info.stage, var_out, &io);
                  if (consumer->info.stage == MESA_SHADER_FRAGMENT &&
                      zink_needs_varying_synthesis(screen)) {
@@ -1010,7 +1087,7 @@ jobs:
                     do_fixup |= did_synthesize;
                  }
                  nir_foreach_variable_with_modes_safe(var_in, consumer, nir_var_shader_in) {
-          @@ -6681,7 +6696,11 @@
+          @@ -6681,7 +6752,11 @@
               if (nir->xfb_info && nir->xfb_info->output_count && nir->info.outputs_written)
                  update_so_info(zs, nir, nir->info.outputs_written, have_psiz);
               zink_shader_serialize_blob(nir, &zs->blob);
@@ -1022,7 +1099,7 @@ jobs:
            }
 
            char *
-          @@ -6999,3 +7018,149 @@
+          @@ -6999,3 +7074,149 @@
               nir_print_shader(nir, fp);
               ralloc_free(nir);
            }
