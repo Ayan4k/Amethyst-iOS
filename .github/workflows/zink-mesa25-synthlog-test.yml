@@ -1016,7 +1016,7 @@ jobs:
               zink_shader_serialize_blob(nir, &zs->blob);
           +   /* info.name was copied onto the shader at creation; nir->info.name points
           +    * into the NIR, which is freed once compilation finishes, so keep the copy */
-          +   char *shader_name = zs->info.name;
+          +   const char *shader_name = zs->info.name;
               memcpy(&zs->info, &nir->info, sizeof(nir->info));
           +   zs->info.name = shader_name;
            }
