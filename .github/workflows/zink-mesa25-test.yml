@@ -1,4 +1,4 @@
-name: Zink Mesa 25 crash-only iOS test
+name: Zink Mesa 25 shader interface iOS test
 
 on:
   push:
@@ -436,6 +436,240 @@ jobs:
                  zink_screen_update_pipeline_cache(screen, &prog->base, false);
               }
           MESA_PATCH
+          patch -p1 -F0 <<'MESA_PATCH'
+          --- a/src/gallium/drivers/zink/zink_compiler.c
+          +++ b/src/gallium/drivers/zink/zink_compiler.c
+          @@ -2871,6 +2871,169 @@
+              return false;
+           }
+ 
+          +struct synth_varying_state {
+          +   nir_variable *var;
+          +   unsigned num_components;
+          +   unsigned bit_size;
+          +   /* component index within var that must be 1.0 (color alpha), or -1 */
+          +   int alpha_index;
+          +};
+          +
+          +static void
+          +synth_varying_emit(nir_builder *b, struct synth_varying_state *state)
+          +{
+          +   nir_def *zero = nir_imm_zero(b, state->num_components, state->bit_size);
+          +   if (state->alpha_index >= 0)
+          +      zero = nir_vector_insert_imm(b, zero, nir_imm_float(b, 1.0),
+          +                                   state->alpha_index);
+          +   nir_store_deref(b, nir_build_deref_var(b, state->var), zero,
+          +                   BITFIELD_MASK(state->num_components));
+          +}
+          +
+          +static bool
+          +synth_varying_instr(nir_builder *b, nir_instr *instr, void *data)
+          +{
+          +   if (instr->type != nir_instr_type_intrinsic)
+          +      return false;
+          +   nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
+          +   if (intr->intrinsic != nir_intrinsic_emit_vertex_with_counter &&
+          +       intr->intrinsic != nir_intrinsic_emit_vertex)
+          +      return false;
+          +   b->cursor = nir_before_instr(instr);
+          +   synth_varying_emit(b, data);
+          +   return true;
+          +}
+          +
+          +/* Metal/MoltenVK requires every fragment input component to have a
+          + * matching output component written by the last vertex stage, e.g.
+          + * "Fragment input(s) user(locn1_3) mismatching vertex shader output
+          + * type(s) or not written by vertex shader" for a vec4 FS input whose
+          + * .w the VS never writes (routine with GLSL 1.20 varyings).  Desktop
+          + * drivers tolerate this, and the dead-input rewrite below only removes
+          + * whole unmatched inputs, not partially written ones (and not
+          + * texcoord/color/fog slots at all).
+          + *
+          + * Synthesise a producer output for exactly the missing components:
+          + * same location/driver_location as the FS input, location_frac set to
+          + * the first missing component (SPIR-V Component decoration), stored
+          + * with a constant (0, or alpha=1 for colors) at the end of VS/TES main
+          + * or before every GS emit_vertex.  This runs on the program-specific
+          + * NIR blobs in assign_io, where both stages are known together, so no
+          + * shader-key change is needed: the blob is already keyed by the
+          + * program's shader hashes.
+          + */
+          +static bool
+          +synthesize_missing_fs_inputs(nir_shader *producer, nir_shader *consumer,
+          +                             struct io_slot_map *io, uint8_t *synthesized)
+          +{
+          +   bool progress = false;
+          +   nir_foreach_variable_with_modes(var_in, consumer, nir_var_shader_in) {
+          +      unsigned slot = var_in->data.location;
+          +      if (var_in->data.patch || slot >= VARYING_SLOT_PATCH0)
+          +         continue;
+          +      switch (slot) {
+          +      case VARYING_SLOT_COL0:
+          +      case VARYING_SLOT_COL1:
+          +      case VARYING_SLOT_FOGC:
+          +         break;
+          +      default:
+          +         if (!is_texcoord(MESA_SHADER_FRAGMENT, var_in) &&
+          +             slot < VARYING_SLOT_VAR0)
+          +            /* builtins (pos, face, clip/cull, layer, ...) are handled
+          +             * by the SPIR-V BuiltIn decorations, not user locations */
+          +            continue;
+          +         break;
+          +      }
+          +      if (!glsl_type_is_vector_or_scalar(var_in->type))
+          +         continue;
+          +      enum glsl_base_type base_type = glsl_get_base_type(var_in->type);
+          +      switch (base_type) {
+          +      case GLSL_TYPE_FLOAT:
+          +      case GLSL_TYPE_FLOAT16:
+          +      case GLSL_TYPE_INT:
+          +      case GLSL_TYPE_INT16:
+          +      case GLSL_TYPE_UINT:
+          +      case GLSL_TYPE_UINT16:
+          +         break;
+          +      default:
+          +         continue;
+          +      }
+          +      unsigned num_components = glsl_get_vector_elements(var_in->type);
+          +      uint32_t wanted = BITFIELD_MASK(num_components) <<
+          +                        var_in->data.location_frac;
+          +      uint32_t written = 0;
+          +      bool xfb = false;
+          +      if (producer->info.io_lowered) {
+          +         struct write_components wc = {slot, 0};
+          +         nir_shader_intrinsics_pass(producer, find_max_write_components,
+          +                                    nir_metadata_all, &wc);
+          +         written |= wc.component_mask;
+          +      }
+          +      nir_foreach_variable_with_modes(var_out, producer, nir_var_shader_out) {
+          +         if (var_out->data.location != slot || var_out->data.patch)
+          +            continue;
+          +         xfb |= var_out->data.explicit_xfb_buffer;
+          +         /* deref-based outputs (generated GS, clamp_layer) have no
+          +          * store_output intrinsics for the scan above to find */
+          +         if (glsl_type_is_vector_or_scalar(var_out->type) &&
+          +             find_var_deref(producer, var_out))
+          +            written |= BITFIELD_MASK(glsl_get_vector_elements(var_out->type)) <<
+          +                       var_out->data.location_frac;
+          +      }
+          +      if (xfb)
+          +         continue;
+          +      uint32_t missing = wanted & ~(written | synthesized[slot]);
+          +      while (missing) {
+          +         unsigned frac = ffs(missing) - 1;
+          +         unsigned count = 0;
+          +         while (frac + count < 4 && (missing & BITFIELD_BIT(frac + count)))
+          +            count++;
+          +         missing &= ~BITFIELD_RANGE(frac, count);
+          +         if (io->slot_map[slot] == (unsigned char)-1) {
+          +            if (io->reserved >= MAX_VARYING)
+          +               continue;
+          +            /* allocate the driver location the FS input will use, so
+          +             * assign_consumer_var_io() below matches it instead of
+          +             * treating the input as dead (or a texcoord placeholder) */
+          +            assign_slot_io(consumer->info.stage, io, var_in, slot);
+          +         }
+          +         char name[64];
+          +         snprintf(name, sizeof(name), "zink_synth_loc%u_c%u", slot, frac);
+          +         nir_variable *var = nir_variable_create(producer, nir_var_shader_out,
+          +                                                 glsl_vector_type(base_type, count),
+          +                                                 name);
+          +         var->data.location = slot;
+          +         var->data.location_frac = frac;
+          +         var->data.driver_location = io->slot_map[slot];
+          +         var->data.precision = var_in->data.precision;
+          +         var->data.interpolation = INTERP_MODE_NONE;
+          +         var->data.always_active_io = true;
+          +         struct synth_varying_state state = {
+          +            .var = var,
+          +            .num_components = count,
+          +            .bit_size = glsl_get_bit_size(var_in->type),
+          +            .alpha_index = -1,
+          +         };
+          +         if ((slot == VARYING_SLOT_COL0 || slot == VARYING_SLOT_COL1) &&
+          +             frac <= 3 && 3 < frac + count &&
+          +             base_type == GLSL_TYPE_FLOAT)
+          +            state.alpha_index = 3 - frac;
+          +         if (producer->info.stage == MESA_SHADER_GEOMETRY) {
+          +            nir_shader_instructions_pass(producer, synth_varying_instr,
+          +                                         nir_metadata_dominance, &state);
+          +         } else {
+          +            nir_function_impl *impl = nir_shader_get_entrypoint(producer);
+          +            nir_builder b = nir_builder_at(nir_after_impl(impl));
+          +            synth_varying_emit(&b, &state);
+          +            nir_metadata_preserve(impl, nir_metadata_dominance);
+          +         }
+          +         synthesized[slot] |= BITFIELD_RANGE(frac, count);
+          +         progress = true;
+          +      }
+          +   }
+          +   return progress;
+          +}
+          +
+           void
+           zink_compiler_assign_io(struct zink_screen *screen, nir_shader *producer, nir_shader *consumer)
+           {
+          @@ -2888,6 +3051,7 @@
+                 .reserved = 0,
+                 .patch_reserved = 0,
+              };
+          +   uint8_t synthesized[VARYING_SLOT_MAX] = {0};
+              bool do_fixup = false;
+              nir_shader *nir = producer->info.stage == MESA_SHADER_TESS_CTRL ? producer : consumer;
+              nir_variable *var = nir_find_variable_with_location(producer, nir_var_shader_out, VARYING_SLOT_PSIZ);
+          @@ -2926,6 +3090,9 @@
+              } else {
+                 nir_foreach_variable_with_modes(var_out, producer, nir_var_shader_out)
+                    assign_producer_var_io(producer->info.stage, var_out, &io);
+          +      if (consumer->info.stage == MESA_SHADER_FRAGMENT &&
+          +          zink_needs_varying_synthesis(screen))
+          +         do_fixup |= synthesize_missing_fs_inputs(producer, consumer, &io, synthesized);
+                 nir_foreach_variable_with_modes_safe(var_in, consumer, nir_var_shader_in) {
+                    if (!assign_consumer_var_io(consumer->info.stage, var_in, &io)) {
+                       do_fixup = true;
+          @@ -2941,8 +3108,10 @@
+                 u_foreach_bit64(slot, producer->info.outputs_written & BITFIELD64_RANGE(VARYING_SLOT_VAR0, 31)) {
+                    struct write_components wc = {slot, 0};
+                    nir_shader_intrinsics_pass(producer, find_max_write_components, nir_metadata_all, &wc);
+          -         assert(wc.component_mask);
+          -         if (wc.component_mask != BITFIELD_MASK(4))
+          +         /* The scan only sees lowered stores. Do not replace FS reads
+          +          * of components already written by synthesized deref stores. */
+          +         wc.component_mask |= synthesized[slot];
+          +         if (wc.component_mask && wc.component_mask != BITFIELD_MASK(4))
+                       do_fixup |= nir_shader_intrinsics_pass(consumer, fill_zero_reads, nir_metadata_dominance, &wc);
+                 }
+              }
+          --- a/src/gallium/drivers/zink/zink_screen.h
+          +++ b/src/gallium/drivers/zink/zink_screen.h
+          @@ -139,6 +139,26 @@
+              return screen->info.vk_layered_driver_props.driverID;
+           }
+ 
+          +/* MoltenVK (Metal) rejects a graphics pipeline when a fragment input
+          + * component has no matching vertex-stage output component, where desktop
+          + * GL/Vulkan tolerate unwritten varyings.  Detect the portability drivers
+          + * that need zink to synthesise those outputs; runtime detection only, so
+          + * this also works when the same binary runs on a non-MoltenVK ICD.
+          + */
+          +static inline bool
+          +zink_needs_varying_synthesis(const struct zink_screen *screen)
+          +{
+          +   if (zink_driverid(screen) == VK_DRIVER_ID_MOLTENVK)
+          +      return true;
+          +   if (screen->instance_info && screen->instance_info->have_MVK_moltenvk)
+          +      return true;
+          +#if defined(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME)
+          +   return screen->info.have_KHR_portability_subset;
+          +#else
+          +   return false;
+          +#endif
+          +}
+          +
+           void
+           zink_screen_lock_context(struct zink_screen *screen);
+           void
+          MESA_PATCH
           python3 -m venv "$work/venv"
           export PATH="$work/venv/bin:$PATH"
           python -m pip install --disable-pip-version-check meson==1.10.2 Mako==1.3.10 packaging==25.0 PyYAML==6.0.3 ninja==1.13.0
@@ -498,6 +732,7 @@ jobs:
           strings "$lib" > "$work/strings.txt"
           grep -Fx '@loader_path/libMoltenVK.dylib' "$work/strings.txt"
           grep -F 'draw will be skipped' "$work/strings.txt"
+          grep -F 'zink_synth_loc' "$work/strings.txt"
           xcrun nm -gU -j "$GITHUB_WORKSPACE/Natives/resources/Frameworks/libMoltenVK.dylib" > "$work/mvk-exports.txt"
           grep -Fx '_vkGetInstanceProcAddr' "$work/mvk-exports.txt"
           grep -Fx '_vkGetDeviceProcAddr' "$work/mvk-exports.txt"
@@ -505,7 +740,7 @@ jobs:
       - name: Upload the checked iOS dylib
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Mesa-25.0.7-Zink-iOS-arm64
+          name: Mesa-25.0.7-Zink-shader-iOS-arm64
           path: mesa-out/
           if-no-files-found: error
       - name: Retrieve the known macOS 27 build of Amethyst
@@ -536,7 +771,7 @@ jobs:
           root = 'Payload/AngelAuraAmethyst.app/Frameworks/'
           member = root + 'libOSMesa.8.dylib'
           replacement = Path('mesa-out/libOSMesa.8.dylib').read_bytes()
-          out = Path('mesa-out/Amethyst-Zink-1.12.2-test.ipa')
+          out = Path('mesa-out/Amethyst-Zink-1.12.2-shader-test.ipa')
           bundle_id = 'org.angelauramc.amethyst'
           verify(base, builtin_jit=True, slimmed=False, expected_bundle_id=bundle_id)
           with zipfile.ZipFile(base) as old, zipfile.ZipFile(out, 'w', allowZip64=True) as new:
@@ -561,7 +796,7 @@ jobs:
       - name: Upload the test IPA (no release)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Amethyst-Zink-1.12.2-iOS-test
+          name: Amethyst-Zink-1.12.2-shader-iOS-test
           path: |
             mesa-out/*.ipa
             mesa-out/IPA-SHA256.txt
