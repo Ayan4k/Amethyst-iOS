@@ -554,6 +554,7 @@ endif
 	fi
 	python3 $(SOURCEDIR)/scripts/check-bundle-deps.py '$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app' || exit 1
 	python3 $(SOURCEDIR)/scripts/check-bundle-deps.py '$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app' || exit 1
+	python3 $(SOURCEDIR)/scripts/check-bundle-deps.py '$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app' || exit 1
 	echo '[Amethyst v$(VERSION)] payload - end'
 
 deploy:

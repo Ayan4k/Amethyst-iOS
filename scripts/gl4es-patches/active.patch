@@ -26,16 +26,3 @@ index f4a0e16..5ceb497 100644
                      }
                      if (glstate->vao->vertex == buff)
                          glstate->vao->vertex = NULL;
-diff --git a/src/gl/fpe.c b/src/gl/fpe.c
-index e674d88..8535d22 100755
---- a/src/gl/fpe.c
-+++ b/src/gl/fpe.c
-@@ -1404,6 +1404,8 @@ void realize_glenv(int ispoint, int first, int count, GLenum type, const void* i
-     {
-         vertexattrib_t *v = &glstate->gleshard->vertexattrib[i];
-         vertexattrib_t *w = &glstate->vao->vertexattrib[i];
-+        // Amethyst: drop the cached copy of this attribute entirely, so every draw re-specifies it.
-+        memset(v, 0, sizeof(vertexattrib_t));
-         int dirty = 0;
-         // enable / disable Array if needed
-         if(v->enabled != w->enabled || (v->enabled && w->divisor)) {

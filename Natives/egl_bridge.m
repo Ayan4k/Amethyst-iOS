@@ -70,9 +70,9 @@ int pojavInitOpenGL() {
 
     switch (kind) {
         case AME_RENDERER_GL4ES:
-            // Amethyst variant C: gl4es built from source with its attribute cache removed entirely, so
-            // every draw re-specifies every attribute, plus the buffer keep-alive patch.
-            NSLog(@"[JavaLauncher] gl4es variant C: patched gl4es (attribute cache removed + buffer keep-alive), no env overrides");
+            // Amethyst variant D: gl4es built from source with only the buffer keep-alive patch, so the
+            // attribute cache stays exactly as upstream.
+            NSLog(@"[JavaLauncher] gl4es variant D: patched gl4es (buffer keep-alive only), no env overrides");
             set_gl_bridge_tbl();
             break;
         case AME_RENDERER_ANGLE:
