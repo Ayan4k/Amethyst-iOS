@@ -471,20 +471,200 @@ index ddfab1e..5d30fb3 100755
          bool compiling = (glstate->list.active);
          bool intercept = should_intercept_render(mode);
 diff --git a/src/gl/fpe.c b/src/gl/fpe.c
-index e674d88..9c541df 100755
+index e674d88..680cf51 100755
 --- a/src/gl/fpe.c
 +++ b/src/gl/fpe.c
-@@ -417,6 +417,10 @@ void fpe_program(int ispoint) {
+@@ -283,8 +283,9 @@ void fpe_oldprogram(fpe_state_t* state) {
+         gl4es_glCompileShader(glstate->fpe->vert);
+         gl4es_glGetShaderiv(glstate->fpe->vert, GL_COMPILE_STATUS, &status);
+         if(status!=GL_TRUE) {
+-            char buff[1000];
+-            gles_glGetShaderInfoLog(glstate->fpe->vert, 1000, NULL, buff);
++            char buff[1000] = {0};
++            if (gles_glGetShaderInfoLog) gles_glGetShaderInfoLog(glstate->fpe->vert, 1000, NULL, buff);
++            buff[sizeof(buff)-1] = '\0';
+             if(globals4es.logshader)
+                 printf("LIBGL: FPE ARB Vertex program compile failed: ARB source is\n%s\n=======\nGLSL source is\n%s\nError is: %s\n", old_vtx->string, old_vtx->shader->source, buff);
+             else
+@@ -297,8 +298,9 @@ void fpe_oldprogram(fpe_state_t* state) {
+         gl4es_glCompileShader(glstate->fpe->vert);
+         gl4es_glGetShaderiv(glstate->fpe->vert, GL_COMPILE_STATUS, &status);
+         if(status!=GL_TRUE) {
+-            char buff[1000];
+-            gles_glGetShaderInfoLog(glstate->fpe->vert, 1000, NULL, buff);
++            char buff[1000] = {0};
++            if (gles_glGetShaderInfoLog) gles_glGetShaderInfoLog(glstate->fpe->vert, 1000, NULL, buff);
++            buff[sizeof(buff)-1] = '\0';
+             printf("LIBGL: FPE ARB Default Vertex program compile failed: %s\n", buff);
+         }
+     }
+@@ -309,8 +311,9 @@ void fpe_oldprogram(fpe_state_t* state) {
+         gl4es_glCompileShader(glstate->fpe->frag);
+         gl4es_glGetShaderiv(glstate->fpe->frag, GL_COMPILE_STATUS, &status);
+         if(status!=GL_TRUE) {
+-            char buff[1000];
+-            gles_glGetShaderInfoLog(glstate->fpe->frag, 1000, NULL, buff);
++            char buff[1000] = {0};
++            if (gles_glGetShaderInfoLog) gles_glGetShaderInfoLog(glstate->fpe->frag, 1000, NULL, buff);
++            buff[sizeof(buff)-1] = '\0';
+             if(globals4es.logshader)
+                 printf("LIBGL: FPE ARB Fragment program compile failed: ARB source is\n%s\n=======\nGLSL source is\n%s\nError is: %s\n", old_frg->string, old_frg->shader->source, buff);
+             else
+@@ -323,8 +326,9 @@ void fpe_oldprogram(fpe_state_t* state) {
+         gl4es_glCompileShader(glstate->fpe->frag);
+         gl4es_glGetShaderiv(glstate->fpe->frag, GL_COMPILE_STATUS, &status);
+         if(status!=GL_TRUE) {
+-            char buff[1000];
+-            gles_glGetShaderInfoLog(glstate->fpe->frag, 1000, NULL, buff);
++            char buff[1000] = {0};
++            if (gles_glGetShaderInfoLog) gles_glGetShaderInfoLog(glstate->fpe->frag, 1000, NULL, buff);
++            buff[sizeof(buff)-1] = '\0';
+             printf("LIBGL: FPE ARB Default Fragment program compile failed: %s\n", buff);
+         }
+     }
+@@ -333,8 +337,9 @@ void fpe_oldprogram(fpe_state_t* state) {
+     gl4es_glLinkProgram(glstate->fpe->prog);
+     gl4es_glGetProgramiv(glstate->fpe->prog, GL_LINK_STATUS, &status);
+     if(status!=GL_TRUE) {
+-        char buff[1000];
+-        gles_glGetProgramInfoLog(glstate->fpe->prog, 1000, NULL, buff);
++        char buff[1000] = {0};
++        if (gles_glGetProgramInfoLog) gles_glGetProgramInfoLog(glstate->fpe->prog, 1000, NULL, buff);
++        buff[sizeof(buff)-1] = '\0';
+         printf("LIBGL: FPE ARB Program link failed: %s\n", buff);
+     }
+     DBG(printf("Created program %d, with vertex=%d (old=%d) fragment=%d (old=%d), alpha=%d/%d\n", glstate->fpe->prog, glstate->fpe->vert, state->vertex_prg_id, glstate->fpe->frag, state->fragment_prg_id, state->alphatest, state->alphafunc);)
+@@ -366,8 +371,9 @@ void fpe_program(int ispoint) {
+                 gl4es_glCompileShader(glstate->fpe->vert);
+                 gl4es_glGetShaderiv(glstate->fpe->vert, GL_COMPILE_STATUS, &status);
+                 if(status!=GL_TRUE) {
+-                    char buff[1000];
+-                    gles_glGetShaderInfoLog(glstate->fpe->vert, 1000, NULL, buff);
++                    char buff[1000] = {0};
++                    if (gles_glGetShaderInfoLog) gles_glGetShaderInfoLog(glstate->fpe->vert, 1000, NULL, buff);
++                    buff[sizeof(buff)-1] = '\0';
+                     if(globals4es.logshader)
+                         printf("LIBGL: FPE Vertex shader compile failed: source is\n%s\n\nError is: %s\n", fpe_VertexShader(NULL, glstate->fpe_state)[0], buff);
+                     else
+@@ -378,8 +384,9 @@ void fpe_program(int ispoint) {
+                 gl4es_glCompileShader(glstate->fpe->frag);
+                 gl4es_glGetShaderiv(glstate->fpe->frag, GL_COMPILE_STATUS, &status);
+                 if(status!=GL_TRUE) {
+-                    char buff[1000];
+-                    gles_glGetShaderInfoLog(glstate->fpe->frag, 1000, NULL, buff);
++                    char buff[1000] = {0};
++                    if (gles_glGetShaderInfoLog) gles_glGetShaderInfoLog(glstate->fpe->frag, 1000, NULL, buff);
++                    buff[sizeof(buff)-1] = '\0';
+                     if(globals4es.logshader)
+                         printf("LIBGL: FPE Fragment shader compile failed: source is\n%s\n\nError is: %s\n", fpe_FragmentShader(NULL, glstate->fpe_state)[0], buff);
+                     else
+@@ -391,8 +398,9 @@ void fpe_program(int ispoint) {
+                 gl4es_glLinkProgram(glstate->fpe->prog);
+                 gl4es_glGetProgramiv(glstate->fpe->prog, GL_LINK_STATUS, &status);
+                 if(status!=GL_TRUE) {
+-                    char buff[1000];
+-                    gles_glGetProgramInfoLog(glstate->fpe->prog, 1000, NULL, buff);
++                    char buff[1000] = {0};
++                    if (gles_glGetProgramInfoLog) gles_glGetProgramInfoLog(glstate->fpe->prog, 1000, NULL, buff);
++                    buff[sizeof(buff)-1] = '\0';
+                     if(globals4es.logshader) {
+                         printf("LIBGL: FPE Program link failed: source of vertex shader is\n%s\n\n", fpe_VertexShader(NULL, glstate->fpe_state)[0]);
+                         printf("source of fragment shader is \n%s\n\nError is: %s\n", fpe_FragmentShader(NULL, glstate->fpe_state)[0], buff);
+@@ -417,6 +425,11 @@ void fpe_program(int ispoint) {
  
  program_t* fpe_CustomShader(program_t* glprogram, fpe_state_t* state)
  {
 +    // Amethyst: a program whose shaders failed to compile has no source to specialise. Without this
 +    // guard the code below dereferences a null last_vert/last_frag and kills the whole process.
-+    if(glprogram==NULL || glprogram->last_vert==NULL || glprogram->last_frag==NULL)
++    if(!glprogram || !glprogram->linked || !glprogram->last_vert || !glprogram->last_frag ||
++       !glprogram->last_vert->source || !glprogram->last_frag->source)
 +        return glprogram;
      // state is not empty and glprogram already has some cache (it may be empty, but kh'thingy is initialized)
      // TODO: what if program is composed of more then 1 vertex or fragment shader?
      fpe_fpe_t *fpe = fpe_GetCache((fpe_cache_t*)glprogram->fpe_cache, state, 0);
+@@ -427,7 +440,7 @@ program_t* fpe_CustomShader(program_t* glprogram, fpe_state_t* state)
+         gl4es_glCompileShader(fpe->vert);
+         gl4es_glGetShaderiv(fpe->vert, GL_COMPILE_STATUS, &status);
+         if(status!=GL_TRUE) {
+-            char buff[1000];
++            char buff[1000] = {0};
+             gl4es_glGetShaderInfoLog(fpe->vert, 1000, NULL, buff);
+             printf("LIBGL: FPE Custom Vertex shader compile failed: %s\n", buff);
+             return glprogram;   // fallback to non-customized custom program..
+@@ -437,7 +450,7 @@ program_t* fpe_CustomShader(program_t* glprogram, fpe_state_t* state)
+         gl4es_glCompileShader(fpe->frag);
+         gl4es_glGetShaderiv(fpe->frag, GL_COMPILE_STATUS, &status);
+         if(status!=GL_TRUE) {
+-            char buff[1000];
++            char buff[1000] = {0};
+             gl4es_glGetShaderInfoLog(fpe->frag, 1000, NULL, buff);
+             printf("LIBGL: FPE Custom Fragment shader compile failed: %s\n", buff);
+             return glprogram;   // fallback to non-customized custom program..
+@@ -456,7 +469,7 @@ program_t* fpe_CustomShader(program_t* glprogram, fpe_state_t* state)
+         gl4es_glLinkProgram(fpe->prog);
+         gl4es_glGetProgramiv(fpe->prog, GL_LINK_STATUS, &status);
+         if(status!=GL_TRUE) {
+-            char buff[1000];
++            char buff[1000] = {0};
+             gl4es_glGetProgramInfoLog(fpe->prog, 1000, NULL, buff);
+             printf("LIBGL: FPE Custom Program link failed: %s\n", buff);
+             return glprogram;   // fallback to non-customized custom program..
+@@ -495,6 +508,8 @@ program_t* fpe_CustomShader(program_t* glprogram, fpe_state_t* state)
+ 
+ program_t* fpe_CustomShader_DefaultVertex(program_t* glprogram, fpe_state_t* state_vertex)
+ {
++    if (!glprogram || !glprogram->linked || !glprogram->last_frag || !glprogram->last_frag->source)
++        return glprogram;
+     // state is not empty and glprogram already has some cache (it may be empty, but kh'thingy is initialized)
+     // TODO: what if program is composed of more then 1 vertex or fragment shader?
+     fpe_fpe_t *fpe = fpe_GetCache((fpe_cache_t*)glprogram->fpe_cache, state_vertex, 0);
+@@ -505,7 +520,7 @@ program_t* fpe_CustomShader_DefaultVertex(program_t* glprogram, fpe_state_t* sta
+         gl4es_glCompileShader(fpe->vert);
+         gl4es_glGetShaderiv(fpe->vert, GL_COMPILE_STATUS, &status);
+         if(status!=GL_TRUE) {
+-            char buff[1000];
++            char buff[1000] = {0};
+             gl4es_glGetShaderInfoLog(fpe->vert, 1000, NULL, buff);
+             printf("LIBGL: FPE Default Vertex shader compile failed: %s\n", buff);
+             return glprogram;   // fallback to non-customized custom program..
+@@ -515,7 +530,7 @@ program_t* fpe_CustomShader_DefaultVertex(program_t* glprogram, fpe_state_t* sta
+         gl4es_glCompileShader(fpe->frag);
+         gl4es_glGetShaderiv(fpe->frag, GL_COMPILE_STATUS, &status);
+         if(status!=GL_TRUE) {
+-            char buff[1000];
++            char buff[1000] = {0};
+             gl4es_glGetShaderInfoLog(fpe->frag, 1000, NULL, buff);
+             printf("LIBGL: FPE Custom Fragment shader compile failed: %s\n", buff);
+             return glprogram;   // fallback to non-customized custom program..
+@@ -534,7 +549,7 @@ program_t* fpe_CustomShader_DefaultVertex(program_t* glprogram, fpe_state_t* sta
+         gl4es_glLinkProgram(fpe->prog);
+         gl4es_glGetProgramiv(fpe->prog, GL_LINK_STATUS, &status);
+         if(status!=GL_TRUE) {
+-            char buff[1000];
++            char buff[1000] = {0};
+             gl4es_glGetProgramInfoLog(fpe->prog, 1000, NULL, buff);
+             printf("LIBGL: FPE Custom Program with Default Vertex link failed: %s\n", buff);
+             return glprogram;   // fallback to non-customized custom program..
+diff --git a/src/gl/fpe_shader.c b/src/gl/fpe_shader.c
+index 2526b6a..4f18252 100755
+--- a/src/gl/fpe_shader.c
++++ b/src/gl/fpe_shader.c
+@@ -1389,6 +1389,7 @@ const char* const* fpe_CustomVertexShader(const char* initial, fpe_state_t* stat
+     char buff[1024];
+     if(!shad_cap) shad_cap = 1024;
+     if(!shad) shad = (char*)malloc(shad_cap);
++    if (!initial) initial = "";
+     int headline = GetLineFor(initial, "main");
+     if(headline) --headline;
+ 
+@@ -1441,6 +1442,7 @@ const char* const* fpe_CustomFragmentShader(const char* initial, fpe_state_t* st
+     int alpha_test = state->alphatest;
+     int alpha_func = state->alphafunc;
+     char buff[1024];
++    if (!initial) initial = "";
+     int headline = GetLineFor(initial, "main");
+     if(headline) --headline;
+ 
 diff --git a/src/gl/getter.c b/src/gl/getter.c
 index b07b0f2..3f27728 100755
 --- a/src/gl/getter.c
@@ -555,11 +735,294 @@ index 66fa867..39d63bf 100755
      light_state_t       light;
      fog_t               fog;
      material_state_t    material;
+diff --git a/src/gl/preproc.c b/src/gl/preproc.c
+index b73cd57..6579aa4 100644
+--- a/src/gl/preproc.c
++++ b/src/gl/preproc.c
+@@ -349,6 +349,11 @@ static int result_if(stackif_t *st) {
+ KHASH_MAP_INIT_STR(define, int);
+ KHASH_MAP_INIT_STR(alldefine, char*);
+ 
++// The version token has a 50-byte limit, including when built from several tokens.
++static void append_version(char *version, const char *token) {
++    if (version) strncat(version, token, 50 - strlen(version));
++}
++
+ char* preproc(const char* code, int keepcomments, int gl_es, extensions_t* exts, char** versionString) {
+     DBG(printf("Preproc on: =========\n%s\n=================\n", code);)
+ 
+@@ -728,17 +733,17 @@ char* preproc(const char* code, int keepcomments, int gl_es, extensions_t* exts,
+                     if(tok.type==TK_SPACE) {
+                         // nothing...
+                     } else if(tok.type==TK_TEXT) {
+-                        strncat(*versionString, tok.str, 50);
++                        append_version(*versionString, tok.str);
+                         status = 820;
+                     } else if(tok.type==TK_INT) {
+                         char buff[20] = {0};
+                         sprintf(buff, "%d", tok.integer);
+-                        strncat(*versionString, buff, 50);
++                        append_version(*versionString, buff);
+                         status = 820;
+                     } else if(tok.type==TK_FLOAT) {
+                         char buff[20] = {0};
+                         sprintf(buff, "%g", tok.real);
+-                        strncat(*versionString, buff, 50);
++                        append_version(*versionString, buff);
+                         status = 820;
+                     } else {
+                         status = 399; // fallback, syntax error...
+@@ -746,18 +751,18 @@ char* preproc(const char* code, int keepcomments, int gl_es, extensions_t* exts,
+                     break;
+                 case 820:
+                     if(tok.type==TK_SPACE) {
+-                        strncat(*versionString, " ", 50);
++                        append_version(*versionString, " ");
+                         status = 830;
+                     } else if(tok.type==TK_TEXT) {
+-                        strncat(*versionString, tok.str, 50);
++                        append_version(*versionString, tok.str);
+                     } else if(tok.type==TK_INT) {
+                         char buff[20] = {0};
+                         sprintf(buff, "%d", tok.integer);
+-                        strncat(*versionString, buff, 50);
++                        append_version(*versionString, buff);
+                     } else if(tok.type==TK_FLOAT) {
+                         char buff[20] = {0};
+                         sprintf(buff, "%g", tok.real);
+-                        strncat(*versionString, buff, 50);
++                        append_version(*versionString, buff);
+                     } else if(tok.type==TK_NEWLINE) {
+                         oldp = NULL;
+                         status = 0;
+@@ -769,17 +774,17 @@ char* preproc(const char* code, int keepcomments, int gl_es, extensions_t* exts,
+                     if(tok.type==TK_SPACE) {
+                         status = 830;
+                     } else if(tok.type==TK_TEXT) {
+-                        strncat(*versionString, tok.str, 50);
++                        append_version(*versionString, tok.str);
+                         status = 820;
+                     } else if(tok.type==TK_INT) {
+                         char buff[20] = {0};
+                         sprintf(buff, "%d", tok.integer);
+-                        strncat(*versionString, buff, 50);
++                        append_version(*versionString, buff);
+                         status = 820;
+                     } else if(tok.type==TK_FLOAT) {
+                         char buff[20] = {0};
+                         sprintf(buff, "%g", tok.real);
+-                        strncat(*versionString, buff, 50);
++                        append_version(*versionString, buff);
+                         status = 820;
+                     } else if(tok.type==TK_NEWLINE) {
+                         oldp = NULL;
+diff --git a/src/gl/program.c b/src/gl/program.c
+index 7e00292..b1211cf 100644
+--- a/src/gl/program.c
++++ b/src/gl/program.c
+@@ -197,6 +197,7 @@ void gl4es_glDetachShader(GLuint program, GLuint shader) {
+     int f = 0;
+     while(f<glprogram->attach_size && glprogram->attach[f]!=shader)
+         f++;
++    if (f == glprogram->attach_size) { errorShim(GL_INVALID_OPERATION); return; }
+     // if program is linked, don't try anything....
+     if(glprogram->linked) {
+         noerrorShim();
+@@ -209,6 +210,18 @@ void gl4es_glDetachShader(GLuint program, GLuint shader) {
+         errorGL();
+     } else
+         noerrorShim();
++    // Clear tracked stages before detaching can free a deleted shader.
++    memmove(glprogram->attach+f, glprogram->attach+f+1,
++            (glprogram->attach_size-f-1)*sizeof(*glprogram->attach));
++    --glprogram->attach_size;
++    if (glprogram->last_vert == glshader) glprogram->last_vert = NULL;
++    if (glprogram->last_frag == glshader) glprogram->last_frag = NULL;
++    for (int i=0; i<glprogram->attach_size && (!glprogram->last_vert || !glprogram->last_frag); ++i) {
++        shader_t *stage = getShader(glprogram->attach[i]);
++        if (!stage) continue;
++        if (stage->type==GL_VERTEX_SHADER && !glprogram->last_vert) glprogram->last_vert=stage;
++        if (stage->type==GL_FRAGMENT_SHADER && !glprogram->last_frag) glprogram->last_frag=stage;
++    }
+     // marked as detached
+     actualy_detachshader(shader);
+ }
+@@ -342,28 +355,20 @@ const char* getFakeProgramInfo(program_t* glprogram) {
+ 
+ void gl4es_glGetProgramInfoLog(GLuint program, GLsizei maxLength, GLsizei *length, GLchar *infoLog) {
+     DBG(printf("glGetProgramInfoLog(%d, %d, %p, %p)\n", program, maxLength, length, infoLog);)
++    if (length) *length = 0;
++    if (infoLog && maxLength > 0) infoLog[0] = '\0';
+     FLUSH_BEGINEND;
+     CHECK_PROGRAM(void, program)
+-
+-    if(maxLength<0) {
+-        errorShim(GL_INVALID_VALUE);
+-        return;
+-    }
+-    if(!maxLength) {
+-        noerrorShim();
+-        return;
+-    }
+-
++    if (maxLength < 0) { errorShim(GL_INVALID_VALUE); return; }
++    if (!infoLog || !maxLength) { noerrorShim(); return; }
+     LOAD_GLES2(glGetProgramInfoLog);
+     if(gles_glGetProgramInfoLog) {
+         gles_glGetProgramInfoLog(glprogram->id, maxLength, length, infoLog);
++        infoLog[maxLength-1] = '\0';
+         errorGL();
+     } else {
+-        const char* res = getFakeProgramInfo(glprogram);
+-        int l = strlen(res)+1;
+-        if (l>maxLength) l = maxLength;
+-        if(length) *length = l-1;
+-        if(infoLog) strncpy(infoLog, res, l);
++        snprintf(infoLog, maxLength, "%s", getFakeProgramInfo(glprogram));
++        if(length) *length = strlen(infoLog);
+         noerrorShim();
+     }
+ }
+@@ -790,15 +795,9 @@ void gl4es_glLinkProgram(GLuint program) {
+         if(glprogram->linked) {
+             fill_program(glprogram);
+         } else {
+-            GLsizei log_length;
+-            gles_glGetProgramiv(glprogram->id, GL_INFO_LOG_LENGTH, &log_length);
+-            DBG(printf("Linker error length: %i\n", log_length));
+-            if(log_length != 0) {
+-               LOAD_GLES2(glGetProgramInfoLog);
+-               GLchar log_chars[log_length];
+-               gles_glGetProgramInfoLog(glprogram->id, log_length, &log_length, log_chars);
+-               printf("%s\n", log_chars);
+-            }
++            GLchar log_chars[4096] = {0};
++            gl4es_glGetProgramInfoLog(program, sizeof(log_chars), NULL, log_chars);
++            if (log_chars[0]) printf("%s\n", log_chars);
+             // should DBG the linker error?
+             DBG(printf(" Link failled!\n");)
+             glprogram->linked = 0;
+@@ -822,6 +821,7 @@ void gl4es_glUseProgram(GLuint program) {
+         return;
+     }
+     CHECK_PROGRAM(void, program)
++    if (!glprogram->linked) { errorShim(GL_INVALID_OPERATION); return; }
+     noerrorShim();
+     DBG(printf("program id=%d\n", glprogram->id);)
+ 
+diff --git a/src/gl/shader.c b/src/gl/shader.c
+index 9be0187..51042fd 100755
+--- a/src/gl/shader.c
++++ b/src/gl/shader.c
+@@ -130,15 +130,14 @@ void gl4es_glCompileShader(GLuint shader) {
+         if(globals4es.logshader) {
+             // get compile status and print shaders sources if compile fail...
+             LOAD_GLES2(glGetShaderiv);
+-            LOAD_GLES2(glGetShaderInfoLog);
++            if (!gles_glGetShaderiv) return;
+             GLint status = 0;
+             gles_glGetShaderiv(glshader->id, GL_COMPILE_STATUS, &status);
+             if(status!=GL_TRUE) {
+-                printf("LIBGL: Error while compiling shader %d. Original source is:\n%s\n=======\n", glshader->id, glshader->source);
+-                printf("ShaderConv Source is:\n%s\n=======\n", glshader->converted);
+-                char tmp[500];
+-                GLint length;
+-                gles_glGetShaderInfoLog(glshader->id, 500, &length, tmp);
++                printf("LIBGL: Error while compiling shader %d. Original source is:\n%s\n=======\n", glshader->id, glshader->source ? glshader->source : "");
++                printf("ShaderConv Source is:\n%s\n=======\n", glshader->converted ? glshader->converted : "");
++                char tmp[500] = {0};
++                gl4es_glGetShaderInfoLog(glshader->id, sizeof(tmp), NULL, tmp);
+                 printf("Compiler message is\n%s\nLIBGL: End of Error log\n", tmp);
+             }
+         }
+@@ -154,6 +153,9 @@ void gl4es_glShaderSource(GLuint shader, GLsizei count, const GLchar * const *st
+         return;
+     }
+     CHECK_SHADER(void, shader)
++    if (!string) { errorShim(GL_INVALID_VALUE); return; }
++    for (int i=0; i<count; ++i)
++        if (!string[i]) { errorShim(GL_INVALID_VALUE); return; }
+     // get the size of the shader sources and than concatenate in a single string
+     int l = 0;
+     for (int i=0; i<count; i++) l+=(length && length[i] >= 0)?length[i]:strlen(string[i]);
+@@ -297,19 +299,20 @@ static const char* GLES_NoGLSLSupport = "No Shader support with current backend"
+ 
+ void gl4es_glGetShaderInfoLog(GLuint shader, GLsizei maxLength, GLsizei *length, GLchar *infoLog) {
+     DBG(printf("glGetShaderInfoLog(%d, %d, %p, %p)\n", shader, maxLength, length, infoLog);)
+-    // find shader
++    if (length) *length = 0;
++    if (infoLog && maxLength > 0) infoLog[0] = '\0';
+     CHECK_SHADER(void, shader)
+-    if(maxLength<=0) {
+-        errorShim(GL_INVALID_OPERATION);
+-        return;
+-    }
++    if (maxLength < 0) { errorShim(GL_INVALID_VALUE); return; }
++    if (!infoLog || !maxLength) { noerrorShim(); return; }
+     LOAD_GLES2(glGetShaderInfoLog);
+     if(gles_glGetShaderInfoLog) {
+         gles_glGetShaderInfoLog(glshader->id, maxLength, length, infoLog);
++        infoLog[maxLength-1] = '\0';
+         errorGL();
+     } else {
+-        strncpy(infoLog, GLES_NoGLSLSupport, maxLength);
++        snprintf(infoLog, maxLength, "%s", GLES_NoGLSLSupport);
+         if(length) *length = strlen(infoLog);
++        noerrorShim();
+     }
+ }
+ 
 diff --git a/src/gl/shaderconv.c b/src/gl/shaderconv.c
-index 6f048ec..c75eed8 100644
+index 6f048ec..6415864 100644
 --- a/src/gl/shaderconv.c
 +++ b/src/gl/shaderconv.c
-@@ -517,7 +517,10 @@ char* ConvertShader(const char* pEntry, int isVertex, shaderconv_need_t *need, i
+@@ -439,6 +439,7 @@ char* ConvertShader(const char* pEntry, int isVertex, shaderconv_need_t *need, i
+       sprintf(gl4es_VA[i], "%s%d", gl4es_VertexAttrib, i);
+     }
+   }
++  if (!pEntry) return NULL;
+   int fpeShader = (strstr(pEntry, fpeshader_signature)!=NULL)?1:0;
+   int maskbefore = 4|(isVertex?1:2);
+   int maskafter = 8|(isVertex?1:2);
+@@ -484,9 +485,13 @@ char* ConvertShader(const char* pEntry, int isVertex, shaderconv_need_t *need, i
+   int wanthighp = !fpeShader;
+   if(wanthighp && !hardext.highp) wanthighp = 0;
+   int versionHeader = 0;
+-  SHUT_LOGD("version string: %s", versionString);
+-  if(versionString && (strcmp(versionString, "120")==0 || strcmp(versionString, "110")==0 || strstr(versionString, "150") != NULL))
+-     version120 = forwardPort ? 1 : 0;
++  if (!pBuffer) { free(versionString); return NULL; }
++  char *end = NULL;
++  long version = versionString ? strtol(versionString, &end, 10) : 0;
++  if (!end || end == versionString || (*end && *end != ' ' && *end != '\t'))
++    version = 0;
++  free(versionString);
++  version120 = forwardPort && (version == 110 || version == 120 || version == 150);
+   if(version120) {
+     if(hardext.glsl120) versionHeader = 1;
+     else if(hardext.glsl320es) versionHeader = 4;
+@@ -503,13 +508,16 @@ char* ConvertShader(const char* pEntry, int isVertex, shaderconv_need_t *need, i
+ 
+   // and now change the version header, and add default precision
+   char* newptr;
+-  newptr=strstr(Tmp, "#version");
++  newptr=(char*)FindString(Tmp, "#version");
+   if (!newptr) {
+     Tmp = InplaceInsert(Tmp, GLESFullHeader, Tmp, &tmpsize);
+   } else {
+-    while(*newptr!=0x0a) newptr++;
+-    newptr++;
+-    memmove(Tmp, newptr, strlen(newptr)+1);
++    char *line_end = strchr(newptr, '\n');
++    if (line_end) {
++      ++line_end;
++      memmove(newptr, line_end, strlen(line_end)+1);
++    } else
++      *newptr = '\0';
+     Tmp = InplaceInsert(Tmp, GLESFullHeader, Tmp, &tmpsize);
+   }
+   int headline = 3;
+@@ -517,7 +525,10 @@ char* ConvertShader(const char* pEntry, int isVertex, shaderconv_need_t *need, i
    int fragdepth = (strstr(pBuffer, "gl_FragDepth"))?1:0;
    const char* GLESUseFragDepth = "#extension GL_EXT_frag_depth : enable\n";
    const char* GLESFakeFragDepth = "mediump float fakeFragDepth = 0.0;\n";
@@ -571,7 +1034,7 @@ index 6f048ec..c75eed8 100644
      /* If #extension is used, it should be placed before the second line of the header. */
      if(hardext.fragdepth)
        Tmp = InplaceInsert(GetLine(Tmp, 1), GLESUseFragDepth, Tmp, &tmpsize);
-@@ -678,7 +681,11 @@ char* ConvertShader(const char* pEntry, int isVertex, shaderconv_need_t *need, i
+@@ -678,7 +689,11 @@ char* ConvertShader(const char* pEntry, int isVertex, shaderconv_need_t *need, i
      }
      newptr++;
    }
@@ -584,3 +1047,120 @@ index 6f048ec..c75eed8 100644
    // builtin attribs
    if(isVertex) {
    // ANGLE already has ftransform, so skip it
+diff --git a/src/gl/string_utils.c b/src/gl/string_utils.c
+index f156880..e939979 100755
+--- a/src/gl/string_utils.c
++++ b/src/gl/string_utils.c
+@@ -141,6 +141,7 @@ int CountString(const char* pBuffer, const char* S)
+ 
+ const char* FindString(const char* pBuffer, const char* S)
+ {
++    if (!pBuffer || !S || !*S) return NULL;
+     const char* p = pBuffer;
+     int lS = strlen(S);
+     while((p = strstr(p, S)))
+diff --git a/src/gl/vgpu/shaderconv.c b/src/gl/vgpu/shaderconv.c
+index 52b9272..750ac1e 100644
+--- a/src/gl/vgpu/shaderconv.c
++++ b/src/gl/vgpu/shaderconv.c
+@@ -2,6 +2,7 @@
+ // Created by serpentspirale on 13/01/2022.
+ //
+ #include <math.h>
++#include <ctype.h>
+ #include <string.h>
+ #include <stdlib.h>
+ #include "shaderconv.h"
+@@ -18,6 +19,7 @@ int NO_OPERATOR_VALUE = 9999;
+  * @return The shader as a string
+  */
+ char * ConvertShaderConditionally(struct shader_s * shader_source){
++    if (!shader_source || !shader_source->source) return NULL;
+     int shaderCompileStatus;
+ 
+     // First, vanilla gl4es, no forward port
+@@ -45,6 +47,7 @@ char * ConvertShaderConditionally(struct shader_s * shader_source){
+  * @param source The start of the shader as a string*/
+ char * ConvertShaderVgpu(struct shader_s * shader_source){
+ 
++    if (!shader_source || !shader_source->converted) return NULL;
+     if (globals4es.vgpu_dump){
+         printf("New VGPU Shader source:\n%s\n", shader_source->converted);
+     }
+@@ -188,6 +191,7 @@ static const char* declaration_template = " const float %s = %s ;";
+ */
+ char* FindAndCorrect(char* source, int* length, int mode) {
+    const char*     template = mode == MODE_SWITCH ? switch_template : mode == MODE_CASE ? case_template : NULL;
++   if (!source || !template) return source;
+    char*           scan_source = source;
+    char            template_string[VARIABLE_SIZE];
+    size_t          string_offset;
+@@ -201,7 +205,9 @@ char* FindAndCorrect(char* source, int* length, int mode) {
+       }else if(scan_result == EOF) {
+          break;
+       }
+-      offset = string_offset + (strstr(scan_source, mode == MODE_SWITCH ? "{" : mode == MODE_CASE ? ":" : 0) - scan_source); // find it by hand cause sscanf has trouble with two %n operators
++      const char *delimiter = strchr(scan_source, mode == MODE_SWITCH ? '{' : ':');
++      if (!delimiter) break;
++      offset = string_offset + (delimiter - scan_source);
+       string_offset += (scan_source - source); // convert it from relative to scan to relative to base
+       if(mode == MODE_SWITCH && !strstr(template_string, "int(") ) { // already cast to int, skip
+          size_t insert_end_offset = string_offset + strlen(template_string);
+@@ -913,7 +919,7 @@ char * RemoveUnsupportedExtensions(char * source){
+     //TODO remove only specific extensions ?
+     for(char * extensionPtr = strstr(source, "#extension "); extensionPtr; extensionPtr = strstr(source, "#extension ")){
+         int i = 0;
+-        while(extensionPtr[i] != '\n'){
++        while(extensionPtr[i] && extensionPtr[i] != '\n'){
+             extensionPtr[i] = ' ';
+             ++i;
+         }
+@@ -1045,22 +1051,24 @@ char * RemoveConstInsideBlocks(char* source, int * sourceLength){
+ int FindPositionAfterDirectives(char * source){
+     const char * position = FindString(source, "#version");
+     if (position == NULL) return 0;
+-    for(int i=7; 1; ++i){
++    for(int i=8; position[i]; ++i){
+         if(position[i] == '\n'){
+             if(position[i+1] == '#') continue; // a directive is present right after, skip
+             return i;
+         }
+     }
++    return 0;
+ }
+ 
+ int FindPositionAfterVersion(char * source){
+     const char * position = FindString(source, "#version");
+     if (position == NULL) return 0;
+-    for(int i=7; 1; ++i){
++    for(int i=8; position[i]; ++i){
+         if(position[i] == '\n'){
+             return i;
+         }
+     }
++    return 0;
+ }
+ 
+ /**
+@@ -1231,7 +1239,8 @@ int GetNextTokenPosition(const char * source, int initialPosition, const char to
+  * @return The position of the first occurence of the needle in the haystack
+  */
+ unsigned long strstrPos(const char * haystack, const char * needle){
+-    char * substr = strstr(haystack, needle);
++    if (!haystack || !needle) return 0;
++    const char * substr = strstr(haystack, needle);
+     if (substr == NULL) return 0;
+     return (substr - haystack);
+ }
+diff --git a/src/glx/hardext.c b/src/glx/hardext.c
+index ad72ceb..c6a201c 100755
+--- a/src/glx/hardext.c
++++ b/src/glx/hardext.c
+@@ -19,6 +19,7 @@ static int tested = 0;
+ hardext_t hardext = {0};
+ 
+ int testGenericShader(struct shader_s* shader_source) {
++    if (!shader_source || !shader_source->converted) return 0;
+     // check the current shader is valid for compilation
+     LOAD_GLES2(glCreateShader);
+     LOAD_GLES2(glShaderSource);
