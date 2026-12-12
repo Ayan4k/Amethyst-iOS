@@ -369,16 +369,27 @@ index f4a0e16..a14720c 100644
  	buff->access = access;
  	buff->mapped = 1;
 diff --git a/src/gl/drawing.c b/src/gl/drawing.c
-index ddfab1e..5d30fb3 100755
+index ddfab1e..1e16346 100755
 --- a/src/gl/drawing.c
 +++ b/src/gl/drawing.c
-@@ -444,6 +444,33 @@ if(count>500000) return;
+@@ -444,6 +444,44 @@ if(count>500000) return;
  #define MIN_BATCH  globals4es.minbatch
  #define MAX_BATCH  globals4es.maxbatch
  
 +// Before copying client arrays or passing them to GLES, refuse missing storage.
 +// A zero offset into a live VBO is valid and must not be confused with NULL.
 +static int draw_inputs_ready(int indexed, const void *indices) {
++    // A refused glUseProgram leaves the previous program bound, so a draw here would
++    // paint with the wrong program. Skip it until a usable program is bound again.
++    if (glstate->glsl && glstate->glsl->program_rejected) {
++        static int warned = 0;
++        if (!warned) {
++            warned = 1;
++            LogPrintf("Amethyst: skipped draw while no usable program is bound\n");
++        }
++        errorShim(GL_INVALID_OPERATION);
++        return 0;
++    }
 +    const glvao_t *vao = glstate->vao;
 +    for (int i = 0; i < hardext.maxvattrib; ++i) {
 +        const vertexattrib_t *attr = &vao->vertexattrib[i];
@@ -406,7 +417,7 @@ index ddfab1e..5d30fb3 100755
  void gl4es_glDrawRangeElements(GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, const void *indices) {
      //printf("glDrawRangeElements(%s, %i, %i, %i, %s, @%p), inlist=%i, pending=%d\n", PrintEnum(mode), start, end, count, PrintEnum(type), indices, (glstate->list.active)?1:0, glstate->list.pending);
      count = adjust_vertices(mode, count);
-@@ -456,6 +483,7 @@ void gl4es_glDrawRangeElements(GLenum mode, GLuint start, GLuint end, GLsizei co
+@@ -456,6 +494,7 @@ void gl4es_glDrawRangeElements(GLenum mode, GLuint start, GLuint end, GLsizei co
          noerrorShim();
          return;
      }
@@ -414,7 +425,7 @@ index ddfab1e..5d30fb3 100755
  
      bool compiling = (glstate->list.active);
      bool intercept = should_intercept_render(mode);
-@@ -562,6 +590,7 @@ void gl4es_glDrawElements(GLenum mode, GLsizei count, GLenum type, const GLvoid
+@@ -562,6 +601,7 @@ void gl4es_glDrawElements(GLenum mode, GLsizei count, GLenum type, const GLvoid
          noerrorShim();
          return;
      }
@@ -422,7 +433,7 @@ index ddfab1e..5d30fb3 100755
  
      bool compiling = (glstate->list.active);
      bool intercept = should_intercept_render(mode);
-@@ -665,6 +694,7 @@ void gl4es_glDrawArrays(GLenum mode, GLint first, GLsizei count) {
+@@ -665,6 +705,7 @@ void gl4es_glDrawArrays(GLenum mode, GLint first, GLsizei count) {
          noerrorShim();
          return;
      }
@@ -430,7 +441,7 @@ index ddfab1e..5d30fb3 100755
  
      // special case for (very) large GL_QUADS array
      if ((mode==GL_QUADS) && (count>4*8000)) {
-@@ -1104,6 +1134,7 @@ void gl4es_glDrawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, con
+@@ -1104,6 +1145,7 @@ void gl4es_glDrawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, con
              noerrorShim();
              return;
          }
@@ -438,7 +449,7 @@ index ddfab1e..5d30fb3 100755
  
          bool compiling = (glstate->list.active);
          bool intercept = should_intercept_render(mode);
-@@ -1200,6 +1231,7 @@ void gl4es_glDrawRangeElementsBaseVertex(GLenum mode, GLuint start, GLuint end,
+@@ -1200,6 +1242,7 @@ void gl4es_glDrawRangeElementsBaseVertex(GLenum mode, GLuint start, GLuint end,
              noerrorShim();
              return;
          }
@@ -446,7 +457,7 @@ index ddfab1e..5d30fb3 100755
  
          bool compiling = (glstate->list.active);
          bool intercept = should_intercept_render(mode);
-@@ -1289,6 +1321,7 @@ void gl4es_glDrawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLsize
+@@ -1289,6 +1332,7 @@ void gl4es_glDrawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLsize
          noerrorShim();
          return;
      }
@@ -454,7 +465,7 @@ index ddfab1e..5d30fb3 100755
  
      // special case for (very) large GL_QUADS array
      if ((mode==GL_QUADS) && (count>4*8000)) {
-@@ -1383,6 +1416,7 @@ void gl4es_glDrawElementsInstanced(GLenum mode, GLsizei count, GLenum type, cons
+@@ -1383,6 +1427,7 @@ void gl4es_glDrawElementsInstanced(GLenum mode, GLsizei count, GLenum type, cons
          noerrorShim();
          return;
      }
@@ -462,7 +473,7 @@ index ddfab1e..5d30fb3 100755
  
      bool compiling = (glstate->list.active);
      bool intercept = should_intercept_render(mode);
-@@ -1487,6 +1521,7 @@ void gl4es_glDrawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLenum
+@@ -1487,6 +1532,7 @@ void gl4es_glDrawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLenum
              noerrorShim();
              return;
          }
@@ -735,6 +746,21 @@ index 66fa867..39d63bf 100755
      light_state_t       light;
      fog_t               fog;
      material_state_t    material;
+diff --git a/src/gl/listdraw.c b/src/gl/listdraw.c
+index 868a184..c6f0168 100755
+--- a/src/gl/listdraw.c
++++ b/src/gl/listdraw.c
+@@ -712,7 +712,9 @@ void draw_renderlist(renderlist_t *list) {
+ 		if ((glstate->polygon_mode == GL_POINT) && (mode>=GL_TRIANGLES))
+ 			mode = GL_POINTS;
+ 
+-        if (indices) {
++        if (glstate->glsl && glstate->glsl->program_rejected) {
++            // No usable program is bound; do not paint this batch with the old one.
++        } else if (indices) {
+             if (glstate->render_mode == GL_SELECT) {
+                 vertexattrib_t vtx = {0};
+                 vtx.pointer = list->vert;
 diff --git a/src/gl/preproc.c b/src/gl/preproc.c
 index b73cd57..6579aa4 100644
 --- a/src/gl/preproc.c
@@ -817,10 +843,20 @@ index b73cd57..6579aa4 100644
                      } else if(tok.type==TK_NEWLINE) {
                          oldp = NULL;
 diff --git a/src/gl/program.c b/src/gl/program.c
-index 7e00292..b1211cf 100644
+index 7e00292..69c652b 100644
 --- a/src/gl/program.c
 +++ b/src/gl/program.c
-@@ -197,6 +197,7 @@ void gl4es_glDetachShader(GLuint program, GLuint shader) {
+@@ -8,7 +8,9 @@
+ #include "gl4es.h"
+ #include "glstate.h"
+ #include "loader.h"
++#include "logs.h"
+ #include "shaderconv.h"
++#include "vgpu/shaderconv.h"
+ #include "fpe_shader.h"
+ 
+ //#define DEBUG
+@@ -197,6 +199,7 @@ void gl4es_glDetachShader(GLuint program, GLuint shader) {
      int f = 0;
      while(f<glprogram->attach_size && glprogram->attach[f]!=shader)
          f++;
@@ -828,7 +864,7 @@ index 7e00292..b1211cf 100644
      // if program is linked, don't try anything....
      if(glprogram->linked) {
          noerrorShim();
-@@ -209,6 +210,18 @@ void gl4es_glDetachShader(GLuint program, GLuint shader) {
+@@ -209,6 +212,18 @@ void gl4es_glDetachShader(GLuint program, GLuint shader) {
          errorGL();
      } else
          noerrorShim();
@@ -847,7 +883,7 @@ index 7e00292..b1211cf 100644
      // marked as detached
      actualy_detachshader(shader);
  }
-@@ -342,28 +355,20 @@ const char* getFakeProgramInfo(program_t* glprogram) {
+@@ -342,28 +357,20 @@ const char* getFakeProgramInfo(program_t* glprogram) {
  
  void gl4es_glGetProgramInfoLog(GLuint program, GLsizei maxLength, GLsizei *length, GLchar *infoLog) {
      DBG(printf("glGetProgramInfoLog(%d, %d, %p, %p)\n", program, maxLength, length, infoLog);)
@@ -883,7 +919,65 @@ index 7e00292..b1211cf 100644
          noerrorShim();
      }
  }
-@@ -790,15 +795,9 @@ void gl4es_glLinkProgram(GLuint program) {
+@@ -731,6 +738,37 @@ void gl4es_glProgramBinary(GLuint program, GLenum binaryFormat, const void *bina
+         errorShim(GL_INVALID_OPERATION);
+ }
+ 
++// gl4es converts each attached stage on its own, keeping the first conversion that
++// compiles. A stage that needs forward porting is emitted as GLSL ES 3.00 while a
++// stage that already compiled stays at ES 1.00, and the driver then refuses to link
++// the pair. Read the profile back out of the converted source.
++static int shaderProfile(const char* converted) {
++    if(!converted) return 0;
++    const char* v = strstr(converted, "#version");
++    if(!v) return 100;
++    v += 8;
++    while(*v==' ' || *v=='\t') ++v;
++    int n = 0;
++    while(*v>='0' && *v<='9') { n = n*10 + (*v-'0'); ++v; }
++    return n?n:100;
++}
++
++// Re-emit one stage with forward porting and upload it to the driver again.
++static int forwardPortShader(shader_t* shader, shaderconv_need_t* need) {
++    LOAD_GLES2(glShaderSource);
++    if(!gles_glShaderSource || !shader || !shader->source || !shader->converted) return 0;
++    char* converted = ConvertShader(shader->source, shader->type==GL_VERTEX_SHADER?1:0, need, 1);
++    if(!converted) return 0;
++    if(shader->converted!=shader->source) free(shader->converted);
++    shader->converted = converted;
++    memcpy(&shader->need, need, sizeof(shaderconv_need_t));
++    shader->converted = ConvertShaderVgpu(shader);
++    if(!shader->converted) return 0;
++    gles_glShaderSource(shader->id, 1, (const GLchar* const*)(&shader->converted), NULL);
++    gl4es_glCompileShader(shader->id);
++    return 1;
++}
++
+ void gl4es_glLinkProgram(GLuint program) {
+     DBG(printf("glLinkProgram(%d)\n", program);)
+     FLUSH_BEGINEND;
+@@ -786,19 +824,29 @@ void gl4es_glLinkProgram(GLuint program) {
+         GLenum err = gles_glGetError();
+         // Get Link Status
+         gles_glGetProgramiv(glprogram->id, GL_LINK_STATUS, &glprogram->linked);
++        // Stages that ended up on different GLSL profiles cannot link. When that is
++        // the only disagreement, port both stages and try once more before failing.
++        if(!glprogram->linked && glprogram->last_vert && glprogram->last_frag && hardext.glsl300es) {
++            int vert_profile = shaderProfile(glprogram->last_vert->converted);
++            int frag_profile = shaderProfile(glprogram->last_frag->converted);
++            if(vert_profile && frag_profile && vert_profile!=frag_profile) {
++                LogPrintf("Amethyst link: program %u has mismatched stages (%d vs %d), retrying with both forward-ported\n",
++                    program, vert_profile, frag_profile);
++                if(forwardPortShader(glprogram->last_vert, &needs) && forwardPortShader(glprogram->last_frag, &needs)) {
++                    err = 0;
++                    gles_glLinkProgram(glprogram->id);
++                    err = gles_glGetError();
++                    gles_glGetProgramiv(glprogram->id, GL_LINK_STATUS, &glprogram->linked);
++                }
++            }
++        }
+         DBG(printf(" link status = %d\n", glprogram->linked);)
          if(glprogram->linked) {
              fill_program(glprogram);
          } else {
@@ -902,14 +996,31 @@ index 7e00292..b1211cf 100644
              // should DBG the linker error?
              DBG(printf(" Link failled!\n");)
              glprogram->linked = 0;
-@@ -822,6 +821,7 @@ void gl4es_glUseProgram(GLuint program) {
+@@ -817,14 +865,24 @@ void gl4es_glUseProgram(GLuint program) {
+     DBG(printf("glUseProgram(%d) old=%d\n", program, glstate->glsl->program);)
+     PUSH_IF_COMPILING(glUseProgram);
+     if(program==0) {
++        glstate->glsl->program_rejected = 0;
+         glstate->glsl->program=0;
+         glstate->glsl->glprogram=NULL;
          return;
      }
      CHECK_PROGRAM(void, program)
-+    if (!glprogram->linked) { errorShim(GL_INVALID_OPERATION); return; }
++    if (!glprogram->linked) {
++        // The program stays rejected, but the previous program is still bound: draws
++        // must not be submitted until a usable program is bound again.
++        glstate->glsl->program_rejected = 1;
++        LogPrintf("Amethyst program: refused bind of unlinked program %u\n", program);
++        errorShim(GL_INVALID_OPERATION);
++        return;
++    }
      noerrorShim();
      DBG(printf("program id=%d\n", glprogram->id);)
  
++    glstate->glsl->program_rejected = 0;
+     glstate->glsl->program=glprogram->id;
+     glstate->glsl->glprogram=glprogram;
+ }
 diff --git a/src/gl/shader.c b/src/gl/shader.c
 index 9be0187..51042fd 100755
 --- a/src/gl/shader.c
@@ -1047,6 +1158,18 @@ index 6f048ec..6415864 100644
    // builtin attribs
    if(isVertex) {
    // ANGLE already has ftransform, so skip it
+diff --git a/src/gl/state.h b/src/gl/state.h
+index dca366e..52bac71 100755
+--- a/src/gl/state.h
++++ b/src/gl/state.h
+@@ -221,6 +221,7 @@ typedef struct glsl_s {
+     GLuint                 program;
+     program_t              *glprogram;
+     int                    es2; // context is es2
++    int                    program_rejected; // last glUseProgram was refused because the program is not usable
+     // old ARB_vertex_program & ARB_fragment_program states
+     khash_t(oldprograms)   *oldprograms;
+     int                    error_ptr;   // error position from last "Old" program compile
 diff --git a/src/gl/string_utils.c b/src/gl/string_utils.c
 index f156880..e939979 100755
 --- a/src/gl/string_utils.c
