@@ -1,5 +1,5 @@
 diff --git a/src/gl/buffers.c b/src/gl/buffers.c
-index f4a0e16..a090ac9 100644
+index f4a0e16..a14720c 100644
 --- a/src/gl/buffers.c
 +++ b/src/gl/buffers.c
 @@ -11,6 +11,16 @@
@@ -24,15 +24,34 @@ index f4a0e16..a090ac9 100644
       case GL_PIXEL_UNPACK_BUFFER:
          return &glstate->vao->unpack;
 +     case GL_COPY_READ_BUFFER:
-+        return &glstate->vao->copy_read;
++        return &glstate->copy_read;
 +     case GL_COPY_WRITE_BUFFER:
-+        return &glstate->vao->copy_write;
++        return &glstate->copy_write;
 +     case GL_UNIFORM_BUFFER:
-+        return &glstate->vao->uniform;
++        return &glstate->uniform;
          break;
       default:
         LOGD("Warning, unknown buffer target 0x%04X\n", target);
-@@ -82,6 +98,12 @@ int buffer_target(GLenum target) {
+@@ -73,6 +89,18 @@ glbuffer_t* getbuffer_id(GLuint buffer) {
+     return kh_value(list, k);
+ }
+ 
++static int auxiliary_buffer_target(GLenum target) {
++    return target == GL_COPY_READ_BUFFER || target == GL_COPY_WRITE_BUFFER || target == GL_UNIFORM_BUFFER;
++}
++
++static int vertex_buffer_target(GLenum target) {
++    return target == GL_ARRAY_BUFFER || target == GL_ELEMENT_ARRAY_BUFFER;
++}
++
++static int driver_buffer_usage(GLenum usage) {
++    return usage == GL_STREAM_DRAW || usage == GL_STATIC_DRAW || usage == GL_DYNAMIC_DRAW;
++}
++
+ int buffer_target(GLenum target) {
+ 	if (target==GL_ARRAY_BUFFER)
+ 		return 1;
+@@ -82,19 +110,15 @@ int buffer_target(GLenum target) {
  		return 1;
  	if (target==GL_PIXEL_UNPACK_BUFFER)
  		return 1;
@@ -45,7 +64,20 @@ index f4a0e16..a090ac9 100644
  	return 0;
  }
  
-@@ -132,6 +154,7 @@ void gl4es_glBindBuffer(GLenum target, GLuint buffer) {
+-void rebind_real_buff_arrays(int old_buffer, int new_buffer) {
+-    for (int j = 0; j < hardext.maxvattrib; j++) {
+-        if (glstate->vao->vertexattrib[j].real_buffer == old_buffer) {
+-            glstate->vao->vertexattrib[j].real_buffer = new_buffer;
+-            if(!new_buffer)
+-                glstate->vao->vertexattrib[j].real_pointer = 0;
+-        }
+-    }
+-}
+-
+ void gl4es_glGenBuffers(GLsizei n, GLuint * buffers) {
+     DBG(printf("glGenBuffers(%i, %p)\n", n, buffers);)
+ 	noerrorShim();
+@@ -132,6 +156,7 @@ void gl4es_glBindBuffer(GLenum target, GLuint buffer) {
     	int ret;
  	khash_t(buff) *list = glstate->buffers;
  	if (!buffer_target(target)) {
@@ -53,8 +85,14 @@ index f4a0e16..a090ac9 100644
  		errorShim(GL_INVALID_ENUM);
  		return;
  	}
-@@ -159,6 +182,14 @@ void gl4es_glBindBuffer(GLenum target, GLuint buffer) {
-             buff->type = target;    //TODO: check if old binding?
+@@ -156,9 +181,19 @@ void gl4es_glBindBuffer(GLenum target, GLuint buffer) {
+             buff->real_buffer = 0;
+         } else {
+             buff = kh_value(list, k);
+-            buff->type = target;    //TODO: check if old binding?
++            // A copy or uniform bind must not replace the object's vertex upload target.
++            if (vertex_buffer_target(target) || (!buff->real_buffer && !auxiliary_buffer_target(target)))
++                buff->type = target;
          }
          bind_buffer(target, buff);
 +        if (target==GL_ARRAY_BUFFER) {
@@ -68,7 +106,45 @@ index f4a0e16..a090ac9 100644
      }
      noerrorShim();
  }
-@@ -212,6 +243,14 @@ void gl4es_glBufferData(GLenum target, GLsizeiptr size, const GLvoid * data, GLe
+@@ -178,18 +213,11 @@ void gl4es_glBufferData(GLenum target, GLsizeiptr size, const GLvoid * data, GLe
+     if(target==GL_ARRAY_BUFFER)
+         VaoSharedClear(glstate->vao);
+     
+-    int go_real = 0;
+-    if(     (target==GL_ARRAY_BUFFER || target==GL_ELEMENT_ARRAY_BUFFER) 
+-         && (usage==GL_STREAM_DRAW || usage==GL_STATIC_DRAW || usage==GL_DYNAMIC_DRAW) && globals4es.usevbo)
+-        go_real = 1;
+-    
+-    if(buff->real_buffer && !go_real) {
+-        rebind_real_buff_arrays(buff->real_buffer, 0);
+-        LOAD_GLES(glDeleteBuffers);
+-        gles_glDeleteBuffers(1, &buff->real_buffer);
+-        // what about VA already pointing there?
+-        buff->real_buffer = 0;
+-    }
++    // An auxiliary-target write updates the same storage, without deleting the
++    // driver's existing vertex buffer or binding an unsupported GLES target.
++    GLenum upload_target = vertex_buffer_target(target) ? target : GL_ARRAY_BUFFER;
++    int go_real = buff->real_buffer ||
++                  (vertex_buffer_target(target) && driver_buffer_usage(usage) && globals4es.usevbo);
+     if(go_real) {
+         if(!buff->real_buffer) {
+             LOAD_GLES(glGenBuffers);
+@@ -197,10 +225,9 @@ void gl4es_glBufferData(GLenum target, GLsizeiptr size, const GLvoid * data, GLe
+         }
+         LOAD_GLES(glBufferData);
+         LOAD_GLES(glBindBuffer);
+-        gles_glBindBuffer(target, buff->real_buffer);
+-        gles_glBufferData(target, size, data, usage);
+-        gles_glBindBuffer(target, 0);
+-        DBG(printf(" => real VBO %d\n", buff->real_buffer);)
++        gles_glBindBuffer(upload_target, buff->real_buffer);
++        gles_glBufferData(upload_target, size, data, driver_buffer_usage(usage) ? usage : GL_DYNAMIC_DRAW);
++        gles_glBindBuffer(upload_target, 0);
+     }
+         
+     if (buff->data && buff->size<size) {
+@@ -212,6 +239,14 @@ void gl4es_glBufferData(GLenum target, GLsizeiptr size, const GLvoid * data, GLe
      buff->size = size;
      buff->usage = usage;
      DBG(printf("\t buff->data = %p (size=%d)\n", buff->data, size);)
@@ -83,44 +159,132 @@ index f4a0e16..a090ac9 100644
      buff->access = GL_READ_WRITE;
      if (data)
          memcpy(buff->data, data, size);
-@@ -337,9 +376,20 @@ void gl4es_glDeleteBuffers(GLsizei n, const GLuint * buffers) {
+@@ -235,12 +270,8 @@ void gl4es_glNamedBufferData(GLuint buffer, GLsizeiptr size, const GLvoid * data
+          && (usage==GL_STREAM_DRAW || usage==GL_STATIC_DRAW || usage==GL_DYNAMIC_DRAW) && globals4es.usevbo)
+         go_real = 1;
+     
+-    if(buff->real_buffer && !go_real) {
+-        LOAD_GLES(glDeleteBuffers);
+-        gles_glDeleteBuffers(1, &buff->real_buffer);
+-        // what about VA already pointing there?
+-        buff->real_buffer = 0;
+-    }
++    if (buff->real_buffer)
++        go_real = 1;
+     if(go_real) {
+         if(!buff->real_buffer) {
+             LOAD_GLES(glGenBuffers);
+@@ -249,7 +280,7 @@ void gl4es_glNamedBufferData(GLuint buffer, GLsizeiptr size, const GLvoid * data
+         LOAD_GLES(glBufferData);
+         LOAD_GLES(glBindBuffer);
+         gles_glBindBuffer(buff->type, buff->real_buffer);
+-        gles_glBufferData(buff->type, size, data, usage);
++        gles_glBufferData(buff->type, size, data, driver_buffer_usage(usage) ? usage : GL_DYNAMIC_DRAW);
+         gles_glBindBuffer(buff->type, 0);
+     }
+ 
+@@ -283,12 +314,13 @@ void gl4es_glBufferSubData(GLenum target, GLintptr offset, GLsizeiptr size, cons
+         return;
+     }
+ 
+-    if((target==GL_ARRAY_BUFFER || target==GL_ELEMENT_ARRAY_BUFFER) && buff->real_buffer) {
++    if(buff->real_buffer) {
++        GLenum upload_target = vertex_buffer_target(target) ? target : GL_ARRAY_BUFFER;
+         LOAD_GLES(glBufferSubData);
+         LOAD_GLES(glBindBuffer);
+-        gles_glBindBuffer(target, buff->real_buffer);
+-        gles_glBufferSubData(target, offset, size, data);
+-        gles_glBindBuffer(target, 0);
++        gles_glBindBuffer(upload_target, buff->real_buffer);
++        gles_glBufferSubData(upload_target, offset, size, data);
++        gles_glBindBuffer(upload_target, 0);
+ 
+     }
+         
+@@ -319,6 +351,14 @@ void gl4es_glNamedBufferSubData(GLuint buffer, GLintptr offset, GLsizeiptr size,
+     noerrorShim();
+ }
+ 
++static void detach_buffer_attrib(vertexattrib_t *attrib, const glbuffer_t *buff) {
++    if (attrib->buffer != buff)
++        return;
++    attrib->buffer = NULL;
++    // A CPU-only attribute stores an offset here, not a client pointer.
++    attrib->pointer = NULL;
++}
++
+ void gl4es_glDeleteBuffers(GLsizei n, const GLuint * buffers) {
+     DBG(printf("glDeleteBuffers(%i, %p)\n", n, buffers);)
+     if(!glstate) return;
+@@ -336,22 +376,54 @@ void gl4es_glDeleteBuffers(GLsizei n, const GLuint * buffers) {
+                 k = kh_get(buff, list, t);
                  if (k != kh_end(list)) {
                      buff = kh_value(list, k);
-                     if(buff->real_buffer) {
+-                    if(buff->real_buffer) {
 -                        rebind_real_buff_arrays(buff->real_buffer, 0);  // unbind
--                        LOAD_GLES(glDeleteBuffers);
--                        gles_glDeleteBuffers(1, &buff->real_buffer);
-+                        // Amethyst: keep the driver buffer alive while a vertex attrib still points at
-+                        // it. Deleting it makes the driver unbind it from the VAO, the attribute turns
-+                        // into a null client array, and the next draw copies from address zero.
-+                        int referenced = 0;
-+                        for (int j = 0; j < hardext.maxvattrib; j++)
-+                            if (glstate->vao->vertexattrib[j].real_buffer == buff->real_buffer) {
-+                                referenced = 1;
-+                                break;
++                    int referenced = 0;
++                    glstate_t *ctx = glstate;
++                    do {
++                        glvao_t *vao;
++                        // Drop bookkeeping pointers before freeing the object. Keep the
++                        // driver VBO alive if any VAO still uses it, as in variant D.
++                        kh_foreach_value(ctx->vaos, vao, {
++                            if (vao->vertex == buff) vao->vertex = NULL;
++                            if (vao->elements == buff) vao->elements = NULL;
++                            if (vao->pack == buff) vao->pack = NULL;
++                            if (vao->unpack == buff) vao->unpack = NULL;
++                            for (int j = 0; j < hardext.maxvattrib; ++j) {
++                                vertexattrib_t *attrib = &vao->vertexattrib[j];
++                                if (attrib->buffer == buff) {
++                                    VaoSharedClear(vao);
++                                    detach_buffer_attrib(attrib, buff);
++                                }
++                                if (buff->real_buffer && attrib->real_buffer == buff->real_buffer)
++                                    referenced = 1;
 +                            }
-+                        if (!referenced) {
-+                            rebind_real_buff_arrays(buff->real_buffer, 0);  // unbind
-+                            LOAD_GLES(glDeleteBuffers);
-+                            gles_glDeleteBuffers(1, &buff->real_buffer);
++                        });
++                        if (ctx->copy_read == buff) ctx->copy_read = NULL;
++                        if (ctx->copy_write == buff) ctx->copy_write = NULL;
++                        if (ctx->uniform == buff) ctx->uniform = NULL;
++                        for (int j = 0; j < hardext.maxvattrib; ++j) {
++                            vertexattrib_t *attrib = &ctx->gleshard->vertexattrib[j];
++                            detach_buffer_attrib(attrib, buff);
++                            if (buff->real_buffer && attrib->real_buffer == buff->real_buffer)
++                                referenced = 1;
 +                        }
++                        if (ctx->clientStack) {
++                            for (unsigned i = 0; i < ctx->clientStack->len; ++i) {
++                                glclientstack_t *entry = &ctx->clientStack[i];
++                                if (!(entry->mask & GL_CLIENT_VERTEX_ARRAY_BIT)) continue;
++                                for (int j = 0; j < hardext.maxvattrib; ++j) {
++                                    vertexattrib_t *attrib = &entry->vertexattrib[j];
++                                    detach_buffer_attrib(attrib, buff);
++                                    if (buff->real_buffer && attrib->real_buffer == buff->real_buffer)
++                                        referenced = 1;
++                                }
++                            }
++                        }
++                        ctx = ctx->buffer_share_next ? ctx->buffer_share_next : glstate;
++                    } while (ctx != glstate);
++                    if (buff->real_buffer && !referenced) {
+                         LOAD_GLES(glDeleteBuffers);
+                         gles_glDeleteBuffers(1, &buff->real_buffer);
                      }
-                     if (glstate->vao->vertex == buff)
-                         glstate->vao->vertex = NULL;
-@@ -349,6 +399,12 @@ void gl4es_glDeleteBuffers(GLsizei n, const GLuint * buffers) {
-                         glstate->vao->pack = NULL;
-                     if (glstate->vao->unpack == buff)
-                         glstate->vao->unpack = NULL;
-+                    if (glstate->vao->copy_read == buff)
-+                        glstate->vao->copy_read = NULL;
-+                    if (glstate->vao->copy_write == buff)
-+                        glstate->vao->copy_write = NULL;
-+                    if (glstate->vao->uniform == buff)
-+                        glstate->vao->uniform = NULL;
-                     for (int j = 0; j < hardext.maxvattrib; j++)
-                         if (glstate->vao->vertexattrib[j].buffer == buff)
-                             glstate->vao->vertexattrib[j].buffer = NULL;
-@@ -433,8 +489,11 @@ void gl4es_glGetNamedBufferParameteriv(GLuint buffer, GLenum value, GLint * data
+-                    if (glstate->vao->vertex == buff)
+-                        glstate->vao->vertex = NULL;
+-                    if (glstate->vao->elements == buff)
+-                        glstate->vao->elements = NULL;
+-                    if (glstate->vao->pack == buff)
+-                        glstate->vao->pack = NULL;
+-                    if (glstate->vao->unpack == buff)
+-                        glstate->vao->unpack = NULL;
+-                    for (int j = 0; j < hardext.maxvattrib; j++)
+-                        if (glstate->vao->vertexattrib[j].buffer == buff)
+-                            glstate->vao->vertexattrib[j].buffer = NULL;
+                     DBG(printf("\t buff->data = %p\n", buff->data);)
+                     if (buff->data) free(buff->data);
+                     kh_del(buff, list, k);
+@@ -433,8 +505,11 @@ void gl4es_glGetNamedBufferParameteriv(GLuint buffer, GLenum value, GLint * data
  }
  
  void *gl4es_glMapBuffer(GLenum target, GLenum access) {
@@ -132,7 +296,7 @@ index f4a0e16..a090ac9 100644
  		errorShim(GL_INVALID_ENUM);
  		return (void*)NULL;
  	}
-@@ -444,12 +503,26 @@ void *gl4es_glMapBuffer(GLenum target, GLenum access) {
+@@ -444,12 +519,26 @@ void *gl4es_glMapBuffer(GLenum target, GLenum access) {
  
  	glbuffer_t *buff = getbuffer_buffer(target);
  	if (buff==NULL) {
@@ -161,7 +325,7 @@ index f4a0e16..a090ac9 100644
      }
  	buff->access = access;	// not used
  	buff->mapped = 1;
-@@ -609,20 +682,40 @@ void gl4es_glGetNamedBufferPointerv(GLuint buffer, GLenum pname, GLvoid ** param
+@@ -609,20 +698,40 @@ void gl4es_glGetNamedBufferPointerv(GLuint buffer, GLenum pname, GLvoid ** param
  
  void* gl4es_glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access)
  {
@@ -204,22 +368,108 @@ index f4a0e16..a090ac9 100644
      }
  	buff->access = access;
  	buff->mapped = 1;
-diff --git a/src/gl/buffers.h b/src/gl/buffers.h
-index dc8c5e1..5be8a15 100755
---- a/src/gl/buffers.h
-+++ b/src/gl/buffers.h
-@@ -181,6 +181,11 @@ typedef struct {
-     glbuffer_t *elements;
-     glbuffer_t *pack;
-     glbuffer_t *unpack;
-+    // Amethyst: targets GLES has no equivalent for, kept as CPU shadows so LWJGL 2 code
-+    // that binds, fills and maps them does not fail.
-+    glbuffer_t *copy_read;
-+    glbuffer_t *copy_write;
-+    glbuffer_t *uniform;
-     // locked arrays
-     int       locked;
-     GLsizei   count;
+diff --git a/src/gl/drawing.c b/src/gl/drawing.c
+index ddfab1e..5d30fb3 100755
+--- a/src/gl/drawing.c
++++ b/src/gl/drawing.c
+@@ -444,6 +444,33 @@ if(count>500000) return;
+ #define MIN_BATCH  globals4es.minbatch
+ #define MAX_BATCH  globals4es.maxbatch
+ 
++// Before copying client arrays or passing them to GLES, refuse missing storage.
++// A zero offset into a live VBO is valid and must not be confused with NULL.
++static int draw_inputs_ready(int indexed, const void *indices) {
++    const glvao_t *vao = glstate->vao;
++    for (int i = 0; i < hardext.maxvattrib; ++i) {
++        const vertexattrib_t *attr = &vao->vertexattrib[i];
++        if (!attr->enabled) continue;
++        if (attr->buffer ? (!attr->buffer->data || attr->buffer->size <= 0)
++                         : ((!attr->real_buffer || attr->divisor || attr->type == GL_DOUBLE ||
++                             attr->size == GL_BGRA) && !attr->pointer))
++            goto missing;
++    }
++    if (indexed && (vao->elements ? (!vao->elements->data || vao->elements->size <= 0) : !indices))
++        goto missing;
++    return 1;
++missing:
++    {
++        static int warned = 0;
++        if (!warned) {
++            warned = 1;
++            LogPrintf("Amethyst: skipped draw with missing vertex or index storage\n");
++        }
++    }
++    errorShim(GL_INVALID_OPERATION);
++    return 0;
++}
++
+ void gl4es_glDrawRangeElements(GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, const void *indices) {
+     //printf("glDrawRangeElements(%s, %i, %i, %i, %s, @%p), inlist=%i, pending=%d\n", PrintEnum(mode), start, end, count, PrintEnum(type), indices, (glstate->list.active)?1:0, glstate->list.pending);
+     count = adjust_vertices(mode, count);
+@@ -456,6 +483,7 @@ void gl4es_glDrawRangeElements(GLenum mode, GLuint start, GLuint end, GLsizei co
+         noerrorShim();
+         return;
+     }
++    if (!draw_inputs_ready(1, indices)) return;
+ 
+     bool compiling = (glstate->list.active);
+     bool intercept = should_intercept_render(mode);
+@@ -562,6 +590,7 @@ void gl4es_glDrawElements(GLenum mode, GLsizei count, GLenum type, const GLvoid
+         noerrorShim();
+         return;
+     }
++    if (!draw_inputs_ready(1, indices)) return;
+ 
+     bool compiling = (glstate->list.active);
+     bool intercept = should_intercept_render(mode);
+@@ -665,6 +694,7 @@ void gl4es_glDrawArrays(GLenum mode, GLint first, GLsizei count) {
+         noerrorShim();
+         return;
+     }
++    if (!draw_inputs_ready(0, NULL)) return;
+ 
+     // special case for (very) large GL_QUADS array
+     if ((mode==GL_QUADS) && (count>4*8000)) {
+@@ -1104,6 +1134,7 @@ void gl4es_glDrawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, con
+             noerrorShim();
+             return;
+         }
++        if (!draw_inputs_ready(1, indices)) return;
+ 
+         bool compiling = (glstate->list.active);
+         bool intercept = should_intercept_render(mode);
+@@ -1200,6 +1231,7 @@ void gl4es_glDrawRangeElementsBaseVertex(GLenum mode, GLuint start, GLuint end,
+             noerrorShim();
+             return;
+         }
++        if (!draw_inputs_ready(1, indices)) return;
+ 
+         bool compiling = (glstate->list.active);
+         bool intercept = should_intercept_render(mode);
+@@ -1289,6 +1321,7 @@ void gl4es_glDrawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLsize
+         noerrorShim();
+         return;
+     }
++    if (!draw_inputs_ready(0, NULL)) return;
+ 
+     // special case for (very) large GL_QUADS array
+     if ((mode==GL_QUADS) && (count>4*8000)) {
+@@ -1383,6 +1416,7 @@ void gl4es_glDrawElementsInstanced(GLenum mode, GLsizei count, GLenum type, cons
+         noerrorShim();
+         return;
+     }
++    if (!draw_inputs_ready(1, indices)) return;
+ 
+     bool compiling = (glstate->list.active);
+     bool intercept = should_intercept_render(mode);
+@@ -1487,6 +1521,7 @@ void gl4es_glDrawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLenum
+             noerrorShim();
+             return;
+         }
++        if (!draw_inputs_ready(1, indices)) return;
+ 
+         bool compiling = (glstate->list.active);
+         bool intercept = should_intercept_render(mode);
 diff --git a/src/gl/fpe.c b/src/gl/fpe.c
 index e674d88..9c541df 100755
 --- a/src/gl/fpe.c
@@ -235,27 +485,93 @@ index e674d88..9c541df 100755
      // state is not empty and glprogram already has some cache (it may be empty, but kh'thingy is initialized)
      // TODO: what if program is composed of more then 1 vertex or fragment shader?
      fpe_fpe_t *fpe = fpe_GetCache((fpe_cache_t*)glprogram->fpe_cache, state, 0);
+diff --git a/src/gl/getter.c b/src/gl/getter.c
+index b07b0f2..3f27728 100755
+--- a/src/gl/getter.c
++++ b/src/gl/getter.c
+@@ -460,6 +460,15 @@ int gl4es_commonGet(GLenum pname, GLfloat *params) {
+         case  GL_PIXEL_UNPACK_BUFFER_BINDING:
+             *params=(glstate->vao->unpack)?glstate->vao->unpack->buffer:0;
+             break;
++        case 0x8F36: /* GL_COPY_READ_BUFFER_BINDING */
++            *params=glstate->copy_read ? glstate->copy_read->buffer : 0;
++            break;
++        case 0x8F37: /* GL_COPY_WRITE_BUFFER_BINDING */
++            *params=glstate->copy_write ? glstate->copy_write->buffer : 0;
++            break;
++        case 0x8A28: /* GL_UNIFORM_BUFFER_BINDING */
++            *params=glstate->uniform ? glstate->uniform->buffer : 0;
++            break;
+         case GL_MAX_TEXTURE_MAX_ANISOTROPY:
+             if(hardext.aniso)
+                 *params=hardext.aniso;
+diff --git a/src/gl/glstate.c b/src/gl/glstate.c
+index 299b6aa..68158a6 100755
+--- a/src/gl/glstate.c
++++ b/src/gl/glstate.c
+@@ -70,8 +70,11 @@ void* NewGLState(void* shared_glstate, int es2only) {
+ #endif
+     if(shared_glstate==DEFAULT_STATE)
+         shared_glstate=NULL;
++    glstate->buffer_share_next = glstate;
+     if(shared_glstate) {
+         glstate_t* copy_state = (glstate_t*)shared_glstate;
++        glstate->buffer_share_next = copy_state->buffer_share_next;
++        copy_state->buffer_share_next = glstate;
+         if(!copy_state->shared_cnt) {
+             copy_state->shared_cnt = (int*)malloc(sizeof(int));
+             (*copy_state->shared_cnt) = 2;
+@@ -449,6 +452,12 @@ void DeleteGLState(void* oldstate) {
+     if(oldstate==DEFAULT_STATE)
+         state = &default_glstate;
+ 
++    glstate_t *prev = state;
++    while (prev->buffer_share_next != state)
++        prev = prev->buffer_share_next;
++    prev->buffer_share_next = state->buffer_share_next;
++    state->buffer_share_next = state;
++
+     if(state->shared_cnt) {
+         if(!--(*state->shared_cnt)) {
+             free(state->shared_cnt);
+diff --git a/src/gl/glstate.h b/src/gl/glstate.h
+index 66fa867..39d63bf 100755
+--- a/src/gl/glstate.h
++++ b/src/gl/glstate.h
+@@ -39,6 +39,8 @@ typedef struct glstate_s {
+     khash_t(glvao)      *vaos;
+     khash_t(buff)       *buffers;       //shared
+     glvao_t             *vao;
++    // Generic copy/uniform bindings are context state, not VAO state.
++    glbuffer_t          *copy_read, *copy_write, *uniform;
+     glbuffer_t          *defaultvbo; 
+     glvao_t             *defaultvao;
+     GLfloat             vavalue[MAX_VATTRIB][4];    // the "static" value of a VA
+@@ -64,6 +66,7 @@ typedef struct glstate_s {
+     int                 emulatedPixmap;
+     int                 emulatedWin;
+     int                 *shared_cnt;
++    struct glstate_s    *buffer_share_next;
+     light_state_t       light;
+     fog_t               fog;
+     material_state_t    material;
 diff --git a/src/gl/shaderconv.c b/src/gl/shaderconv.c
-index 6f048ec..89f5e50 100644
+index 6f048ec..c75eed8 100644
 --- a/src/gl/shaderconv.c
 +++ b/src/gl/shaderconv.c
-@@ -517,9 +517,14 @@ char* ConvertShader(const char* pEntry, int isVertex, shaderconv_need_t *need, i
+@@ -517,7 +517,10 @@ char* ConvertShader(const char* pEntry, int isVertex, shaderconv_need_t *need, i
    int fragdepth = (strstr(pBuffer, "gl_FragDepth"))?1:0;
    const char* GLESUseFragDepth = "#extension GL_EXT_frag_depth : enable\n";
    const char* GLESFakeFragDepth = "mediump float fakeFragDepth = 0.0;\n";
+-  if (fragdepth) {
 +  // Amethyst: an ES3 header (300 es and up) declares gl_FragDepth in core and does not know the
 +  // GL_EXT_frag_depth spelling, so the extension line must not be added to those headers.
 +  int es3header = (versionHeader >= 2);
-   if (fragdepth) {
++  if (fragdepth && !es3header) {
      /* If #extension is used, it should be placed before the second line of the header. */
--    if(hardext.fragdepth)
-+    if(es3header)
-+      ; /* gl_FragDepth is core here, nothing to declare */
-+    else if(hardext.fragdepth)
+     if(hardext.fragdepth)
        Tmp = InplaceInsert(GetLine(Tmp, 1), GLESUseFragDepth, Tmp, &tmpsize);
-     else
-       Tmp = InplaceInsert(GetLine(Tmp, headline-1), GLESFakeFragDepth, Tmp, &tmpsize);
-@@ -678,7 +683,11 @@ char* ConvertShader(const char* pEntry, int isVertex, shaderconv_need_t *need, i
+@@ -678,7 +681,11 @@ char* ConvertShader(const char* pEntry, int isVertex, shaderconv_need_t *need, i
      }
      newptr++;
    }
