@@ -70,21 +70,9 @@ int pojavInitOpenGL() {
 
     switch (kind) {
         case AME_RENDERER_GL4ES:
-            // gl4es otherwise hands ANGLE client-side vertex arrays, which ANGLE copies on the CPU and
-            // segfaults inside (rx::CopyNativeVertexData) on some 1.12.2 draws. Mode 2 converts the
-            // glLockArrays form as well, so no client array reaches ANGLE. Exported before the renderer
-            // dylib is preloaded below, because gl4es reads its options when it initialises.
-            setenv("LIBGL_USEVBO", "2", 1);
-            // gl4es loses the client's buffer binding before some draws, so the offset the game passes
-            // for an indexed draw reaches ANGLE as a client pointer and ANGLE copies from null. This
-            // knob makes gl4es rebind buffers before each use.
-            setenv("LIBGL_BUFFER_FORCE_BIND", "1", 1);
-            // gl4es keeps stale binding state in its VAO cache: the client deletes a buffer, the driver
-            // unbinds it, gl4es still believes it is bound and skips the rebind, and the draw reaches
-            // ANGLE with the game's offset as a client pointer. Turning the VAO cache off is the last
-            // knob that touches that state.
-            setenv("LIBGL_NOVAOCACHE", "1", 1);
-            NSLog(@"[JavaLauncher] gl4es VBO mode 2, forced buffer rebinds and no VAO cache exported before renderer load");
+            // Amethyst variant B: gl4es itself is built from source with the attribute resend and the
+            // buffer keep-alive patches, and no gl4es environment overrides are set.
+            NSLog(@"[JavaLauncher] gl4es variant B: patched gl4es (attribute resend + buffer keep-alive), no env overrides");
             set_gl_bridge_tbl();
             break;
         case AME_RENDERER_ANGLE:

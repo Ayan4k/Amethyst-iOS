@@ -1,0 +1,44 @@
+diff --git a/src/gl/buffers.c b/src/gl/buffers.c
+index f4a0e16..5ceb497 100644
+--- a/src/gl/buffers.c
++++ b/src/gl/buffers.c
+@@ -337,9 +337,20 @@ void gl4es_glDeleteBuffers(GLsizei n, const GLuint * buffers) {
+                 if (k != kh_end(list)) {
+                     buff = kh_value(list, k);
+                     if(buff->real_buffer) {
+-                        rebind_real_buff_arrays(buff->real_buffer, 0);  // unbind
+-                        LOAD_GLES(glDeleteBuffers);
+-                        gles_glDeleteBuffers(1, &buff->real_buffer);
++                        // Amethyst: keep the driver buffer alive while a vertex attrib still points at
++                        // it. Deleting it makes the driver unbind it from the VAO, the attribute turns
++                        // into a null client array, and the next draw copies from address zero.
++                        int referenced = 0;
++                        for (int j = 0; j < hardext.maxvattrib; j++)
++                            if (glstate->vao->vertexattrib[j].real_buffer == buff->real_buffer) {
++                                referenced = 1;
++                                break;
++                            }
++                        if (!referenced) {
++                            rebind_real_buff_arrays(buff->real_buffer, 0);  // unbind
++                            LOAD_GLES(glDeleteBuffers);
++                            gles_glDeleteBuffers(1, &buff->real_buffer);
++                        }
+                     }
+                     if (glstate->vao->vertex == buff)
+                         glstate->vao->vertex = NULL;
+diff --git a/src/gl/fpe.c b/src/gl/fpe.c
+index e674d88..6e1d6d0 100755
+--- a/src/gl/fpe.c
++++ b/src/gl/fpe.c
+@@ -1404,7 +1404,10 @@ void realize_glenv(int ispoint, int first, int count, GLenum type, const void* i
+     {
+         vertexattrib_t *v = &glstate->gleshard->vertexattrib[i];
+         vertexattrib_t *w = &glstate->vao->vertexattrib[i];
+-        int dirty = 0;
++        // Amethyst: always resend the pointer. The cached copy goes stale whenever the driver drops a
++        // binding gl4es still believes in (deleting a buffer unbinds it in ANGLE), and the draw then
++        // reaches the driver with a zero client pointer and dies in its vertex copy.
++        int dirty = 1;
+         // enable / disable Array if needed
+         if(v->enabled != w->enabled || (v->enabled && w->divisor)) {
+             dirty = 1;

@@ -552,6 +552,7 @@ endif
 		$(call METHOD_MACHO,$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app,$(call METHOD_CHANGE_PLAT,$(PLATFORM),$$file)); \
 		$(call METHOD_MACHO,$(OUTPUTDIR)/java_runtimes,$(call METHOD_CHANGE_PLAT,$(PLATFORM),$$file)); \
 	fi
+	python3 $(SOURCEDIR)/scripts/check-bundle-deps.py '$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app' || exit 1
 	echo '[Amethyst v$(VERSION)] payload - end'
 
 deploy:

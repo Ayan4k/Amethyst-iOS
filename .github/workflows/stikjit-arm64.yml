@@ -134,11 +134,55 @@ jobs:
           echo "installed:"
           xcrun nm -gU Natives/resources/Frameworks/lwjgl34/libshaderc.dylib | grep -E 'spvSoftwareVersionString|spvContextCreate|shaderc_compile_into_spv'
 
+      - name: Build patched gl4es
+        run: |
+          set -euo pipefail
+          export PATH="$RUNNER_TEMP/tools/bin:/usr/local/bin:$PATH"
+          rm -rf "$RUNNER_TEMP/gl4es"
+          git clone -q https://github.com/PojavLauncherTeam/gl4es-114-extra "$RUNNER_TEMP/gl4es"
+          cd "$RUNNER_TEMP/gl4es"
+          git checkout -q 144d0dc79855b392e5256dd15fb2dbdedb17141a
+          git apply "$GITHUB_WORKSPACE/scripts/gl4es-patches/active.patch"
+          # Darwin has no __attribute__((alias)), so attributes.h turns every plain gl* entry point
+          # into a one-instruction tail branch to its gl4es_ implementation.
+          git apply "$GITHUB_WORKSPACE/scripts/gl4es-patches/apple-aliases.patch"
+          curl -fsSL --retry 3 -o ios.toolchain.cmake https://raw.githubusercontent.com/leetal/ios-cmake/master/ios.toolchain.cmake
+          cmake -B build -DCMAKE_TOOLCHAIN_FILE=ios.toolchain.cmake -DDEFAULT_ES=2 \
+            -DNOX11=ON -DNOEGL=OFF -DSTATICLIB=OFF -DPLATFORM=OS64 \
+            -DCMAKE_C_FLAGS="-Wno-error=implicit-function-declaration -Wno-int-conversion"
+          cmake --build build --config RelWithDebInfo --target GL -j "$(sysctl -n hw.ncpu)"
+          ls -l lib/libGL.dylib
+          file lib/libGL.dylib
+          git -C "$GITHUB_WORKSPACE" show HEAD:Natives/resources/Frameworks/libgl4es_114.dylib > /tmp/gl4es-shipped.dylib
+          xcrun nm -gU /tmp/gl4es-shipped.dylib | awk '{print $NF}' | sed 's/^_//' | sort -u > /tmp/sym-shipped.txt
+          xcrun nm -gU lib/libGL.dylib | awk '{print $NF}' | sed 's/^_//' | sort -u > /tmp/sym-new.txt
+          echo "symbols: shipped $(wc -l < /tmp/sym-shipped.txt | tr -d ' '), new $(wc -l < /tmp/sym-new.txt | tr -d ' ')"
+          # the entry points the app and LWJGL resolve by name from this dylib
+          for sym in glDrawElements glDrawArrays glBindVertexArray glVertexAttribPointer glGetIntegerv glBindBuffer glBufferData glEnableVertexAttribArray egl GetHardwareExtensions gl4es_GetProcAddress; do
+            grep -qx "$sym" /tmp/sym-new.txt || { echo "patched gl4es does not export $sym"; exit 1; }
+          done
+          echo "all required entry points exported"
+          # Prove the plain names really are one-instruction tail branches, not prologue-wrapped stubs.
+          xcrun otool -tV lib/libGL.dylib > /tmp/dis.txt
+          awk '/^_glDrawElements:/{f=1;next} f{print; if(++c==2) exit}' /tmp/dis.txt > /tmp/tramp.txt
+          cat /tmp/tramp.txt
+          head -1 /tmp/tramp.txt | grep -q '_gl4es_glDrawElements' || { echo "glDrawElements is not a branch to gl4es_glDrawElements"; exit 1; }
+          head -1 /tmp/tramp.txt | grep -qE '^[0-9a-f]+[[:space:]]+b[[:space:]]' || { echo "glDrawElements trampoline is not a plain branch"; exit 1; }
+          echo "glDrawElements trampoline verified"
+          cp lib/libGL.dylib "$GITHUB_WORKSPACE/Natives/resources/Frameworks/libgl4es_114.dylib"
+          ldid -S "$GITHUB_WORKSPACE/Natives/resources/Frameworks/libgl4es_114.dylib" || true
+          xcrun nm -gU "$GITHUB_WORKSPACE/Natives/resources/Frameworks/libgl4es_114.dylib" > /tmp/sym-installed.txt
+          grep -q gl4es_glDrawElements /tmp/sym-installed.txt
+          echo "installed patched gl4es"
+
       - name: Build packages
         run: |
           export PATH="$RUNNER_TEMP/tools/bin:/usr/local/bin:$PATH"
-          make -j$(sysctl -n hw.ncpu) BOOTJDK="$BOOTJDK" dsym package PLATFORM=2
-          make -j$(sysctl -n hw.ncpu) BOOTJDK="$BOOTJDK" dsym package PLATFORM=2 TROLLSTORE_JIT_ENT=1
+          variant="$(cat scripts/gl4es-patches/variant.txt 2>/dev/null | tr -d '[:space:]' || true)"
+          if [ -n "$variant" ]; then app_version="1.2.0-$variant"; else app_version="1.2.0"; fi
+          echo "building version $app_version"
+          make -j$(sysctl -n hw.ncpu) BOOTJDK="$BOOTJDK" VERSION="$app_version" dsym package PLATFORM=2
+          make -j$(sysctl -n hw.ncpu) BOOTJDK="$BOOTJDK" VERSION="$app_version" dsym package PLATFORM=2 TROLLSTORE_JIT_ENT=1
 
       - name: Verify packaged app and JIT helper
         run: python3 scripts/verify-ci-packages.py ios || true
