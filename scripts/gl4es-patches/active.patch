@@ -1,8 +1,38 @@
 diff --git a/src/gl/buffers.c b/src/gl/buffers.c
-index f4a0e16..b7f2b84 100644
+index f4a0e16..642f7cd 100644
 --- a/src/gl/buffers.c
 +++ b/src/gl/buffers.c
-@@ -337,9 +337,20 @@ void gl4es_glDeleteBuffers(GLsizei n, const GLuint * buffers) {
+@@ -159,6 +159,14 @@ void gl4es_glBindBuffer(GLenum target, GLuint buffer) {
+             buff->type = target;    //TODO: check if old binding?
+         }
+         bind_buffer(target, buff);
++        if (target==GL_ARRAY_BUFFER) {
++            static int amethyst_bind_log = 0;
++            if (amethyst_bind_log < 60) {
++                amethyst_bind_log++;
++                LogPrintf("Amethyst bind: glBindBuffer(ARRAY_BUFFER, %u) size=%d data=%p vao=%p\n",
++                          buffer, (int)buff->size, buff->data, (void*)glstate->vao);
++            }
++        }
+     }
+     noerrorShim();
+ }
+@@ -212,6 +220,14 @@ void gl4es_glBufferData(GLenum target, GLsizeiptr size, const GLvoid * data, GLe
+     buff->size = size;
+     buff->usage = usage;
+     DBG(printf("\t buff->data = %p (size=%d)\n", buff->data, size);)
++    if (target==GL_ARRAY_BUFFER) {
++        static int amethyst_data_log = 0;
++        if (amethyst_data_log < 20) {
++            amethyst_data_log++;
++            LogPrintf("Amethyst data: glBufferData(ARRAY_BUFFER, %d, %s) buffer=%u data=%p\n",
++                      (int)size, data?"client":"null", buff->buffer, buff->data);
++        }
++    }
+     buff->access = GL_READ_WRITE;
+     if (data)
+         memcpy(buff->data, data, size);
+@@ -337,9 +353,20 @@ void gl4es_glDeleteBuffers(GLsizei n, const GLuint * buffers) {
                  if (k != kh_end(list)) {
                      buff = kh_value(list, k);
                      if(buff->real_buffer) {
@@ -26,15 +56,15 @@ index f4a0e16..b7f2b84 100644
                      }
                      if (glstate->vao->vertex == buff)
                          glstate->vao->vertex = NULL;
-@@ -444,12 +455,26 @@ void *gl4es_glMapBuffer(GLenum target, GLenum access) {
+@@ -444,12 +471,26 @@ void *gl4es_glMapBuffer(GLenum target, GLenum access) {
  
  	glbuffer_t *buff = getbuffer_buffer(target);
  	if (buff==NULL) {
-+        LOGE("Amethyst map: glMapBuffer target=0x%04X, no buffer bound\n", target);
++        LogPrintf("Amethyst map: glMapBuffer target=0x%04X, no buffer bound\n", target);
          errorShim(GL_INVALID_VALUE);
  		return NULL;
      }
-+    LOGE("Amethyst map: glMapBuffer target=0x%04X buffer=%u size=%d mapped=%d data=%p\n",
++    LogPrintf("Amethyst map: glMapBuffer target=0x%04X buffer=%u size=%d mapped=%d data=%p\n",
 +         target, buff->buffer, (int)buff->size, buff->mapped, buff->data);
 +    // Amethyst: mapping is emulated with a CPU shadow copy, so a tracked buffer can always be
 +    // mapped. Allocate the shadow on demand, and if the app maps again without unmapping, hand
@@ -48,23 +78,23 @@ index f4a0e16..b7f2b84 100644
      if(buff->mapped) {
 -        errorShim(GL_INVALID_OPERATION);
 -        return NULL;
-+        LOGE("Amethyst: glMapBuffer on already mapped buffer %u, reusing the existing mapping\n", buff->buffer);
++        LogPrintf("Amethyst: glMapBuffer on already mapped buffer %u, reusing the existing mapping\n", buff->buffer);
 +        buff->access = access;
 +        noerrorShim();
 +        return buff->data;
      }
  	buff->access = access;	// not used
  	buff->mapped = 1;
-@@ -617,12 +642,29 @@ void* gl4es_glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length,
+@@ -617,12 +658,29 @@ void* gl4es_glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length,
  
  	glbuffer_t *buff = getbuffer_buffer(target);
  	if (buff==NULL) {
-+        LOGE("Amethyst map: glMapBufferRange target=0x%04X offset=%ld length=%ld, no buffer bound\n",
++        LogPrintf("Amethyst map: glMapBufferRange target=0x%04X offset=%ld length=%ld, no buffer bound\n",
 +             target, (long)offset, (long)length);
          errorShim(GL_INVALID_VALUE);
  		return NULL;		// Should generate an error!
      }
-+    LOGE("Amethyst map: glMapBufferRange target=0x%04X buffer=%u size=%d offset=%ld length=%ld mapped=%d data=%p\n",
++    LogPrintf("Amethyst map: glMapBufferRange target=0x%04X buffer=%u size=%d offset=%ld length=%ld mapped=%d data=%p\n",
 +         target, buff->buffer, (int)buff->size, (long)offset, (long)length, buff->mapped, buff->data);
 +    // Amethyst: same as glMapBuffer, the shadow is a CPU copy so it can always be handed out. A
 +    // zero length range still needs a non-null pointer, otherwise the caller sees a failed map.
@@ -80,7 +110,7 @@ index f4a0e16..b7f2b84 100644
      if(buff->mapped) {
 -        errorShim(GL_INVALID_OPERATION);
 -        return NULL;
-+        LOGE("Amethyst: glMapBufferRange on already mapped buffer %u, reusing the existing mapping\n", buff->buffer);
++        LogPrintf("Amethyst: glMapBufferRange on already mapped buffer %u, reusing the existing mapping\n", buff->buffer);
 +        buff->access = access;
 +        noerrorShim();
 +        return (void*)((uintptr_t)buff->data + offset);
