@@ -45,7 +45,13 @@ public final class DhCompat {
     }
 
     /** Coremod jar dropped into mods/ while the compat is needed. */
-    static final String COREMOD_JAR_NAME = "amethyst-dh-compat.jar";
+    static final String COREMOD_JAR_NAME = "Essential-DistantHorizons-Compatibility-Layer.jar";
+
+    /** Names used before the rename; removed so only one copy ever exists. */
+    private static final String[] LEGACY_COREMOD_JAR_NAMES = {
+        "amethyst-dh-compat.jar",
+        "Essential-DistantHorizons-Compat.jar",
+    };
 
     /**
      * Scans the mods folder, seeds DH's config, and installs or removes
@@ -76,6 +82,7 @@ public final class DhCompat {
         if (distantHorizons) {
             seedConfig(gameDir);
         }
+        removeLegacyCoremodJar(gameDir);
         boolean inject = essential && distantHorizons && mixinBooter;
         if (inject) {
             boolean installed = installCoremodJar(gameDir);
@@ -90,7 +97,7 @@ public final class DhCompat {
     }
 
     /**
-     * Writes mods/amethyst-dh-compat.jar containing only
+     * Writes mods/Essential-DistantHorizons-Compatibility-Layer.jar containing only
      * DhConnectorCorePlugin (shipped in launcher.jar as a .classdata
      * resource so no launcher classloader defines it) plus a manifest
      * declaring it as an FML coremod. Rewritten every launch so it
@@ -116,6 +123,8 @@ public final class DhCompat {
             attrs.putValue("FMLCorePlugin", "net.kdt.pojavlaunch.DhConnectorCorePlugin");
             File mods = new File(gameDir, "mods");
             mods.mkdirs();
+            // A disabled copy would duplicate the coremod if re-enabled.
+            new File(mods, COREMOD_JAR_NAME + ".disabled").delete();
             File jar = new File(mods, COREMOD_JAR_NAME);
             try (JarOutputStream out = new JarOutputStream(
                     new FileOutputStream(jar), manifest)) {
@@ -131,12 +140,33 @@ public final class DhCompat {
         }
     }
 
+    /** Removes the pre-rename coremod jar so it never duplicates the new one. */
+    private static void removeLegacyCoremodJar(File gameDir) {
+        try {
+            File mods = new File(gameDir, "mods");
+            for (String legacy : LEGACY_COREMOD_JAR_NAMES) {
+                for (String name : new String[] {legacy, legacy + ".disabled"}) {
+                    File jar = new File(mods, name);
+                    if (jar.isFile() && jar.delete()) {
+                        log("[Amethyst] DH compat: removed legacy mods/" + name
+                            + " (replaced by mods/" + COREMOD_JAR_NAME + ")");
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            log("[Amethyst] DH compat: legacy coremod removal failed (continuing): " + t);
+        }
+    }
+
     /** Removes our coremod jar when the compat is not needed. */
     private static void removeCoremodJar(File gameDir) {
         try {
-            File jar = new File(new File(gameDir, "mods"), COREMOD_JAR_NAME);
-            if (jar.isFile() && jar.delete()) {
-                log("[Amethyst] DH compat: removed stale mods/" + COREMOD_JAR_NAME);
+            File mods = new File(gameDir, "mods");
+            for (String name : new String[] {COREMOD_JAR_NAME, COREMOD_JAR_NAME + ".disabled"}) {
+                File jar = new File(mods, name);
+                if (jar.isFile() && jar.delete()) {
+                    log("[Amethyst] DH compat: removed stale mods/" + name);
+                }
             }
         } catch (Throwable t) {
             log("[Amethyst] DH compat: coremod removal failed (continuing): " + t);
