@@ -2,7 +2,9 @@
 
 <img src="Natives/Assets.xcassets/AppIcon-Light.appiconset/1024x1024.png" width="112" height="112" alt="Amethyst">
 
-# Amethyst Setup — for new users
+# Amethyst Setup
+
+<sub>for new users</sub>
 
 [![Latest release](https://img.shields.io/github/v/release/Ayan4k/Amethyst-iOS?style=for-the-badge&color=8b5cf6)](https://github.com/Ayan4k/Amethyst-iOS/releases)
 ![iOS](https://img.shields.io/badge/iOS-supported-black?style=for-the-badge&logo=apple)
