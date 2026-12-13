@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="Natives/Assets.xcassets/AppIcon-Dark.appiconset/AppIcon-Dark_1024x1024.png" width="112" height="112" alt="Amethyst">
+<img src="Natives/Assets.xcassets/AppIcon-Light.appiconset/1024x1024.png" width="112" height="112" alt="Amethyst">
 
 # Amethyst Setup — for new users
 
