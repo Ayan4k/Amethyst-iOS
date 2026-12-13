@@ -7,9 +7,11 @@
 //  Memory Limit capability on the user's own App ID. Built by
 //  scripts/build-sidesign-bridge.sh into MemoryLimitBridge.framework.
 //
-//  SideSign and AnisetteKit are pinned to exact revisions (the same ones
-//  iRAM-Plus ships) so CI builds are reproducible; bump them deliberately,
-//  not implicitly.
+//  SideSign is pinned to an exact revision so CI builds are reproducible;
+//  bump it deliberately, not implicitly. AnisetteKit must stay on branch
+//  "main": SideSign itself requires it that way, and SwiftPM rejects the
+//  same package being required by two different revision-based
+//  requirements (build 62 failed exactly that way when we pinned it).
 //
 
 import PackageDescription
@@ -33,7 +35,7 @@ let package = Package(
         ),
         .package(
             url: "https://github.com/mahee96/AnisetteKit.git",
-            revision: "db8b41022697b6c19be8a5f01a1ce834145a2a26"
+            branch: "main"
         )
     ],
     targets: [
