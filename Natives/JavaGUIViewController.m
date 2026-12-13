@@ -5,6 +5,7 @@
 #import "LauncherPreferences.h"
 #import "PLLogOutputView.h"
 #import "TrackedTextField.h"
+#import "VirtualMouseCursor.h"
 #import "UnzipKit.h"
 #import "ios_uikit_bridge.h"
 #include "glfw_keycodes.h"
@@ -144,10 +145,11 @@ void AWTInputBridge_sendKey(int keycode) {
     [self addSubview:surfaceView];
     self.delegate = (id)self;
 
-    self.virtualMouseFrame = CGRectMake(frame.size.width / 2, frame.size.height / 2, 18, 27);
+    CGSize cursorSize = [VirtualMouseCursor currentCursorSize];
+    self.virtualMouseFrame = CGRectMake(frame.size.width / 2, frame.size.height / 2, cursorSize.width, cursorSize.height);
     self.mousePointerView = [[UIImageView alloc] initWithFrame:self.virtualMouseFrame];
     self.mousePointerView.hidden = !virtualMouseEnabled;
-    self.mousePointerView.image = [UIImage imageNamed:@"MousePointer"];
+    [VirtualMouseCursor applyCurrentCursorToImageView:self.mousePointerView];
     [surfaceView addSubview:self.mousePointerView];
 
     return self;
@@ -518,7 +520,7 @@ dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         self.ctrlView.frame = UIEdgeInsetsInsetRect(self.view.frame, self.view.safeAreaInsets);
         [self.ctrlView.subviews makeObjectsPerformSelector:@selector(update)];
     } completion:^(id<UIViewControllerTransitionCoordinatorContext>  _Nonnull context) {
-        self.surfaceScrollView.virtualMouseFrame = self.surfaceScrollView.mousePointerView.frame;
+        self.surfaceScrollView.virtualMouseFrame = CGRectMake(self.surfaceScrollView.mousePointerView.center.x - self.surfaceScrollView.mousePointerView.bounds.size.width / 2, self.surfaceScrollView.mousePointerView.center.y - self.surfaceScrollView.mousePointerView.bounds.size.height / 2, self.surfaceScrollView.mousePointerView.bounds.size.width, self.surfaceScrollView.mousePointerView.bounds.size.height);
     }];
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
 }

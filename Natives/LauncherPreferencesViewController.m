@@ -7,6 +7,7 @@
 #import "LauncherPreferences.h"
 #import "LauncherPreferencesViewController.h"
 #import "LauncherPrefContCfgViewController.h"
+#import "LauncherPrefMouseCursorViewController.h"
 #import "LauncherPrefManageJREViewController.h"
 #import "UIKit+hook.h"
 
@@ -28,7 +29,7 @@
 }
 
 - (NSString *)imageName {
-    return @"MenuSettings";
+    return @"gearshape";
 }
 
 - (void)viewDidLoad
@@ -327,6 +328,13 @@
                 @"hasDetail": @YES,
                 @"icon": @"cursorarrow.rays",
                 @"type": self.typeSwitch
+            },
+            @{@"key": @"mouse_cursor",
+                @"hasDetail": @YES,
+                @"icon": @"cursorarrow",
+                @"type": self.typeChildPane,
+                @"canDismissWithSwipe": @YES,
+                @"class": LauncherPrefMouseCursorViewController.class
             },
             @{@"key": @"gyroscope_enable",
                 @"hasDetail": @YES,

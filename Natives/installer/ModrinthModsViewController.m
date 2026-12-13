@@ -507,7 +507,7 @@ static NSString *MRCategorySymbol(NSString *category) {
     if (self) { self.title = localize([@"content.title." stringByAppendingString:self.contentType], nil); self.provider = @"modrinth"; }
     return self;
 }
-- (NSString *)imageName { return @"magnifyingglass"; }
+- (NSString *)imageName { return @"puzzlepiece.extension"; }
 - (NSString *)contentType { return @"mod"; }
 
 - (void)viewDidLoad {
@@ -1010,7 +1010,7 @@ static NSString *MRCategorySymbol(NSString *category) {
 
 @implementation LauncherResourcePacksViewController
 - (NSString *)contentType { return @"resourcepack"; }
-- (NSString *)imageName { return @"photo.on.rectangle.angled"; }
+- (NSString *)imageName { return @"paintpalette"; }
 @end
 @implementation LauncherShaderPacksViewController
 - (NSString *)contentType { return @"shader"; }

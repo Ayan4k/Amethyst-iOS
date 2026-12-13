@@ -169,6 +169,7 @@ add_executable(AngelAuraAmethyst
   LauncherPrefContCfgViewController.m
   LauncherPrefGameDirViewController.m
   LauncherPrefManageJREViewController.m
+  LauncherPrefMouseCursorViewController.m
   LauncherPrefJITViewController.m
   LauncherPrefMemoryLimitViewController.m
   LauncherSetupViewController.m
@@ -193,6 +194,7 @@ add_executable(AngelAuraAmethyst
   SurfaceViewController+LogView.m
   SurfaceViewController+Navigation.m
   TrackedTextField.m
+  VirtualMouseCursor.m
   egl_bridge.m
   ZinkConfig.m
   input_bridge_v3.m

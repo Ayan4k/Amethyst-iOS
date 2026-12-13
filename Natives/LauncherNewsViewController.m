@@ -18,7 +18,7 @@ UIEdgeInsets insets;
 }
 
 - (NSString *)imageName {
-    return @"MenuNews";
+    return @"newspaper";
 }
 
 - (void)viewDidLoad

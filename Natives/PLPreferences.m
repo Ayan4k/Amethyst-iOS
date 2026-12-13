@@ -48,6 +48,8 @@
             @"press_duration": @(400),
             @"button_scale": @(100),
             @"mouse_scale": @(100),
+            @"mouse_cursor": @"arrow",
+            @"mouse_cursor_color": @"white",
             @"mouse_speed": @(100),
             @"virtmouse_enable": @NO,
             @"gyroscope_enable": @NO,
