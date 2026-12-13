@@ -54,9 +54,11 @@ public final class Tools {
 
     public static void launchMinecraft(MinecraftAccount profile, final JMinecraftVersionList.Version versionInfo) throws Throwable {
         String[] launchArgs = getMinecraftArgs(profile, versionInfo);
-        boolean dhTweakerRequested = false;
         try {
-            dhTweakerRequested = DhCompat.prepare(new File(Tools.DIR_GAME_PROFILE));
+            // Installs/removes the DH connector coremod jar in mods/ and
+            // seeds DH's config; see DhCompat. A coremod is used because
+            // Essential's relaunch drops injected --tweakClass tweakers.
+            DhCompat.prepare(new File(Tools.DIR_GAME_PROFILE));
         } catch (Throwable t) {
             log("[Amethyst] DH compat preparation failed (continuing): " + t);
         }
@@ -74,47 +76,6 @@ public final class Tools {
         for (String s : launchClassPath.split(":")) {
             if (!s.isEmpty()) {
                 loader.addURL(new File(s).toURI().toURL());
-            }
-        }
-
-        if (dhTweakerRequested) {
-            // DhConnectorTweaker must NOT be defined by the AppClassLoader:
-            // launcher.jar is on the initial classpath, so parent-first
-            // delegation would define it there, and that loader cannot see
-            // net.minecraft.launchwrapper.ITweaker. Adding the launchwrapper
-            // jar to the AppClassLoader (previous attempt) then defined
-            // Launch itself in App, whose signatures reference jopt-simple
-            // and friends that App also cannot see -> crash before launch.
-            // Instead the tweaker ships as a .classdata resource, is
-            // extracted to a temp dir added only to the Pojav loader (which
-            // already has the whole launch classpath, launchwrapper
-            // included), and preflight-loaded through that loader. Launch
-            // and ITweaker stay defined by Pojav as before. Any failure
-            // launches without the tweaker.
-            try {
-                InputStream in = Tools.class.getResourceAsStream(
-                    "/net/kdt/pojavlaunch/DhConnectorTweaker.classdata");
-                if (in == null) {
-                    throw new IllegalStateException("tweaker resource missing from launcher.jar");
-                }
-                File tweakerDir = new File(System.getProperty("java.io.tmpdir"), "amethyst-dh-tweaker");
-                File tweakerClass = new File(tweakerDir, "net/kdt/pojavlaunch/DhConnectorTweaker.class");
-                tweakerClass.getParentFile().mkdirs();
-                try (InputStream src = in; OutputStream dst = new FileOutputStream(tweakerClass)) {
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = src.read(buf)) > 0) dst.write(buf, 0, n);
-                }
-                loader.addURL(tweakerDir.toURI().toURL());
-                Class.forName("net.kdt.pojavlaunch.DhConnectorTweaker", false, loader);
-                String[] withTweaker = new String[launchArgs.length + 2];
-                System.arraycopy(launchArgs, 0, withTweaker, 0, launchArgs.length);
-                withTweaker[launchArgs.length] = "--tweakClass";
-                withTweaker[launchArgs.length + 1] = "net.kdt.pojavlaunch.DhConnectorTweaker";
-                launchArgs = withTweaker;
-                log("[Amethyst] DH compat: connector tweaker loadable, injected");
-            } catch (Throwable t) {
-                log("[Amethyst] DH compat: connector tweaker not loadable, launching without it: " + t);
             }
         }
 

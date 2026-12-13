@@ -1,10 +1,17 @@
 package net.kdt.pojavlaunch;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.util.List;
 import java.util.Locale;
+import java.util.jar.Attributes;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
 
 /**
  * Distant Horizons compatibility for Amethyst.
@@ -13,8 +20,13 @@ import java.util.Locale;
  * Mixin service never becomes active and Distant Horizons' MixinConnector
  * (declared in its jar manifest) is never discovered: DH loads but its
  * mixins never register. When Essential + Distant Horizons + MixinBooter
- * are all present we inject DhConnectorTweaker, which calls the connector
- * itself. Separately, DH's generic object renderer crashes on this
+ * are all present we drop a tiny coremod jar (DhConnectorCorePlugin)
+ * into the mods folder, which calls the connector itself. A coremod is
+ * used because the earlier --tweakClass tweaker ran in the first launch
+ * only: Essential's relaunch rebuilds the tweak-class list without ours,
+ * discarding the registration, while coremods are re-discovered from
+ * the mods folder and run in the relaunched environment. Separately,
+ * DH's generic object renderer crashes on this
  * platform (it detects macOS, leaves the renderer unprepared, then throws
  * an NPE and disables itself), so generic rendering is forced off in
  * DH's config before launch whenever DH is present.
@@ -32,7 +44,15 @@ public final class DhCompat {
         return n.endsWith(".jar") && !n.endsWith(".jar.disabled");
     }
 
-    /** Returns true if the DH connector tweaker should be injected. */
+    /** Coremod jar dropped into mods/ while the compat is needed. */
+    static final String COREMOD_JAR_NAME = "amethyst-dh-compat.jar";
+
+    /**
+     * Scans the mods folder, seeds DH's config, and installs or removes
+     * the DH connector coremod jar. Returns true when the coremod jar
+     * is in place. Failures are logged and never block launch; without
+     * the jar DH simply stays inert with Essential, as before.
+     */
     public static boolean prepare(File gameDir) {
         boolean essential = false, distantHorizons = false, mixinBooter = false;
         try {
@@ -57,8 +77,70 @@ public final class DhCompat {
             seedConfig(gameDir);
         }
         boolean inject = essential && distantHorizons && mixinBooter;
-        log("[Amethyst] DH compat: connector tweaker " + (inject ? "will be injected" : "not needed"));
-        return inject;
+        if (inject) {
+            boolean installed = installCoremodJar(gameDir);
+            log("[Amethyst] DH compat: connector coremod "
+                + (installed ? "installed as mods/" + COREMOD_JAR_NAME
+                             : "could not be installed, launching without it"));
+            return installed;
+        }
+        removeCoremodJar(gameDir);
+        log("[Amethyst] DH compat: connector coremod not needed");
+        return false;
+    }
+
+    /**
+     * Writes mods/amethyst-dh-compat.jar containing only
+     * DhConnectorCorePlugin (shipped in launcher.jar as a .classdata
+     * resource so no launcher classloader defines it) plus a manifest
+     * declaring it as an FML coremod. Rewritten every launch so it
+     * always matches the installed launcher build.
+     */
+    private static boolean installCoremodJar(File gameDir) {
+        try {
+            InputStream in = DhCompat.class.getResourceAsStream(
+                "/net/kdt/pojavlaunch/DhConnectorCorePlugin.classdata");
+            if (in == null) {
+                log("[Amethyst] DH compat: coremod resource missing from launcher.jar");
+                return false;
+            }
+            ByteArrayOutputStream classBytes = new ByteArrayOutputStream();
+            try (InputStream src = in) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = src.read(buf)) > 0) classBytes.write(buf, 0, n);
+            }
+            Manifest manifest = new Manifest();
+            Attributes attrs = manifest.getMainAttributes();
+            attrs.put(Attributes.Name.MANIFEST_VERSION, "1.0");
+            attrs.putValue("FMLCorePlugin", "net.kdt.pojavlaunch.DhConnectorCorePlugin");
+            File mods = new File(gameDir, "mods");
+            mods.mkdirs();
+            File jar = new File(mods, COREMOD_JAR_NAME);
+            try (JarOutputStream out = new JarOutputStream(
+                    new FileOutputStream(jar), manifest)) {
+                out.putNextEntry(new JarEntry(
+                    "net/kdt/pojavlaunch/DhConnectorCorePlugin.class"));
+                out.write(classBytes.toByteArray());
+                out.closeEntry();
+            }
+            return true;
+        } catch (Throwable t) {
+            log("[Amethyst] DH compat: coremod install failed (continuing): " + t);
+            return false;
+        }
+    }
+
+    /** Removes our coremod jar when the compat is not needed. */
+    private static void removeCoremodJar(File gameDir) {
+        try {
+            File jar = new File(new File(gameDir, "mods"), COREMOD_JAR_NAME);
+            if (jar.isFile() && jar.delete()) {
+                log("[Amethyst] DH compat: removed stale mods/" + COREMOD_JAR_NAME);
+            }
+        } catch (Throwable t) {
+            log("[Amethyst] DH compat: coremod removal failed (continuing): " + t);
+        }
     }
 
     /**

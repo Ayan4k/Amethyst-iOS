@@ -567,9 +567,19 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     // startup, because the download is async and only updates the cell;
     // after opening the picker the cache made it look correct. Setting it
     // here lets the async load land in the bar itself, on restart too.
+    // Pin the view to the original 40x40 and resize the downloaded icon
+    // to match the placeholder: profile icons are small (e.g. 16px), so
+    // setting the raw image rendered it tiny in the bar.
     UIImage *fallbackImage = [[UIImage imageNamed:@"DefaultProfile"] _imageWithSize:CGSizeMake(40, 40)];
     NSString *iconURL = PLProfiles.current.profiles.allValues[row][@"icon"];
-    [(UIImageView *)self.versionTextField.leftView setImageWithURL:[NSURL URLWithString:iconURL] placeholderImage:fallbackImage];
+    UIImageView *iconView = (UIImageView *)self.versionTextField.leftView;
+    iconView.frame = CGRectMake(0, 0, 40, 40);
+    iconView.contentMode = UIViewContentModeScaleAspectFit;
+    [iconView setImageWithURL:[NSURL URLWithString:iconURL]
+             placeholderImage:fallbackImage
+                      success:^(NSURLRequest *request, NSHTTPURLResponse *response, UIImage *image) {
+                          iconView.image = [image _imageWithSize:CGSizeMake(40, 40)];
+                      } failure:nil];
     self.versionTextField.text = [self pickerView:pickerView titleForRow:row forComponent:component];
     PLProfiles.current.selectedProfileName = self.versionTextField.text;
 }
