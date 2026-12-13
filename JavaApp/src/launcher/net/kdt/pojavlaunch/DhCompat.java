@@ -62,24 +62,30 @@ public final class DhCompat {
     }
 
     /**
-     * Force [client.advanced.graphics.genericRendering] enableRendering=false
-     * in config/DistantHorizons.toml, preserving everything else in the file.
+     * Force [client.advanced.graphics.genericRendering]
+     * enableGenericRendering=false in config/DistantHorizons.toml on every
+     * launch, preserving everything else. The real DH key is
+     * enableGenericRendering; an earlier build forced a non-existent
+     * enableRendering key instead, so a player re-enabling generic
+     * rendering in DH settings kept it on. Also drop that stray inserted
+     * enableRendering line from this section (it is not a DH key there).
      * Idempotent; failures are logged and never block launch.
      */
     private static void seedConfig(File gameDir) {
         try {
             File config = new File(new File(gameDir, "config"), "DistantHorizons.toml");
             String section = "[client.advanced.graphics.genericRendering]";
+            String keyLine = "\t\t\t\tenableGenericRendering = false";
             if (!config.isFile()) {
                 config.getParentFile().mkdirs();
-                String content = section + "\n\tenableRendering = false\n";
+                String content = section + "\n" + keyLine + "\n";
                 Files.write(config.toPath(), content.getBytes(Charset.forName("UTF-8")));
                 log("[Amethyst] DH compat: seeded " + config.getPath()
-                    + " with generic rendering disabled");
+                    + " with enableGenericRendering=false");
                 return;
             }
             List<String> lines = Files.readAllLines(config.toPath(), Charset.forName("UTF-8"));
-            boolean inSection = false, foundSection = false, changed = false;
+            boolean inSection = false, foundSection = false, foundKey = false, changed = false;
             for (int i = 0; i < lines.size(); i++) {
                 String trimmed = lines.get(i).trim();
                 if (trimmed.startsWith("[")) {
@@ -87,39 +93,42 @@ public final class DhCompat {
                     if (inSection) foundSection = true;
                     continue;
                 }
-                if (inSection && trimmed.startsWith("enableRendering")) {
-                    String replacement = "\tenableRendering = false";
-                    if (!lines.get(i).equals(replacement)) {
-                        lines.set(i, replacement);
+                if (!inSection) continue;
+                if (trimmed.startsWith("enableGenericRendering")) {
+                    foundKey = true;
+                    if (!trimmed.equals("enableGenericRendering = false")) {
+                        // Keep the file's own indentation.
+                        int indent = lines.get(i).length() - lines.get(i).trim().length();
+                        lines.set(i, lines.get(i).substring(0, indent)
+                            + "enableGenericRendering = false");
                         changed = true;
                     }
-                    inSection = false; // only the first key in the section
-                    foundSection = true;
-                    // mark handled by clearing section search below
-                    lines.set(i, replacement);
-                    writeIfChanged(config, lines, changed);
-                    log("[Amethyst] DH compat: generic rendering "
-                        + (changed ? "disabled in existing config" : "already disabled"));
-                    return;
+                } else if (trimmed.equals("enableRendering = false")) {
+                    // Stray key inserted by the earlier build; not a DH key
+                    // in this section. Remove it.
+                    lines.remove(i);
+                    i--;
+                    changed = true;
                 }
             }
-            if (!foundSection) {
-                lines.add("");
-                lines.add(section);
-                lines.add("\tenableRendering = false");
-                writeIfChanged(config, lines, true);
-                log("[Amethyst] DH compat: appended generic rendering section (disabled)");
-            } else {
-                // Section exists but has no enableRendering key: insert after its header.
-                for (int i = 0; i < lines.size(); i++) {
-                    if (lines.get(i).trim().equals(section)) {
-                        lines.add(i + 1, "\tenableRendering = false");
-                        break;
+            if (!foundKey) {
+                if (!foundSection) {
+                    lines.add("");
+                    lines.add(section);
+                    lines.add(keyLine);
+                } else {
+                    for (int i = 0; i < lines.size(); i++) {
+                        if (lines.get(i).trim().equals(section)) {
+                            lines.add(i + 1, keyLine);
+                            break;
+                        }
                     }
                 }
-                writeIfChanged(config, lines, true);
-                log("[Amethyst] DH compat: inserted enableRendering = false");
+                changed = true;
             }
+            writeIfChanged(config, lines, changed);
+            log("[Amethyst] DH compat: enableGenericRendering "
+                + (changed ? "forced false" : "already false"));
         } catch (Throwable t) {
             log("[Amethyst] DH compat: config seeding failed (continuing): " + t);
         }

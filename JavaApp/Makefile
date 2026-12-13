@@ -67,8 +67,10 @@ $(OUTPUTDIR)/launcher.jar: $(CLASSES) check_empty_classes
 	@echo "Compiling DH connector tweaker against LaunchWrapper stubs"
 	@mkdir -p $(OUTPUTDIR)/tweaker-classes
 	@$(BOOTJDK)/javac -cp tweaker-stubs -d $(OUTPUTDIR)/tweaker-classes tweaker/net/kdt/pojavlaunch/DhConnectorTweaker.java
-	@$(BOOTJDK)/jar -uf $@ -C $(OUTPUTDIR)/tweaker-classes net/kdt/pojavlaunch/DhConnectorTweaker.class
-	@$(BOOTJDK)/jar -tf $@ | grep -Fx 'net/kdt/pojavlaunch/DhConnectorTweaker.class'
+	@cp $(OUTPUTDIR)/tweaker-classes/net/kdt/pojavlaunch/DhConnectorTweaker.class $(OUTPUTDIR)/tweaker-classes/net/kdt/pojavlaunch/DhConnectorTweaker.classdata
+	@$(BOOTJDK)/jar -uf $@ -C $(OUTPUTDIR)/tweaker-classes net/kdt/pojavlaunch/DhConnectorTweaker.classdata
+	@$(BOOTJDK)/jar -tf $@ | grep -Fx 'net/kdt/pojavlaunch/DhConnectorTweaker.classdata'
+	@if $(BOOTJDK)/jar -tf $@ | grep -Fxq 'net/kdt/pojavlaunch/DhConnectorTweaker.class'; then echo "Tweaker must ship as .classdata, not .class (AppClassLoader must not define it)"; exit 1; fi
 	@if $(BOOTJDK)/jar -tf $@ | grep -q '^net/minecraft/launchwrapper/'; then echo "LaunchWrapper stubs must not ship in launcher.jar"; exit 1; fi
 
 # one fat jar per bundled version: its lwjgl jars plus our classes from src/lwjgl

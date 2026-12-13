@@ -78,32 +78,35 @@ public final class Tools {
         }
 
         if (dhTweakerRequested) {
-            // DhConnectorTweaker lives in launcher.jar, which is on the
-            // initial classpath, so LaunchWrapper's parent-first delegation
-            // defines it with the AppClassLoader. That loader cannot see
-            // net.minecraft.launchwrapper.ITweaker (the launchwrapper jar is
-            // only added to the Pojav/Launch loaders above), which crashed
-            // launch with NoClassDefFoundError. Add the launchwrapper jar to
-            // the AppClassLoader too: parent-first delegation then resolves
-            // ITweaker to that single copy for every loader. Preflight-load
-            // the tweaker here; if anything fails, launch without it rather
-            // than letting Launch die on an unloadable tweak class.
+            // DhConnectorTweaker must NOT be defined by the AppClassLoader:
+            // launcher.jar is on the initial classpath, so parent-first
+            // delegation would define it there, and that loader cannot see
+            // net.minecraft.launchwrapper.ITweaker. Adding the launchwrapper
+            // jar to the AppClassLoader (previous attempt) then defined
+            // Launch itself in App, whose signatures reference jopt-simple
+            // and friends that App also cannot see -> crash before launch.
+            // Instead the tweaker ships as a .classdata resource, is
+            // extracted to a temp dir added only to the Pojav loader (which
+            // already has the whole launch classpath, launchwrapper
+            // included), and preflight-loaded through that loader. Launch
+            // and ITweaker stay defined by Pojav as before. Any failure
+            // launches without the tweaker.
             try {
-                File launchwrapperJar = null;
-                for (String s : launchClassPath.split(":")) {
-                    if (s.toLowerCase().contains("launchwrapper") && new File(s).isFile()) {
-                        launchwrapperJar = new File(s);
-                        break;
-                    }
+                InputStream in = Tools.class.getResourceAsStream(
+                    "/net/kdt/pojavlaunch/DhConnectorTweaker.classdata");
+                if (in == null) {
+                    throw new IllegalStateException("tweaker resource missing from launcher.jar");
                 }
-                if (launchwrapperJar == null) {
-                    throw new IllegalStateException("launchwrapper jar not on launch classpath");
+                File tweakerDir = new File(System.getProperty("java.io.tmpdir"), "amethyst-dh-tweaker");
+                File tweakerClass = new File(tweakerDir, "net/kdt/pojavlaunch/DhConnectorTweaker.class");
+                tweakerClass.getParentFile().mkdirs();
+                try (InputStream src = in; OutputStream dst = new FileOutputStream(tweakerClass)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = src.read(buf)) > 0) dst.write(buf, 0, n);
                 }
-                ClassLoader appLoader = loader.getParent();
-                Method addURL = URLClassLoader.class.getDeclaredMethod("addURL", URL.class);
-                addURL.setAccessible(true);
-                addURL.invoke(appLoader, launchwrapperJar.toURI().toURL());
-                Class.forName("net.kdt.pojavlaunch.DhConnectorTweaker", false, appLoader);
+                loader.addURL(tweakerDir.toURI().toURL());
+                Class.forName("net.kdt.pojavlaunch.DhConnectorTweaker", false, loader);
                 String[] withTweaker = new String[launchArgs.length + 2];
                 System.arraycopy(launchArgs, 0, withTweaker, 0, launchArgs.length);
                 withTweaker[launchArgs.length] = "--tweakClass";

@@ -4,7 +4,14 @@
 #import <Security/Security.h>
 
 static NSString *CFString(id value) { return [value isKindOfClass:NSString.class] ? value : @""; }
-static NSString *CFKey(void) { return [CurseForgeAPI apiKey]; }
+// Bundled default key (publicly published, per owner) so CurseForge uses
+// the official API instead of the slow MCIM mirror out of the box. A
+// user-supplied key in Settings overrides it. Never log either key.
+static NSString *CFBundledKey(void) { return @"$2a$10$bL4bIL5pUWqfcO7KQtnMReakwtfHbNKh6v1uTpKlzhwoueEJQnPnm"; }
+static NSString *CFKey(void) {
+    NSString *user = [CurseForgeAPI apiKey];
+    return user.length ? user : CFBundledKey();
+}
 // JSON null arrives as NSNull, and NSNull answers no selector at all: -[NSNull boolValue]
 // is a crash, not a NO. Every scalar read from an API response goes through these.
 static BOOL CFBool(id value) {
@@ -26,7 +33,7 @@ static NSString *CFMirrorDownloadURL(NSString *value) {
     NSURLComponents *components = [NSURLComponents componentsWithString:value];
     NSString *host = components.host.lowercaseString;
     NSSet *cdnHosts = [NSSet setWithArray:@[@"edge.forgecdn.net", @"mediafilez.forgecdn.net", @"media.forgecdn.net"]];
-    if ([cdnHosts containsObject:host]) {
+    if (!CFKey().length && [cdnHosts containsObject:host]) {
         components.host = @"mod.mcimirror.top";
         return components.URL.absoluteString ?: value;
     }
@@ -59,7 +66,8 @@ static NSNumber *CFLoader(NSDictionary *filters) {
     return @{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
         (__bridge id)kSecAttrService: @"Amethyst.CurseForge", (__bridge id)kSecAttrAccount: @"api-key"};
 }
-// Optional. CurseForge is usable with no key at all; the key only buys speed.
+// The user-supplied key only (Settings UI); empty means the bundled
+// default key is used for transport.
 + (NSString *)apiKey {
     NSMutableDictionary *query = [self.keyQuery mutableCopy];
     query[(__bridge id)kSecReturnData] = @YES;
@@ -93,9 +101,8 @@ static NSNumber *CFLoader(NSDictionary *filters) {
     return YES;
 }
 - (instancetype)init {
-    // Keyless by default: the MCIM mirror needs no key from the user. A user-supplied
-    // key is optional and only switches the transport to CurseForge's own API, which
-    // answers in seconds where the mirror can take the better part of a minute.
+    // Official CurseForge API by default via the bundled key; the MCIM
+    // mirror remains only as a no-key fallback path.
     NSString *baseURL = CFKey().length
         ? @"https://api.curseforge.com/v1"
         : @"https://mod.mcimirror.top/curseforge/v1";
@@ -116,7 +123,7 @@ static NSNumber *CFLoader(NSDictionary *filters) {
     // List and detail requests are allowed to run until they answer: the keyless
     // mirror can take 20-60s and used to be cut off at 30s. Categories stay short
     // so a dead mirror still fails visibly instead of hanging.
-    self.requestTimeout = [endpoint hasPrefix:@"mods"] ? 600 : 20;
+    self.requestTimeout = [endpoint hasPrefix:@"mods"] ? 120 : 20;
     return [super getEndpoint:endpoint params:params];
 }
 - (id)postEndpoint:(NSString *)endpoint params:(NSDictionary *)params {

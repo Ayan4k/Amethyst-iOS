@@ -562,8 +562,14 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 #pragma mark - UIPickerView stuff
 - (void)pickerView:(PLPickerView *)pickerView didSelectRow:(NSInteger)row inComponent:(NSInteger)component {
     self.profileSelectedAt = row;
-    //((UIImageView *)self.versionTextField.leftView).image = [pickerView imageAtRow:row column:component];
-    ((UIImageView *)self.versionTextField.leftView).image = [pickerView imageAtRow:row column:component];
+    // Load the icon straight into the bottom bar's image view. Reading it
+    // back from a picker cell (imageAtRow) returns the placeholder at
+    // startup, because the download is async and only updates the cell;
+    // after opening the picker the cache made it look correct. Setting it
+    // here lets the async load land in the bar itself, on restart too.
+    UIImage *fallbackImage = [[UIImage imageNamed:@"DefaultProfile"] _imageWithSize:CGSizeMake(40, 40)];
+    NSString *iconURL = PLProfiles.current.profiles.allValues[row][@"icon"];
+    [(UIImageView *)self.versionTextField.leftView setImageWithURL:[NSURL URLWithString:iconURL] placeholderImage:fallbackImage];
     self.versionTextField.text = [self pickerView:pickerView titleForRow:row forComponent:component];
     PLProfiles.current.selectedProfileName = self.versionTextField.text;
 }
