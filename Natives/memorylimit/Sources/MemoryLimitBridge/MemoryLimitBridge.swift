@@ -34,8 +34,17 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
 
     @objc(shared) public static let shared = AMEMemoryLimitBridge()
 
-    // Remote anisette server, same default the SideStore ecosystem uses.
-    private let anisetteServerURL = URL(string: "https://new.ani.sidestore.io")!
+    // Remote anisette servers, in the order sign-in tries them.
+    // "SideStore" (ani.sidestore.io) is the entry that works on the
+    // owner's device in iRAM-Plus (reaches the 2FA prompt inside
+    // LiveContainer); new.ani.sidestore.io provisioned an identity
+    // GrandSlam answered with HTTP 503 on builds 61-63, and the
+    // identity was never persisted (savedIdentifier=no in the log).
+    // Sign-in falls through to the next server on a GrandSlam 503.
+    private let anisetteServerURLs = [
+        URL(string: "https://ani.sidestore.io")!,
+        URL(string: "https://new.ani.sidestore.io")!
+    ]
     private let anisetteClientInfo = "<iMac18,3> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
     private let anisetteUserAgent = "AuthKit/1 (Macintosh; OS X 27.0) (com.apple.akd/1.0)"
 
@@ -144,33 +153,32 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
         DeveloperPortal.shared.customHeaders.grandSlam.userAgent = anisetteUserAgent
         DeveloperPortal.shared.customHeaders.appleAuth.userAgent = anisetteUserAgent
 
-        NSLog("[Amethyst] MemoryLimitBridge fetching anisette data from %@",
-              anisetteServerURL.host ?? anisetteServerURL.absoluteString)
-        let anisetteData = try await fetchAnisetteData()
-
-        NSLog("[Amethyst] MemoryLimitBridge authenticating with Apple (gsa.apple.com)")
-        let authentication: AuthSession
-        do {
-            authentication = try await authenticateWithApple(
-                appleID: appleID, password: password,
-                anisetteData: anisetteData,
-                verificationCodeHandler: verificationCodeHandler)
-        } catch {
-            // Build 61 device test: GrandSlam answered 503 HTML twice while
-            // iRAM-Plus signed in fine on the same device/account with the
-            // same SideSign revision, anisette server, client info and UA.
-            // The remaining difference is our anisette provisioning identity
-            // (freshly created by this app, possibly not persisted correctly
-            // under LiveContainer). Discard it and retry once with a fresh
-            // identity instead of failing on a poisoned/stale provisioning.
-            guard Self.isGrandSlamUnavailable(error) else { throw error }
-            NSLog("[Amethyst] MemoryLimitBridge Apple auth returned 503; discarding anisette identity and retrying with fresh provisioning")
-            let freshData = try await fetchAnisetteData(forceFreshIdentity: true)
-            authentication = try await authenticateWithApple(
-                appleID: appleID, password: password,
-                anisetteData: freshData,
-                verificationCodeHandler: verificationCodeHandler)
+        // Try each anisette server in order. A GrandSlam 503 means the
+        // provisioning identity that server produced was rejected, so
+        // discard it and fall through to the next server with a fresh
+        // identity instead of failing sign-in outright.
+        var authentication: AuthSession?
+        var lastError: Error?
+        for (index, serverURL) in anisetteServerURLs.enumerated() {
+            NSLog("[Amethyst] MemoryLimitBridge fetching anisette data from %@",
+                  serverURL.host ?? serverURL.absoluteString)
+            let anisetteData = try await fetchAnisetteData(
+                serverURL: serverURL, forceFreshIdentity: index > 0)
+            NSLog("[Amethyst] MemoryLimitBridge authenticating with Apple (gsa.apple.com)")
+            do {
+                authentication = try await authenticateWithApple(
+                    appleID: appleID, password: password,
+                    anisetteData: anisetteData,
+                    verificationCodeHandler: verificationCodeHandler)
+                break
+            } catch {
+                guard Self.isGrandSlamUnavailable(error) else { throw error }
+                NSLog("[Amethyst] MemoryLimitBridge Apple auth returned 503 via %@; trying next anisette server",
+                      serverURL.host ?? "?")
+                lastError = error
+            }
         }
+        guard let authentication else { throw lastError! }
         let fetchedTeams = try await DeveloperPortal.shared.fetchTeams(
             for: authentication.account,
             session: authentication.session
@@ -449,7 +457,8 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
 
     // MARK: - Anisette
 
-    private func fetchAnisetteData(forceFreshIdentity: Bool = false) async throws -> AnisetteData {
+    private func fetchAnisetteData(serverURL: URL? = nil, forceFreshIdentity: Bool = false) async throws -> AnisetteData {
+        let serverURL = serverURL ?? anisetteServerURLs[0]
         let keychain = BridgeKeychain.shared
         if forceFreshIdentity {
             keychain.anisetteDeviceIdentifier = nil
@@ -459,11 +468,11 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
         let identifier = savedIdentifier ?? UUID()
         let savedBlob = savedIdentifier == nil ? nil : keychain.adiBlob
         NSLog("[Amethyst] MemoryLimitBridge anisette server=%@ savedIdentifier=%@ savedBlob=%@",
-              anisetteServerURL.host ?? "?",
+              serverURL.host ?? "?",
               savedIdentifier == nil ? "no" : "yes",
               savedBlob == nil ? "no" : "yes")
 
-        let manager = AnisetteDataManager(mode: .remote(server: anisetteServerURL))
+        let manager = AnisetteDataManager(mode: .remote(server: serverURL))
         let headers = AnisetteRequestHeaders().with {
             $0.clientInfo = anisetteClientInfo
             $0.userAgent = anisetteUserAgent
@@ -487,6 +496,11 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
         if let newBlob = result.newAdiBlob {
             keychain.anisetteDeviceIdentifier = identifier
             keychain.adiBlob = newBlob
+            NSLog("[Amethyst] MemoryLimitBridge anisette identity saved=%@",
+                  keychain.anisetteDeviceIdentifier == identifier && keychain.adiBlob == newBlob ? "yes" : "NO")
+        } else {
+            NSLog("[Amethyst] MemoryLimitBridge anisette fetch returned no new ADI blob (savedIdentifier was %@)",
+                  savedIdentifier == nil ? "no" : "yes")
         }
         return result.data
     }
