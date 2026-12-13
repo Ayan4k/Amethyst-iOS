@@ -71,7 +71,12 @@ PLIST
 
 # The launcher resolves the bridge class by name at link time through the
 # framework, so prove the Objective-C class symbol is exported.
-if ! xcrun nm -gU "$framework/MemoryLimitBridge" | grep -q "OBJC_CLASS_\$_AMEMemoryLimitBridge"; then
+# Capture the nm output first: piping nm into grep -q lets grep exit on
+# the first match, nm then dies with SIGPIPE ("LLVM ERROR: IO failure on
+# output stream: Broken pipe") and pipefail fails the whole check even
+# though the symbol was found.
+bridge_symbols="$(xcrun nm -gU "$framework/MemoryLimitBridge")"
+if ! grep -q "OBJC_CLASS_\$_AMEMemoryLimitBridge" <<<"$bridge_symbols"; then
     echo "AMEMemoryLimitBridge class symbol missing from built framework" >&2
     exit 1
 fi
