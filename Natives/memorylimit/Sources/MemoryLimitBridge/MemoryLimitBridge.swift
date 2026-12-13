@@ -350,21 +350,33 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
     }
 
     private func fetchCurrentCapabilities(appID: AppID, team: Team, session: Session) async throws -> [Capability] {
-        var components = URLComponents(
-            url: DeveloperPortal.shared.servicesBaseURL
-                .appendingPathComponent("bundleIds")
-                .appendingPathComponent(appID.identifier),
-            resolvingAgainstBaseURL: false
-        )
-        components?.queryItems = [URLQueryItem(name: "include", value: "bundleIdCapabilities")]
-        guard let url = components?.url else {
-            throw BridgeError.message("Could not build the App ID request URL.")
+        let url = DeveloperPortal.shared.servicesBaseURL
+            .appendingPathComponent("bundleIds")
+            .appendingPathComponent(appID.identifier)
+
+        // Developer services reads are team-scoped through the same
+        // wrapper SideSign uses for its JSON services requests: a POST
+        // carrying X-HTTP-Method-Override: GET and the query (teamId
+        // included) in urlEncodedQueryParams. A plain GET with no team
+        // is rejected with HTTP 403 "Please select a team."
+        var components = URLComponents()
+        components.queryItems = [
+            URLQueryItem(name: "teamId", value: team.identifier),
+            URLQueryItem(name: "include", value: "bundleIdCapabilities")
+        ]
+        guard let query = components.percentEncodedQuery else {
+            throw BridgeError.message("Could not build the App ID request.")
         }
 
         var request = URLRequest(url: url)
-        request.httpMethod = "GET"
+        request.httpMethod = "POST"
+        request.setValue("GET", forHTTPHeaderField: "X-HTTP-Method-Override")
+        request.httpBody = try JSONSerialization.data(
+            withJSONObject: ["urlEncodedQueryParams": query]
+        )
         request.timeoutInterval = 45
         try await applyAuthHeaders(to: &request, session: session)
+        NSLog("[Amethyst] MemoryLimitBridge reading App ID capabilities (team-scoped)")
 
         let (data, response) = try await URLSession.shared.data(for: request)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -426,6 +438,9 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
             ]
         ]
 
+        // The PATCH is team-scoped through data.attributes.teamId /
+        // seedId above, matching iRAM-Plus; the profile download below
+        // passes the team to SideSign, which sends teamId itself.
         var request = URLRequest(url: url)
         request.httpMethod = "PATCH"
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)

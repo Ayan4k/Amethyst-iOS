@@ -566,6 +566,11 @@
 "jit.pairing.error.handshake" = "Pairing failed. Check the code in Settings and retry. The saved pairing record was kept.";
 "jit.pairing.error.timeout" = "Pairing timed out after three minutes. Return to Amethyst and start a new session.";
 
+/* Setup section */
+"launcher.menu.setup" = "Setup";
+"setup.memory_limit.detail" = "Enable Increased Memory Limit for this app.";
+"setup.jit.detail" = "Set up JIT so the game can run.";
+
 /* Memory Limit settings */
 "preference.section.memory" = "Memory Limit";
 "preference.section.footer.memory" = "Enable Increased Memory Limit on the App ID this copy of Amethyst was signed with, so iOS allows the game to use more RAM.";
@@ -577,6 +582,7 @@
 "memory.section.account" = "Apple Account";
 "memory.section.team" = "Developer Team";
 "memory.section.app_id" = "App ID";
+"memory.section.app_id.footer" = "Choose the app you installed: Amethyst if installed on its own, or LiveContainer if you run Amethyst inside LiveContainer.";
 
 "memory.status.available" = "Available memory";
 "memory.status.physical" = "Device memory";

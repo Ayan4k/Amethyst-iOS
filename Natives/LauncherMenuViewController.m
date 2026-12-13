@@ -8,7 +8,7 @@
 #import "LauncherNewsViewController.h"
 #import "LauncherPreferences.h"
 #import "LauncherPreferencesViewController.h"
-#import "LauncherPrefMemoryLimitViewController.h"
+#import "LauncherSetupViewController.h"
 #import "LauncherProfilesViewController.h"
 #import "installer/ModrinthModsViewController.h"
 #import "PLProfiles.h"
@@ -64,13 +64,13 @@
     [titleView sizeToFit];
     
     self.options = @[
+        [LauncherMenuCustomItem vcClass:LauncherSetupViewController.class],
         [LauncherMenuCustomItem vcClass:LauncherNewsViewController.class],
         [LauncherMenuCustomItem vcClass:LauncherProfilesViewController.class],
         [LauncherMenuCustomItem vcClass:LauncherPreferencesViewController.class],
         [LauncherMenuCustomItem vcClass:ModrinthModsViewController.class],
         [LauncherMenuCustomItem vcClass:LauncherResourcePacksViewController.class],
         [LauncherMenuCustomItem vcClass:LauncherShaderPacksViewController.class],
-        [LauncherMenuCustomItem vcClass:LauncherPrefMemoryLimitViewController.class],
     ].mutableCopy;
     if (realUIIdiom != UIUserInterfaceIdiomTV) {
         [self.options addObject:(id)[LauncherMenuCustomItem
@@ -137,10 +137,11 @@
     
     [self updateAccountInfo];
     
-    NSIndexPath *indexPath = [NSIndexPath indexPathForRow:1 inSection:0];
+    // Setup is first in the sidebar; Profiles (the initial screen) moved to row 2.
+    NSIndexPath *indexPath = [NSIndexPath indexPathForRow:2 inSection:0];
     [self.tableView selectRowAtIndexPath:indexPath animated:YES scrollPosition:UITableViewScrollPositionNone];
     [self tableView:self.tableView didSelectRowAtIndexPath:indexPath];
-    self.lastSelectedIndex = 1;
+    self.lastSelectedIndex = 2;
     
     if (getEntitlementValue(@"get-task-allow")) {
         [self displayProgress:localize(@"login.jit.checking", nil)];

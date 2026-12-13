@@ -171,6 +171,7 @@ add_executable(AngelAuraAmethyst
   LauncherPrefManageJREViewController.m
   LauncherPrefJITViewController.m
   LauncherPrefMemoryLimitViewController.m
+  LauncherSetupViewController.m
   LauncherProfileEditorViewController.m
   LauncherProfilesViewController.m
   LauncherSplitViewController.m

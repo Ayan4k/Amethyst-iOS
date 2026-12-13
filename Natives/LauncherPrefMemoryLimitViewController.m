@@ -283,6 +283,8 @@ extern size_t os_proc_available_memory(void);
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == 0) return localize(@"memory.section.status.footer", nil);
+    // Sits directly above the App ID list, where the choice is made.
+    if (section == 2) return localize(@"memory.section.app_id.footer", nil);
     if (section == 4) return self.statusText;
     if (section == 1 && !self.signedIn) return self.statusText;
     return nil;
