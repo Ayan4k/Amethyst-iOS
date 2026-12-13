@@ -704,24 +704,66 @@ static NSString *MRCategorySymbol(NSString *category) {
     [self.tableView reloadData];
 }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
+- (NSString *)contentDirectory {
+    PLProfiles *profiles = PLProfiles.current;
+    NSString *root = profiles.profilePath.stringByDeletingLastPathComponent ?: @"";
+    NSString *game = [profiles.selectedProfile[@"gameDir"] isKindOfClass:NSString.class] && [profiles.selectedProfile[@"gameDir"] length] ? profiles.selectedProfile[@"gameDir"] : @".";
+    return [[NSString stringWithFormat:@"%@/%@", root, game].stringByStandardizingPath stringByAppendingPathComponent:ContentFolder(self.contentType)];
+}
+- (UITableViewCell *)openFolderCell {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    cell.textLabel.text = localize(@"content.open_folder", nil);
+    cell.textLabel.textColor = self.view.tintColor;
+    cell.detailTextLabel.text = ContentFolder(self.contentType);
+    cell.imageView.image = [UIImage systemImageNamed:@"folder"];
+    cell.imageView.tintColor = self.view.tintColor;
+    cell.accessibilityIdentifier = @"content-open-folder";
+    return cell;
+}
+- (void)openContentFolder {
+    [self.searchBar resignFirstResponder];
+    NSString *directory = self.contentDirectory;
+    NSError *error;
+    if (![NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:&error]) {
+        NSLog(@"[Amethyst] Could not create %@ folder %@: %@", ContentFolder(self.contentType), directory, error);
+        [self showInstalledError:error];
+        return;
+    }
+    NSURLComponents *components = [NSURLComponents new];
+    components.scheme = @"shareddocuments";
+    components.path = directory;
+    NSURL *url = components.URL;
+    NSLog(@"[Amethyst] Opening %@ folder for profile %@: %@", ContentFolder(self.contentType), self.profileName, directory);
+    __weak typeof(self) weakSelf = self;
+    [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL success) {
+        if (success) return;
+        NSLog(@"[Amethyst] Could not open %@ folder in Files: %@", ContentFolder(weakSelf.contentType), directory);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:localize(@"Error", nil) message:[NSString stringWithFormat:localize(@"content.open_folder_failed", nil), directory] preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDefault handler:nil]];
+            if (!weakSelf.presentedViewController) [weakSelf presentViewController:alert animated:YES completion:nil];
+        });
+    }];
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.isInstalledMode ? 2 : 3; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (self.isInstalledMode) return section == 0 ? (self.installedOperation.busy ? 1 : 2) : MAX(1, self.visibleInstalledEntries.count);
-    if (section == 0) return [self.contentType isEqual:@"mod"] ? 5 : 4;
+    if (self.isInstalledMode) return section == 0 ? (self.installedOperation.busy ? 2 : 3) : MAX(1, self.visibleInstalledEntries.count);
+    if (section == 0) return 1;
+    if (section == 1) return [self.contentType isEqual:@"mod"] ? 5 : 4;
     return self.results.count + ((self.loading || self.searchError || !self.results.count || !self.reachedLastPage) ? 1 : 0);
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     if (self.isInstalledMode) return localize(section == 0 ? @"mods.installed.actions" : @"mods.installed.tab", nil);
-    return localize(section == 0 ? @"mods.filters" : [@"content.title." stringByAppendingString:self.contentType], nil);
+    if (section == 0) return localize(@"mods.installed.actions", nil);
+    return localize(section == 1 ? @"mods.filters" : [@"content.title." stringByAppendingString:self.contentType], nil);
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (self.isInstalledMode) return section == 0 ? self.profileName : nil;
-    if (section != 0) return nil;
-    return [NSString stringWithFormat:localize(@"mods.profile_footer", nil), self.profileName];
+    return section == 0 ? self.profileName : nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (self.isInstalledMode) return [self installedCell:tableView indexPath:indexPath];
-    if (indexPath.section == 0) {
+    if (indexPath.section == 0) return [self openFolderCell];
+    if (indexPath.section == 1) {
         NSInteger filterRow = [self filterRow:indexPath.row];
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
         cell.textLabel.text = localize(@[@"mods.filter.minecraft", @"mods.filter.loader", @"mods.filter.categories", @"mods.filter.sort", @"mods.filter.reset"][filterRow], nil);
@@ -762,6 +804,8 @@ static NSString *MRCategorySymbol(NSString *category) {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (self.isInstalledMode) { [self selectInstalled:indexPath]; return; }
     if (indexPath.section == 0) {
+        [self openContentFolder];
+    } else if (indexPath.section == 1) {
         [self.searchBar resignFirstResponder];
         NSInteger filterRow = [self filterRow:indexPath.row];
         if (filterRow == 0) [self editMinecraftVersion];
@@ -781,12 +825,7 @@ static NSString *MRCategorySymbol(NSString *category) {
         [self loadPage:self.results.count > 0];
     }
 }
-- (NSString *)installedDirectory {
-    PLProfiles *profiles = PLProfiles.current;
-    NSString *root = profiles.profilePath.stringByDeletingLastPathComponent ?: @"";
-    NSString *game = [profiles.selectedProfile[@"gameDir"] isKindOfClass:NSString.class] && [profiles.selectedProfile[@"gameDir"] length] ? profiles.selectedProfile[@"gameDir"] : @".";
-    return [[NSString stringWithFormat:@"%@/%@", root, game].stringByStandardizingPath stringByAppendingPathComponent:@"mods"];
-}
+- (NSString *)installedDirectory { return self.contentDirectory; }
 - (NSArray *)visibleInstalledEntries {
     NSString *query = self.searchBar.text ?: @"";
     if (!query.length) return self.installedEntries ?: @[];
@@ -818,6 +857,7 @@ static NSString *MRCategorySymbol(NSString *category) {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     cell.textLabel.numberOfLines = 0; cell.detailTextLabel.numberOfLines = 0;
     if (indexPath.section == 0) {
+        if (indexPath.row == (self.installedOperation.busy ? 1 : 2)) return [self openFolderCell];
         if (self.installedOperation.busy) {
             cell.textLabel.text = localize(self.installedOperation.checking ? @"mods.installed.resolving" : @"mods.installed.downloading", nil);
             cell.detailTextLabel.text = self.installedOperation.installingVersion[@"version_number"];
@@ -886,6 +926,7 @@ static NSString *MRCategorySymbol(NSString *category) {
     });
 }
 - (void)selectInstalled:(NSIndexPath *)indexPath {
+    if (indexPath.section == 0 && indexPath.row == (self.installedOperation.busy ? 1 : 2)) { [self openContentFolder]; return; }
     if ([ModrinthModInstallation isInstalling] || self.installedLoading) return;
     if (indexPath.section == 0) { if (indexPath.row == 0) [self refreshInstalled:YES]; else [self runInstalledVersion:nil entry:nil enable:NO]; return; }
     NSArray *entries = self.visibleInstalledEntries;

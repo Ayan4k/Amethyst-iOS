@@ -433,6 +433,8 @@
 "content.title.resourcepack" = "Resource packs";
 "content.title.shader" = "Shaderpacks";
 "content.provider" = "Download source";
+"content.open_folder" = "Open folder";
+"content.open_folder_failed" = "Could not open this folder in Files:\n%@";
 "content.search_placeholder" = "Search on %@";
 "content.curseforge.pending" = "CurseForge is not available right now.";
 "content.curseforge.key_error" = "Could not save the API key in the Keychain.";
