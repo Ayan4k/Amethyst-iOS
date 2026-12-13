@@ -45,8 +45,21 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
         URL(string: "https://ani.sidestore.io")!,
         URL(string: "https://new.ani.sidestore.io")!
     ]
-    private let anisetteClientInfo = "<iMac18,3> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
-    private let anisetteUserAgent = "AuthKit/1 (Macintosh; OS X 27.0) (com.apple.akd/1.0)"
+    // Fallback client identity, used only when the anisette server's
+    // /v3/client_info cannot be fetched. These are the values the
+    // SideStore anisette servers currently advertise there. Builds
+    // 60-63 hardcoded an iMac18,3 / macOS 27 identity instead, so a
+    // freshly provisioned ADI identity was presented to GrandSlam
+    // with a device description that did not match the one the
+    // server provisioned it under, and GrandSlam answered HTTP 503
+    // on every first sign-in (savedIdentifier=no in the log).
+    private let fallbackClientInfo = "<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+    private let fallbackUserAgent = "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0"
+
+    private struct ClientIdentity {
+        let clientInfo: String
+        let userAgent: String
+    }
 
     private let lock = NSLock()
     private var account: Account?
@@ -150,9 +163,6 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
         password: String,
         verificationCodeHandler: @escaping (@escaping (String?) -> Void) -> Void
     ) async throws -> [Team] {
-        DeveloperPortal.shared.customHeaders.grandSlam.userAgent = anisetteUserAgent
-        DeveloperPortal.shared.customHeaders.appleAuth.userAgent = anisetteUserAgent
-
         // Try each anisette server in order. A GrandSlam 503 means the
         // provisioning identity that server produced was rejected, so
         // discard it and fall through to the next server with a fresh
@@ -457,9 +467,54 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
 
     // MARK: - Anisette
 
+    /// Fetches the client identity the anisette server advertises at
+    /// /v3/client_info, so provisioning headers, the AnisetteData
+    /// handed to SideSign, and the GrandSlam / AppleAuth User-Agent
+    /// all describe the same device the server provisions for.
+    /// Falls back to the values the servers currently advertise.
+    private func fetchClientIdentity(serverURL: URL) async -> ClientIdentity {
+        let fallback = ClientIdentity(clientInfo: fallbackClientInfo, userAgent: fallbackUserAgent)
+        let url = serverURL.appendingPathComponent("v3").appendingPathComponent("client_info")
+        do {
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 20
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(statusCode),
+                  let body = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let clientInfo = body["client_info"] as? String, !clientInfo.isEmpty,
+                  let userAgent = body["user_agent"] as? String, !userAgent.isEmpty
+            else {
+                NSLog("[Amethyst] MemoryLimitBridge client_info fetch from %@ unusable (HTTP %d), using fallback identity",
+                      serverURL.host ?? "?", statusCode)
+                return fallback
+            }
+            NSLog("[Amethyst] MemoryLimitBridge client identity from %@ client_info=%@",
+                  serverURL.host ?? "?", clientInfo)
+            return ClientIdentity(clientInfo: clientInfo, userAgent: userAgent)
+        } catch {
+            NSLog("[Amethyst] MemoryLimitBridge client_info fetch from %@ failed (%@), using fallback identity",
+                  serverURL.host ?? "?", error.localizedDescription)
+            return fallback
+        }
+    }
+
     private func fetchAnisetteData(serverURL: URL? = nil, forceFreshIdentity: Bool = false) async throws -> AnisetteData {
         let serverURL = serverURL ?? anisetteServerURLs[0]
         let keychain = BridgeKeychain.shared
+        // One-time wipe: identities provisioned by builds 60-63 were
+        // created under the mismatched hardcoded client identity, so
+        // reusing that blob would keep drawing the same GrandSlam
+        // rejection. Clear it once, marked by a storage version.
+        if keychain.clientInfoIdentityVersion != "2" {
+            NSLog("[Amethyst] MemoryLimitBridge clearing anisette identity provisioned under old client identity (one-time)")
+            keychain.anisetteDeviceIdentifier = nil
+            keychain.adiBlob = nil
+            keychain.clientInfoIdentityVersion = "2"
+        }
+        let identity = await fetchClientIdentity(serverURL: serverURL)
+        DeveloperPortal.shared.customHeaders.grandSlam.userAgent = identity.userAgent
+        DeveloperPortal.shared.customHeaders.appleAuth.userAgent = identity.userAgent
         if forceFreshIdentity {
             keychain.anisetteDeviceIdentifier = nil
             keychain.adiBlob = nil
@@ -474,8 +529,8 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
 
         let manager = AnisetteDataManager(mode: .remote(server: serverURL))
         let headers = AnisetteRequestHeaders().with {
-            $0.clientInfo = anisetteClientInfo
-            $0.userAgent = anisetteUserAgent
+            $0.clientInfo = identity.clientInfo
+            $0.userAgent = identity.userAgent
         }
 
         let result: (data: AnisetteData, newAdiBlob: Data?)
@@ -565,6 +620,14 @@ private final class BridgeKeychain {
     var adiBlob: Data? {
         get { read(key: "adiBlob") }
         set { write(key: "adiBlob", data: newValue) }
+    }
+
+    var clientInfoIdentityVersion: String? {
+        get {
+            guard let data = read(key: "clientInfoIdentityVersion") else { return nil }
+            return String(data: data, encoding: .utf8)
+        }
+        set { write(key: "clientInfoIdentityVersion", data: newValue?.data(using: .utf8)) }
     }
 
     private func read(key: String) -> Data? {
