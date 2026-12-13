@@ -575,7 +575,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     UIImageView *iconView = (UIImageView *)self.versionTextField.leftView;
     iconView.frame = CGRectMake(0, 0, 40, 40);
     iconView.contentMode = UIViewContentModeScaleAspectFit;
-    [iconView setImageWithURL:[NSURL URLWithString:iconURL]
+    [iconView setImageWithURLRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:iconURL]]
              placeholderImage:fallbackImage
                       success:^(NSURLRequest *request, NSHTTPURLResponse *response, UIImage *image) {
                           iconView.image = [image _imageWithSize:CGSizeMake(40, 40)];
