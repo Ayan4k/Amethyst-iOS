@@ -144,11 +144,61 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
         DeveloperPortal.shared.customHeaders.grandSlam.userAgent = anisetteUserAgent
         DeveloperPortal.shared.customHeaders.appleAuth.userAgent = anisetteUserAgent
 
-        NSLog("[Amethyst] MemoryLimitBridge fetching anisette data")
+        NSLog("[Amethyst] MemoryLimitBridge fetching anisette data from %@",
+              anisetteServerURL.host ?? anisetteServerURL.absoluteString)
         let anisetteData = try await fetchAnisetteData()
 
-        NSLog("[Amethyst] MemoryLimitBridge authenticating with Apple")
-        let authentication = try await DeveloperPortal.shared.authenticate(
+        NSLog("[Amethyst] MemoryLimitBridge authenticating with Apple (gsa.apple.com)")
+        let authentication: AuthSession
+        do {
+            authentication = try await authenticateWithApple(
+                appleID: appleID, password: password,
+                anisetteData: anisetteData,
+                verificationCodeHandler: verificationCodeHandler)
+        } catch {
+            // Build 61 device test: GrandSlam answered 503 HTML twice while
+            // iRAM-Plus signed in fine on the same device/account with the
+            // same SideSign revision, anisette server, client info and UA.
+            // The remaining difference is our anisette provisioning identity
+            // (freshly created by this app, possibly not persisted correctly
+            // under LiveContainer). Discard it and retry once with a fresh
+            // identity instead of failing on a poisoned/stale provisioning.
+            guard Self.isGrandSlamUnavailable(error) else { throw error }
+            NSLog("[Amethyst] MemoryLimitBridge Apple auth returned 503; discarding anisette identity and retrying with fresh provisioning")
+            let freshData = try await fetchAnisetteData(forceFreshIdentity: true)
+            authentication = try await authenticateWithApple(
+                appleID: appleID, password: password,
+                anisetteData: freshData,
+                verificationCodeHandler: verificationCodeHandler)
+        }
+        let fetchedTeams = try await DeveloperPortal.shared.fetchTeams(
+            for: authentication.account,
+            session: authentication.session
+        )
+        guard !fetchedTeams.isEmpty else {
+            throw BridgeError.message("No developer teams were returned for this Apple Account.")
+        }
+
+        lock.lock()
+        account = authentication.account
+        session = authentication.session
+        teams = fetchedTeams
+        selectedTeam = fetchedTeams.first
+        appIDs = []
+        lock.unlock()
+
+        NSLog("[Amethyst] MemoryLimitBridge signed in, %d team(s)", fetchedTeams.count)
+        return fetchedTeams
+    }
+
+
+    private func authenticateWithApple(
+        appleID: String,
+        password: String,
+        anisetteData: AnisetteData,
+        verificationCodeHandler: @escaping (@escaping (String?) -> Void) -> Void
+    ) async throws -> AuthSession {
+        try await DeveloperPortal.shared.authenticate(
             appleID: appleID,
             password: password,
             anisetteData: anisetteData,
@@ -173,25 +223,15 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
                 return .verificationCode(code)
             }
         )
+    }
 
-        let fetchedTeams = try await DeveloperPortal.shared.fetchTeams(
-            for: authentication.account,
-            session: authentication.session
-        )
-        guard !fetchedTeams.isEmpty else {
-            throw BridgeError.message("No developer teams were returned for this Apple Account.")
-        }
-
-        lock.lock()
-        account = authentication.account
-        session = authentication.session
-        teams = fetchedTeams
-        selectedTeam = fetchedTeams.first
-        appIDs = []
-        lock.unlock()
-
-        NSLog("[Amethyst] MemoryLimitBridge signed in, %d team(s)", fetchedTeams.count)
-        return fetchedTeams
+    /// True when GrandSlam answered with an HTTP 503 HTML page instead of
+    /// the expected plist (SideSign surfaces it as invalidResponseFormat
+    /// carrying the raw HTML payload).
+    private static func isGrandSlamUnavailable(_ error: Error) -> Bool {
+        let text = (error as? LocalizedError)?.errorDescription
+            ?? (error as NSError).localizedDescription
+        return text.contains("503") && text.contains("Service Temporarily Unavailable")
     }
 
     private func performFetchAppIDs(teamIdentifier: String) async throws -> [AppID] {
@@ -409,11 +449,19 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
 
     // MARK: - Anisette
 
-    private func fetchAnisetteData() async throws -> AnisetteData {
+    private func fetchAnisetteData(forceFreshIdentity: Bool = false) async throws -> AnisetteData {
         let keychain = BridgeKeychain.shared
-        let savedIdentifier = keychain.anisetteDeviceIdentifier
+        if forceFreshIdentity {
+            keychain.anisetteDeviceIdentifier = nil
+            keychain.adiBlob = nil
+        }
+        let savedIdentifier = forceFreshIdentity ? nil : keychain.anisetteDeviceIdentifier
         let identifier = savedIdentifier ?? UUID()
         let savedBlob = savedIdentifier == nil ? nil : keychain.adiBlob
+        NSLog("[Amethyst] MemoryLimitBridge anisette server=%@ savedIdentifier=%@ savedBlob=%@",
+              anisetteServerURL.host ?? "?",
+              savedIdentifier == nil ? "no" : "yes",
+              savedBlob == nil ? "no" : "yes")
 
         let manager = AnisetteDataManager(mode: .remote(server: anisetteServerURL))
         let headers = AnisetteRequestHeaders().with {
@@ -462,6 +510,10 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
     }
 
     private static func describe(_ error: Error) -> String {
+        if isGrandSlamUnavailable(error) {
+            NSLog("[Amethyst] MemoryLimitBridge sign-in failed: Apple GrandSlam returned HTTP 503 (raw payload suppressed from UI)")
+            return "Apple's sign-in server returned 503 (Service Temporarily Unavailable). Please try again in a few minutes."
+        }
         var lines: [String] = []
         if let localized = error as? LocalizedError,
            let description = localized.errorDescription, !description.isEmpty {
@@ -482,7 +534,7 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
 private final class BridgeKeychain {
     static let shared = BridgeKeychain()
 
-    private let service = (Bundle.main.bundleIdentifier ?? "org.angelauramc.amethyst") + ".memorylimit"
+    private let service = Bundle.main.bundleIdentifier ?? "org.angelauramc.amethyst"
 
     var anisetteDeviceIdentifier: UUID? {
         get {
@@ -506,25 +558,43 @@ private final class BridgeKeychain {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: key,
+            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
         var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess else { return nil }
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status != errSecSuccess && status != errSecItemNotFound {
+            NSLog("[Amethyst] MemoryLimitBridge keychain read %@ failed OSStatus %d", key, status)
+        }
+        guard status == errSecSuccess else { return nil }
         return item as? Data
     }
 
     private func write(key: String, data: Data?) {
-        let query: [String: Any] = [
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: key
+            kSecAttrAccount as String: key,
+            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny
         ]
         SecItemDelete(query as CFDictionary)
         guard let data else { return }
+        query[kSecAttrSynchronizable as String] = kCFBooleanTrue
         var attributes = query
         attributes[kSecValueData as String] = data
-        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(attributes as CFDictionary, nil)
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        var status = SecItemAdd(attributes as CFDictionary, nil)
+        if status != errSecSuccess {
+            // Synchronizable items need iCloud Keychain entitlement, which a
+            // guest app under LiveContainer may not have. Fall back to a
+            // device-local item rather than silently losing the identity.
+            NSLog("[Amethyst] MemoryLimitBridge keychain sync write %@ failed OSStatus %d, retrying device-local", key, status)
+            attributes[kSecAttrSynchronizable as String] = kCFBooleanFalse
+            status = SecItemAdd(attributes as CFDictionary, nil)
+        }
+        if status != errSecSuccess {
+            NSLog("[Amethyst] MemoryLimitBridge keychain write %@ failed OSStatus %d", key, status)
+        }
     }
 }
