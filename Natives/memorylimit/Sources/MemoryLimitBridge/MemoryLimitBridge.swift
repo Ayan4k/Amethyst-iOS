@@ -32,7 +32,7 @@ import AnisetteKit
 @objc(AMEMemoryLimitBridge)
 public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
 
-    @objc public static let shared = AMEMemoryLimitBridge()
+    @objc(shared) public static let shared = AMEMemoryLimitBridge()
 
     // Remote anisette server, same default the SideStore ecosystem uses.
     private let anisetteServerURL = URL(string: "https://new.ani.sidestore.io")!
@@ -52,12 +52,17 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
     }
 
     // MARK: - Objective-C API
+    //
+    // Selector names are pinned explicitly: the launcher declares this
+    // interface by hand in LauncherPrefMemoryLimitViewController.m, and
+    // build 60 crashed on device with an unrecognized selector for the
+    // inferred sign-in name. Do not rely on @objc name inference here.
 
     /// Signs in and returns the developer teams as
     /// [{name, identifier}]. `verificationCodeHandler` is called on an
     /// arbitrary queue when Apple asks for a two-factor code; reply with
     /// the code, or nil to cancel sign-in.
-    @objc public func signIn(
+    @objc(signInWithAppleID:password:verificationCodeHandler:completion:) public func signIn(
         appleID: String,
         password: String,
         verificationCodeHandler: @escaping (@escaping (String?) -> Void) -> Void,
@@ -79,7 +84,7 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
 
     /// Fetches the App IDs of a team as
     /// [{name, bundleIdentifier, identifier, increasedMemoryLimit}].
-    @objc public func fetchAppIDs(
+    @objc(fetchAppIDsWithTeamIdentifier:completion:) public func fetchAppIDs(
         teamIdentifier: String,
         completion: @escaping ([[String: String]]?, String?) -> Void
     ) {
@@ -104,7 +109,7 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
     /// when accepted) on the App ID. Result keys: httpStatus,
     /// verifiedIncreasedMemoryLimit, verifiedExtendedVirtualAddressing,
     /// extendedVirtualAddressingEnabled, message.
-    @objc public func enableMemoryLimit(
+    @objc(enableMemoryLimitWithAppIDIdentifier:completion:) public func enableMemoryLimit(
         appIDIdentifier: String,
         completion: @escaping (NSDictionary?, String?) -> Void
     ) {
@@ -118,7 +123,7 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
         }
     }
 
-    @objc public func signOut() {
+    @objc(signOut) public func signOut() {
         lock.lock()
         account = nil
         session = nil

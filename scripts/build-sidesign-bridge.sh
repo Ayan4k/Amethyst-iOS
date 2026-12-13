@@ -81,4 +81,21 @@ if ! grep -q "OBJC_CLASS_\$_AMEMemoryLimitBridge" <<<"$bridge_symbols"; then
     exit 1
 fi
 
+# The launcher declares the bridge interface by hand, so also prove every
+# selector it calls exists in the built binary. Build 60 crashed on device
+# with an unrecognized selector for the sign-in method even though the
+# class symbol was present. Selector names live in __objc_methname, so
+# check them with strings (captured first, same broken-pipe reason).
+bridge_strings="$(strings "$framework/MemoryLimitBridge")"
+for selector in \
+    "signInWithAppleID:password:verificationCodeHandler:completion:" \
+    "fetchAppIDsWithTeamIdentifier:completion:" \
+    "enableMemoryLimitWithAppIDIdentifier:completion:" \
+    "signOut"; do
+    if ! grep -Fxq "$selector" <<<"$bridge_strings"; then
+        echo "AMEMemoryLimitBridge selector missing from built framework: $selector" >&2
+        exit 1
+    fi
+done
+
 echo "[Amethyst] sidesign bridge - end ($framework)"
