@@ -8,6 +8,7 @@
 #import "LauncherNewsViewController.h"
 #import "LauncherPreferences.h"
 #import "LauncherPreferencesViewController.h"
+#import "LauncherPrefMemoryLimitViewController.h"
 #import "LauncherProfilesViewController.h"
 #import "installer/ModrinthModsViewController.h"
 #import "PLProfiles.h"
@@ -69,6 +70,7 @@
         [LauncherMenuCustomItem vcClass:ModrinthModsViewController.class],
         [LauncherMenuCustomItem vcClass:LauncherResourcePacksViewController.class],
         [LauncherMenuCustomItem vcClass:LauncherShaderPacksViewController.class],
+        [LauncherMenuCustomItem vcClass:LauncherPrefMemoryLimitViewController.class],
     ].mutableCopy;
     if (realUIIdiom != UIUserInterfaceIdiomTV) {
         [self.options addObject:(id)[LauncherMenuCustomItem

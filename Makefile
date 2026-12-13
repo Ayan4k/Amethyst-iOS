@@ -307,7 +307,7 @@ check:
 		$(info $(shell printf "%-20s" "$(v)") = $(value $(v)))) \
 	)
 
-native: dep_mg
+native: dep_mg dep_sidesign
 	echo '[Amethyst v$(VERSION)] native - start'
 	mkdir -p $(WORKINGDIR)
 	cd $(WORKINGDIR) && cmake \
@@ -506,6 +506,9 @@ ifeq ($(BUILTIN_STIKJIT),1)
 	bash $(SOURCEDIR)/scripts/build-ondevice-pairing.sh build $(SOURCEDIR) $(WORKINGDIR) "$(SDKPATH)" $(CMAKE_BUILD_TYPE)
 endif
 
+dep_sidesign:
+	@if [ "$$(uname -s)" = "Darwin" ]; then bash $(SOURCEDIR)/scripts/build-sidesign-bridge.sh $(SOURCEDIR) $(WORKINGDIR) "$(SDKPATH)"; else echo '[Amethyst] skipping SideSign bridge build outside macOS'; fi
+
 dep_zink_harmonise:
 	@if [ "$$GITHUB_ACTIONS" = "true" ]; then bash scripts/build-harmonise-libosmesa.sh; else echo '[Amethyst] skipping harmonise zink build outside CI'; fi
 
@@ -525,6 +528,7 @@ payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan dep_jna dep_dh de
 		done; \
 	done
 	cp $(WORKINGDIR)/*.dylib $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1
+	cp -R $(WORKINGDIR)/sidesign/MemoryLimitBridge.framework $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1
 	cp $(WORKINGDIR)/libjnidispatch.jnilib $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1
 ifeq ($(BUILTIN_STIKJIT),1)
 	bash $(SOURCEDIR)/scripts/build-stikjit-helper.sh embed $(SOURCEDIR) $(WORKINGDIR)

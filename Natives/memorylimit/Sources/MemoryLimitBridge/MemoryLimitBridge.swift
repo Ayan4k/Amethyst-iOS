@@ -1,0 +1,525 @@
+//
+//  MemoryLimitBridge.swift
+//  Amethyst-iOS
+//
+//  Objective-C facing bridge over SideSign for the launcher's
+//  "Memory Limit" settings section.
+//
+//  Flow: sign in with the Apple ID that signed this copy of Amethyst,
+//  pick the developer team, pick the App ID matching the installed
+//  bundle, then enable the INCREASED_MEMORY_LIMIT capability (and
+//  EXTENDED_VIRTUAL_ADDRESSING when Apple accepts it) on that App ID
+//  through the Apple Developer API, preserving every capability the
+//  App ID already has. The new provisioning profile is downloaded to
+//  verify the entitlement landed. The user still has to reinstall /
+//  refresh the app from their sideloader for the new profile to apply.
+//
+//  The Apple ID password is only held in memory for the duration of
+//  the sign-in call and is never stored. Anisette provisioning data
+//  (device identifier + ADI blob) is kept in the Keychain so repeat
+//  sign-ins do not re-provision from scratch.
+//
+//  Logic follows the approach of iRAM-Plus (MIT,
+//  https://github.com/NexSideloading/iRAM-Plus); this is an original
+//  implementation against the SideSign API.
+//
+
+import Foundation
+import Security
+import SideSign
+import AnisetteKit
+
+@objc(AMEMemoryLimitBridge)
+public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
+
+    @objc public static let shared = AMEMemoryLimitBridge()
+
+    // Remote anisette server, same default the SideStore ecosystem uses.
+    private let anisetteServerURL = URL(string: "https://new.ani.sidestore.io")!
+    private let anisetteClientInfo = "<iMac18,3> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+    private let anisetteUserAgent = "AuthKit/1 (Macintosh; OS X 27.0) (com.apple.akd/1.0)"
+
+    private let lock = NSLock()
+    private var account: Account?
+    private var session: Session?
+    private var teams: [Team] = []
+    private var selectedTeam: Team?
+    private var appIDs: [AppID] = []
+
+    private override init() {
+        super.init()
+        NSLog("[Amethyst] MemoryLimitBridge loaded (SideSign)")
+    }
+
+    // MARK: - Objective-C API
+
+    /// Signs in and returns the developer teams as
+    /// [{name, identifier}]. `verificationCodeHandler` is called on an
+    /// arbitrary queue when Apple asks for a two-factor code; reply with
+    /// the code, or nil to cancel sign-in.
+    @objc public func signIn(
+        appleID: String,
+        password: String,
+        verificationCodeHandler: @escaping (@escaping (String?) -> Void) -> Void,
+        completion: @escaping ([[String: String]]?, String?) -> Void
+    ) {
+        Task {
+            do {
+                let teams = try await self.performSignIn(
+                    appleID: appleID,
+                    password: password,
+                    verificationCodeHandler: verificationCodeHandler
+                )
+                completion(teams.map { ["name": $0.name, "identifier": $0.identifier] }, nil)
+            } catch {
+                completion(nil, Self.describe(error))
+            }
+        }
+    }
+
+    /// Fetches the App IDs of a team as
+    /// [{name, bundleIdentifier, identifier, increasedMemoryLimit}].
+    @objc public func fetchAppIDs(
+        teamIdentifier: String,
+        completion: @escaping ([[String: String]]?, String?) -> Void
+    ) {
+        Task {
+            do {
+                let ids = try await self.performFetchAppIDs(teamIdentifier: teamIdentifier)
+                completion(ids.map {
+                    [
+                        "name": $0.name,
+                        "bundleIdentifier": $0.bundleIdentifier,
+                        "identifier": $0.identifier,
+                        "increasedMemoryLimit": $0.features[.increasedMemoryLimit] == "true" ? "1" : "0"
+                    ]
+                }, nil)
+            } catch {
+                completion(nil, Self.describe(error))
+            }
+        }
+    }
+
+    /// Enables Increased Memory Limit (and Extended Virtual Addressing
+    /// when accepted) on the App ID. Result keys: httpStatus,
+    /// verifiedIncreasedMemoryLimit, verifiedExtendedVirtualAddressing,
+    /// extendedVirtualAddressingEnabled, message.
+    @objc public func enableMemoryLimit(
+        appIDIdentifier: String,
+        completion: @escaping (NSDictionary?, String?) -> Void
+    ) {
+        Task {
+            do {
+                let result = try await self.performEnableMemoryLimit(appIDIdentifier: appIDIdentifier)
+                completion(result as NSDictionary, nil)
+            } catch {
+                completion(nil, Self.describe(error))
+            }
+        }
+    }
+
+    @objc public func signOut() {
+        lock.lock()
+        account = nil
+        session = nil
+        teams = []
+        selectedTeam = nil
+        appIDs = []
+        lock.unlock()
+        NSLog("[Amethyst] MemoryLimitBridge signed out")
+    }
+
+    // MARK: - Sign-in
+
+    private func performSignIn(
+        appleID: String,
+        password: String,
+        verificationCodeHandler: @escaping (@escaping (String?) -> Void) -> Void
+    ) async throws -> [Team] {
+        DeveloperPortal.shared.customHeaders.grandSlam.userAgent = anisetteUserAgent
+        DeveloperPortal.shared.customHeaders.appleAuth.userAgent = anisetteUserAgent
+
+        NSLog("[Amethyst] MemoryLimitBridge fetching anisette data")
+        let anisetteData = try await fetchAnisetteData()
+
+        NSLog("[Amethyst] MemoryLimitBridge authenticating with Apple")
+        let authentication = try await DeveloperPortal.shared.authenticate(
+            appleID: appleID,
+            password: password,
+            anisetteData: anisetteData,
+            xcodeVersion: "26.0",
+            verificationHandler: { request in
+                if case .selectDeliveryMethod(let preferredMode, let phoneNumbers) = request {
+                    switch preferredMode {
+                    case .trustedDevice:
+                        return .requestTrustedDevice
+                    case .sms:
+                        return .requestSMS(phoneID: phoneNumbers.first?.id ?? "1")
+                    case .voice:
+                        return .requestVoice(phoneID: phoneNumbers.first?.id ?? "1")
+                    }
+                }
+                let code: String? = await withCheckedContinuation { continuation in
+                    verificationCodeHandler { code in
+                        continuation.resume(returning: code)
+                    }
+                }
+                guard let code, !code.isEmpty else { return .cancel }
+                return .verificationCode(code)
+            }
+        )
+
+        let fetchedTeams = try await DeveloperPortal.shared.fetchTeams(
+            for: authentication.account,
+            session: authentication.session
+        )
+        guard !fetchedTeams.isEmpty else {
+            throw BridgeError.message("No developer teams were returned for this Apple Account.")
+        }
+
+        lock.lock()
+        account = authentication.account
+        session = authentication.session
+        teams = fetchedTeams
+        selectedTeam = fetchedTeams.first
+        appIDs = []
+        lock.unlock()
+
+        NSLog("[Amethyst] MemoryLimitBridge signed in, %d team(s)", fetchedTeams.count)
+        return fetchedTeams
+    }
+
+    private func performFetchAppIDs(teamIdentifier: String) async throws -> [AppID] {
+        lock.lock()
+        let session = self.session
+        let team = teams.first { $0.identifier == teamIdentifier }
+        lock.unlock()
+        guard let session else { throw BridgeError.message("Please sign in first.") }
+        guard let team else { throw BridgeError.message("That developer team is no longer available. Sign in again.") }
+
+        let ids = try await DeveloperPortal.shared.fetchAppIDs(for: team, session: session)
+        guard !ids.isEmpty else {
+            throw BridgeError.message("No App IDs were found for this developer team.")
+        }
+
+        lock.lock()
+        selectedTeam = team
+        appIDs = ids
+        lock.unlock()
+
+        NSLog("[Amethyst] MemoryLimitBridge fetched %d App ID(s)", ids.count)
+        return ids
+    }
+
+    // MARK: - Capability enablement
+
+    private func performEnableMemoryLimit(appIDIdentifier: String) async throws -> [String: Any] {
+        lock.lock()
+        let session = self.session
+        let team = self.selectedTeam
+        let appID = appIDs.first { $0.identifier == appIDIdentifier }
+        lock.unlock()
+        guard let session, let team else { throw BridgeError.message("Please sign in first.") }
+        guard let appID else {
+            throw BridgeError.message("That App ID is no longer available. Fetch the App ID list again.")
+        }
+
+        NSLog("[Amethyst] MemoryLimitBridge enabling memory limit for %@ (%@)",
+              appID.name, appID.bundleIdentifier)
+
+        // Read the App ID's current capabilities first so the update
+        // preserves everything already enabled instead of replacing it.
+        let existing = try await fetchCurrentCapabilities(appID: appID, team: team, session: session)
+        NSLog("[Amethyst] MemoryLimitBridge App ID has %d existing capabilit(ies)", existing.count)
+
+        var requested = existing
+        for capability in ["INCREASED_MEMORY_LIMIT", "EXTENDED_VIRTUAL_ADDRESSING"]
+        where !requested.contains(where: { $0.id == capability }) {
+            requested.append(Capability(id: capability, settings: []))
+        }
+
+        var statusCode: Int
+        var extendedVirtualAddressingEnabled = true
+        do {
+            statusCode = try await patchCapabilities(requested, appID: appID, team: team, session: session)
+        } catch {
+            // Extended Virtual Addressing is not accepted for every App
+            // ID; retry with Increased Memory Limit alone rather than
+            // failing the whole operation.
+            NSLog("[Amethyst] MemoryLimitBridge combined capability update failed (%@), retrying without EXTENDED_VIRTUAL_ADDRESSING",
+                  Self.describe(error))
+            let withoutEVA = requested.filter { $0.id != "EXTENDED_VIRTUAL_ADDRESSING" }
+            statusCode = try await patchCapabilities(withoutEVA, appID: appID, team: team, session: session)
+            extendedVirtualAddressingEnabled = existing.contains { $0.id == "EXTENDED_VIRTUAL_ADDRESSING" }
+        }
+        NSLog("[Amethyst] MemoryLimitBridge Apple accepted capability update (HTTP %d)", statusCode)
+
+        var verifiedIML = false
+        var verifiedEVA = false
+        var message = "Apple accepted the capability update."
+        do {
+            let profile = try await DeveloperPortal.shared.downloadProvisioningProfile(
+                for: appID, team: team, session: session
+            )
+            verifiedIML = profile.entitlements["com.apple.developer.kernel.increased-memory-limit"] as? Bool == true
+            verifiedEVA = profile.entitlements["com.apple.developer.kernel.extended-virtual-addressing"] as? Bool == true
+            if verifiedIML {
+                message += "\n\nVerified: Increased Memory Limit is present in the downloaded provisioning profile."
+            } else {
+                message += "\n\nThe downloaded profile does not contain the entitlement yet. Refresh or regenerate the profile, then sign and reinstall the app."
+            }
+        } catch {
+            message += "\n\nApple accepted the request, but profile verification failed: \(Self.describe(error))"
+        }
+
+        return [
+            "httpStatus": statusCode,
+            "verifiedIncreasedMemoryLimit": verifiedIML,
+            "verifiedExtendedVirtualAddressing": verifiedEVA,
+            "extendedVirtualAddressingEnabled": extendedVirtualAddressingEnabled,
+            "message": message
+        ]
+    }
+
+    private struct Capability {
+        let id: String
+        let settings: [[String: Any]]
+    }
+
+    private func fetchCurrentCapabilities(appID: AppID, team: Team, session: Session) async throws -> [Capability] {
+        var components = URLComponents(
+            url: DeveloperPortal.shared.servicesBaseURL
+                .appendingPathComponent("bundleIds")
+                .appendingPathComponent(appID.identifier),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [URLQueryItem(name: "include", value: "bundleIdCapabilities")]
+        guard let url = components?.url else {
+            throw BridgeError.message("Could not build the App ID request URL.")
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 45
+        try await applyAuthHeaders(to: &request, session: session)
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        if let errors = body?["errors"] as? [[String: Any]], !errors.isEmpty {
+            throw BridgeError.message("Apple rejected reading the App ID (HTTP \(statusCode)): \(Self.appleErrorText(errors))")
+        }
+        guard (200..<300).contains(statusCode) else {
+            // Refuse to continue blind: patching without knowing the
+            // current set could drop capabilities the App ID relies on.
+            throw BridgeError.message("Could not read the App ID's current capabilities (HTTP \(statusCode)). Nothing was changed.")
+        }
+
+        var capabilities: [Capability] = []
+        for item in body?["included"] as? [[String: Any]] ?? [] {
+            guard item["type"] as? String == "bundleIdCapabilities",
+                  let attributes = item["attributes"] as? [String: Any],
+                  attributes["enabled"] as? Bool == true,
+                  let relationships = item["relationships"] as? [String: Any],
+                  let capability = relationships["capability"] as? [String: Any],
+                  let capabilityData = capability["data"] as? [String: Any],
+                  let capabilityID = capabilityData["id"] as? String
+            else { continue }
+            let settings = attributes["settings"] as? [[String: Any]] ?? []
+            capabilities.append(Capability(id: capabilityID, settings: settings))
+        }
+        return capabilities
+    }
+
+    private func patchCapabilities(
+        _ capabilities: [Capability],
+        appID: AppID,
+        team: Team,
+        session: Session
+    ) async throws -> Int {
+        let url = DeveloperPortal.shared.servicesBaseURL
+            .appendingPathComponent("bundleIds")
+            .appendingPathComponent(appID.identifier)
+        let capabilityPayload: [[String: Any]] = capabilities.map { capability in
+            [
+                "type": "bundleIdCapabilities",
+                "attributes": ["enabled": true, "settings": capability.settings],
+                "relationships": ["capability": ["data": ["type": "capabilities", "id": capability.id]]]
+            ]
+        }
+        let payload: [String: Any] = [
+            "data": [
+                "type": "bundleIds",
+                "id": appID.identifier,
+                "attributes": [
+                    "identifier": appID.bundleIdentifier,
+                    "teamId": team.identifier,
+                    "seedId": team.identifier,
+                    "bundleType": "bundle",
+                    "name": appID.name,
+                    "hasExclusiveManagedCapabilities": false
+                ],
+                "relationships": ["bundleIdCapabilities": ["data": capabilityPayload]]
+            ]
+        ]
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "PATCH"
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        request.timeoutInterval = 45
+        try await applyAuthHeaders(to: &request, session: session)
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        if let errors = body?["errors"] as? [[String: Any]], !errors.isEmpty {
+            throw BridgeError.message("Apple rejected the capability update (HTTP \(statusCode)): \(Self.appleErrorText(errors))")
+        }
+        guard (200..<300).contains(statusCode), body?["data"] is [String: Any] else {
+            let raw = String(data: data, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            throw BridgeError.message(
+                "Unable to update the App ID (HTTP \(statusCode)): \(raw.isEmpty ? "No server error details were returned." : String(raw.prefix(1200)))"
+            )
+        }
+        return statusCode
+    }
+
+    private func applyAuthHeaders(to request: inout URLRequest, session: Session) async throws {
+        let anisetteData = try await fetchAnisetteData()
+        AnisetteDataManager.toHTTPHeaders(data: anisetteData).forEach {
+            request.setValue($0.value, forHTTPHeaderField: $0.key)
+        }
+        let headers = DeveloperPortal.shared.customHeaders
+        request.setValue("application/vnd.api+json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+        request.setValue("en-us", forHTTPHeaderField: "Accept-Language")
+        request.setValue(headers.developerServices.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(headers.grandSlam.authApp, forHTTPHeaderField: "X-Apple-App-Info")
+        request.setValue(session.xcodeVersion, forHTTPHeaderField: "X-Xcode-Version")
+        request.setValue(session.dsid, forHTTPHeaderField: "X-Apple-I-Identity-Id")
+        request.setValue(session.authToken, forHTTPHeaderField: "X-Apple-GS-Token")
+        request.setValue(anisetteData.locale, forHTTPHeaderField: "X-Apple-I-Locale")
+    }
+
+    // MARK: - Anisette
+
+    private func fetchAnisetteData() async throws -> AnisetteData {
+        let keychain = BridgeKeychain.shared
+        let savedIdentifier = keychain.anisetteDeviceIdentifier
+        let identifier = savedIdentifier ?? UUID()
+        let savedBlob = savedIdentifier == nil ? nil : keychain.adiBlob
+
+        let manager = AnisetteDataManager(mode: .remote(server: anisetteServerURL))
+        let headers = AnisetteRequestHeaders().with {
+            $0.clientInfo = anisetteClientInfo
+            $0.userAgent = anisetteUserAgent
+        }
+
+        let result: (data: AnisetteData, newAdiBlob: Data?)
+        do {
+            result = try await manager.fetchAnisetteData(
+                identifier: identifier,
+                existingAdiBlob: savedBlob,
+                headers: headers
+            )
+        } catch SideSign.AnisetteError.badServerResponse(_, let payload)
+            where savedBlob != nil && payload.contains("-45061") {
+            // Provisioning expired; retry once with a fresh session.
+            NSLog("[Amethyst] MemoryLimitBridge anisette provisioning expired, retrying fresh")
+            keychain.adiBlob = nil
+            result = try await manager.fetchAnisetteData(identifier: identifier, headers: headers)
+        }
+
+        if let newBlob = result.newAdiBlob {
+            keychain.anisetteDeviceIdentifier = identifier
+            keychain.adiBlob = newBlob
+        }
+        return result.data
+    }
+
+    // MARK: - Errors
+
+    private enum BridgeError: LocalizedError {
+        case message(String)
+        var errorDescription: String? {
+            switch self {
+            case .message(let text): return text
+            }
+        }
+    }
+
+    private static func appleErrorText(_ errors: [[String: Any]]) -> String {
+        let message = errors.compactMap {
+            ($0["detail"] as? String) ?? ($0["title"] as? String) ?? ($0["code"] as? String)
+        }.joined(separator: "; ")
+        return message.isEmpty ? "Unknown Apple API error" : message
+    }
+
+    private static func describe(_ error: Error) -> String {
+        var lines: [String] = []
+        if let localized = error as? LocalizedError,
+           let description = localized.errorDescription, !description.isEmpty {
+            lines.append(description)
+        } else {
+            lines.append((error as NSError).localizedDescription)
+        }
+        if let localized = error as? LocalizedError {
+            if let reason = localized.failureReason { lines.append("Reason: \(reason)") }
+            if let suggestion = localized.recoverySuggestion { lines.append("Suggestion: \(suggestion)") }
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
+// MARK: - Keychain (anisette provisioning only, never passwords)
+
+private final class BridgeKeychain {
+    static let shared = BridgeKeychain()
+
+    private let service = (Bundle.main.bundleIdentifier ?? "org.angelauramc.amethyst") + ".memorylimit"
+
+    var anisetteDeviceIdentifier: UUID? {
+        get {
+            guard let data = read(key: "anisetteDeviceIdentifier"),
+                  let string = String(data: data, encoding: .utf8)
+            else { return nil }
+            return UUID(uuidString: string)
+        }
+        set {
+            write(key: "anisetteDeviceIdentifier", data: newValue?.uuidString.data(using: .utf8))
+        }
+    }
+
+    var adiBlob: Data? {
+        get { read(key: "adiBlob") }
+        set { write(key: "adiBlob", data: newValue) }
+    }
+
+    private func read(key: String) -> Data? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess else { return nil }
+        return item as? Data
+    }
+
+    private func write(key: String, data: Data?) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key
+        ]
+        SecItemDelete(query as CFDictionary)
+        guard let data else { return }
+        var attributes = query
+        attributes[kSecValueData as String] = data
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(attributes as CFDictionary, nil)
+    }
+}

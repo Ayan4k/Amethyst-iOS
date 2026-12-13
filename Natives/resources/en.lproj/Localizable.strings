@@ -565,3 +565,53 @@
 "jit.pairing.error.network" = "The pairing host could not advertise or accept a connection. Allow Local Network access and connect to Wi-Fi, then retry.";
 "jit.pairing.error.handshake" = "Pairing failed. Check the code in Settings and retry. The saved pairing record was kept.";
 "jit.pairing.error.timeout" = "Pairing timed out after three minutes. Return to Amethyst and start a new session.";
+
+/* Memory Limit settings */
+"preference.section.memory" = "Memory Limit";
+"preference.section.footer.memory" = "Enable Increased Memory Limit on the App ID this copy of Amethyst was signed with, so iOS allows the game to use more RAM.";
+"preference.title.memory_limit" = "Memory Limit";
+"preference.detail.memory_limit" = "Check the current memory limit and enable Increased Memory Limit for this app without another app.";
+
+"memory.section.status" = "Status";
+"memory.section.status.footer" = "Available memory is what iOS currently allows this app to use before it is terminated. Increased Memory Limit raises that ceiling.";
+"memory.section.account" = "Apple Account";
+"memory.section.team" = "Developer Team";
+"memory.section.app_id" = "App ID";
+
+"memory.status.available" = "Available memory";
+"memory.status.physical" = "Device memory";
+"memory.status.entitlement" = "Increased Memory Limit";
+"memory.status.eva" = "Extended Virtual Addressing";
+"memory.status.enabled" = "Enabled";
+"memory.status.not_enabled" = "Not enabled";
+"memory.status.working" = "Working...";
+"memory.status.signing_in" = "Signing in...";
+"memory.status.signed_in" = "Signed in. Fetching App IDs...";
+"memory.status.fetching_app_ids" = "Fetching App IDs...";
+"memory.status.app_id_matched" = "Matched the App ID of this installed copy of Amethyst.";
+"memory.status.app_id_pick" = "No App ID exactly matches this installed copy. Pick the App ID Amethyst was signed with.";
+"memory.status.enabling" = "Enabling Increased Memory Limit...";
+
+"memory.signin.title" = "Sign in to Apple";
+"memory.signin.message" = "Sign in with the Apple Account used to sign this copy of Amethyst. Your password is only used for this sign-in and is never stored.";
+"memory.signin.apple_id" = "Apple ID";
+"memory.signin.password" = "Password";
+"memory.signin.action" = "Sign In";
+"memory.signin.empty" = "Enter your Apple ID and password.";
+"memory.signout" = "Sign Out";
+
+"memory.2fa.title" = "Verification Code";
+"memory.2fa.message" = "Enter the verification code sent to your trusted devices or phone number.";
+"memory.2fa.placeholder" = "Code";
+"memory.2fa.action" = "Verify";
+
+"memory.team.none" = "No teams";
+"memory.app_id.none" = "No App IDs loaded";
+"memory.app_id.this_app" = "this app";
+"memory.app_id.already_enabled" = "Increased Memory Limit already enabled on this App ID.";
+
+"memory.enable.title" = "Enable Increased Memory Limit";
+"memory.enable.confirm" = "Enable Increased Memory Limit on %@? Existing capabilities of this App ID are preserved. Afterwards you must reinstall or refresh Amethyst from SideStore/AltStore for the new provisioning profile to take effect.";
+"memory.enable.action" = "Enable Increased Memory Limit";
+"memory.enable.done" = "Done";
+"memory.enable.reinstall" = "Now reinstall or refresh Amethyst from SideStore/AltStore so the new provisioning profile is applied. Your data stays in place when you update the app. Then reopen this section and check that Increased Memory Limit shows Enabled.";
