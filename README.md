@@ -4,8 +4,8 @@
 
 1. Download **SideInstaller** from this website:
    https://sideinstaller.net/install.html
-2. Inside SideInstaller, install the **nightly** version of **LiveContainer + SideStore**.
-3. Download the **Amethyst IPA** and install it in **LiveContainer**.
+2. After installing SideInstaller, open it and install the **nightly** version of **LiveContainer + SideStore**.
+3. Come back and install the **Amethyst IPA** from here: [Releases](https://github.com/Ayan4k/Amethyst-iOS/releases)
 
 First time opening Amethyst? Open **Setup** (the first item in the sidebar). It has two things: **Memory Limit** and **JIT setup**.
 
