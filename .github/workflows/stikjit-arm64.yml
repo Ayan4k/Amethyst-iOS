@@ -189,7 +189,7 @@ jobs:
         run: |
           export PATH="$RUNNER_TEMP/tools/bin:/usr/local/bin:$PATH"
           variant="$(cat scripts/gl4es-patches/variant.txt 2>/dev/null | tr -d '[:space:]' || true)"
-          if [ -n "$variant" ]; then app_version="1.2.0-$variant"; else app_version="1.2.0"; fi
+          if [ -n "$variant" ]; then app_version="5.0-$variant"; else app_version="5.0"; fi
           echo "building version $app_version"
           make -j$(sysctl -n hw.ncpu) BOOTJDK="$BOOTJDK" VERSION="$app_version" dsym package PLATFORM=2
           make -j$(sysctl -n hw.ncpu) BOOTJDK="$BOOTJDK" VERSION="$app_version" dsym package PLATFORM=2 TROLLSTORE_JIT_ENT=1
