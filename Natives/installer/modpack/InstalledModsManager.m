@@ -125,8 +125,12 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
 }
 + (NSArray *)planForEntries:(NSArray *)entries requested:(NSArray *)requested filters:(NSDictionary *)filters error:(NSError **)error {
     if (!IMString(filters[@"mcVersion"]).length || !IMString(filters[@"loader"]).length) { if (error) *error = IMError(@"mods.installed.profile_required", nil); return nil; }
+    // Absent flag keeps the old behaviour for any other caller.
+    BOOL autoResolve = filters[@"autoResolveDependencies"] ? [filters[@"autoResolveDependencies"] boolValue] : YES;
     NSMutableDictionary *selected = [NSMutableDictionary new], *providers = [NSMutableDictionary new], *explicit = [NSMutableDictionary new], *pins = [NSMutableDictionary new], *disabled = [NSMutableDictionary new];
-    for (NSDictionary *entry in entries) {
+    // With auto resolve off, only the requested mod is planned: existing mods
+    // are not validated and no dependencies are fetched or enabled.
+    for (NSDictionary *entry in autoResolve ? entries : @[]) {
         NSString *project = IMString(entry[@"version"][@"project_id"]), *provider = entry[@"provider"];
         if (!project.length || ![entry[@"enabled"] boolValue]) continue;
         NSString *key = IMID(provider, project);
@@ -150,7 +154,7 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
         NSString *key = IMID(provider, project); selected[key] = version; explicit[key] = version[@"id"]; providers[key] = provider; disabled[key] = request[@"disabled"] ?: @NO;
     }
     // Revisit dependencies after pinned versions replace a candidate. Detect cycles by version ID.
-    NSMutableSet *visited = [NSMutableSet new]; NSMutableArray *queue = selected.allKeys.mutableCopy;
+    NSMutableSet *visited = [NSMutableSet new]; NSMutableArray *queue = autoResolve ? selected.allKeys.mutableCopy : [NSMutableArray new];
     NSUInteger steps = 0;
     while (queue.count) {
         if (++steps > 512 || selected.count > 128) { if (error) *error = IMError(@"mods.installed.conflict", nil); return nil; }
@@ -185,7 +189,7 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
         }
     }
     // Check incompatibilities against the final enabled set, including existing dependents.
-    for (NSString *key in selected) {
+    for (NSString *key in autoResolve ? selected : @{}) {
         if ([disabled[key] boolValue]) continue;
         for (NSDictionary *dep in selected[key][@"dependencies"] ?: @[]) {
             if (![dep[@"dependency_type"] isEqual:@"incompatible"]) continue;

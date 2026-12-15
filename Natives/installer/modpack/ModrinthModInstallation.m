@@ -1,6 +1,7 @@
 #import "ModrinthModInstallation.h"
 #import "ModrinthAPI.h"
 #import "InstalledModsManager.h"
+#import "LauncherPreferences.h"
 #import "AFURLSessionManager.h"
 #include <CommonCrypto/CommonDigest.h>
 
@@ -338,14 +339,22 @@ static BOOL MIMissingFileStatus(NSURLResponse *response) {
 }
 - (void)installVersion:(NSDictionary *)version resolvingDependenciesWithFilters:(NSDictionary *)filters {
     if (![self.fileExtension isEqual:@"jar"]) { [self installVersion:version]; return; }
-    [self startDependencyOperation:version filters:filters];
+    [self startDependencyOperation:version filters:filters resolveDependencies:getPrefBool(@"general.auto_resolve_dependencies")];
 }
-- (void)resolveDependenciesWithFilters:(NSDictionary *)filters { [self startDependencyOperation:nil filters:filters]; }
+- (void)resolveDependenciesWithFilters:(NSDictionary *)filters {
+    // The Installed tab button is an explicit request, so it resolves even
+    // when automatic resolution during installs is turned off.
+    [self startDependencyOperation:nil filters:filters resolveDependencies:YES];
+}
 - (void)enableVersion:(NSDictionary *)version resolvingDependenciesWithFilters:(NSDictionary *)filters {
     NSMutableDictionary *context = filters.mutableCopy; context[@"enableRequested"] = @YES;
-    [self startDependencyOperation:version filters:context];
+    [self startDependencyOperation:version filters:context resolveDependencies:getPrefBool(@"general.auto_resolve_dependencies")];
 }
-- (void)startDependencyOperation:(NSDictionary *)version filters:(NSDictionary *)filters {
+- (void)startDependencyOperation:(NSDictionary *)version filters:(NSDictionary *)filters resolveDependencies:(BOOL)resolveDependencies {
+    NSMutableDictionary *context = filters.mutableCopy ?: [NSMutableDictionary new];
+    context[@"autoResolveDependencies"] = @(resolveDependencies);
+    filters = context;
+    NSLog(@"[Mods] Auto resolve dependencies: %@", resolveDependencies ? @"on" : @"off");
     if (self.busy || self.checking) return;
     if (activeInstallation) { self.error = MIError(@"mods.install.busy"); [self changed]; return; }
     self.busy = YES; self.checking = YES; self.verifying = NO; self.error = nil;

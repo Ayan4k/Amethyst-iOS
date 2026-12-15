@@ -720,6 +720,27 @@ static NSString *MRCategorySymbol(NSString *category) {
     cell.accessibilityIdentifier = @"content-open-folder";
     return cell;
 }
+- (UITableViewCell *)autoResolveCell {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    cell.textLabel.text = localize(@"mods.auto_resolve_dependencies", nil);
+    cell.detailTextLabel.text = localize(@"mods.auto_resolve_dependencies_help", nil);
+    cell.detailTextLabel.numberOfLines = 0;
+    cell.imageView.image = [UIImage systemImageNamed:@"puzzlepiece.extension"];
+    cell.imageView.tintColor = self.view.tintColor;
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    UISwitch *toggle = [UISwitch new];
+    toggle.on = getPrefBool(@"general.auto_resolve_dependencies");
+    toggle.accessibilityIdentifier = @"mods-auto-resolve-dependencies";
+    toggle.accessibilityLabel = cell.textLabel.text;
+    [toggle addTarget:self action:@selector(autoResolveChanged:) forControlEvents:UIControlEventValueChanged];
+    cell.accessoryView = toggle;
+    return cell;
+}
+- (void)autoResolveChanged:(UISwitch *)sender {
+    setPrefBool(@"general.auto_resolve_dependencies", sender.on);
+    NSLog(@"[Mods] Auto resolve dependencies turned %@", sender.on ? @"on" : @"off");
+    [self.tableView reloadData];
+}
 - (void)openContentFolder {
     [self.searchBar resignFirstResponder];
     NSString *directory = self.contentDirectory;
@@ -748,7 +769,7 @@ static NSString *MRCategorySymbol(NSString *category) {
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.isInstalledMode ? 2 : 3; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (self.isInstalledMode) return section == 0 ? (self.installedOperation.busy ? 2 : 3) : MAX(1, self.visibleInstalledEntries.count);
-    if (section == 0) return 1;
+    if (section == 0) return [self.contentType isEqual:@"mod"] ? 2 : 1;
     if (section == 1) return [self.contentType isEqual:@"mod"] ? 5 : 4;
     return self.results.count + ((self.loading || self.searchError || !self.results.count || !self.reachedLastPage) ? 1 : 0);
 }
@@ -762,7 +783,7 @@ static NSString *MRCategorySymbol(NSString *category) {
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (self.isInstalledMode) return [self installedCell:tableView indexPath:indexPath];
-    if (indexPath.section == 0) return [self openFolderCell];
+    if (indexPath.section == 0) return indexPath.row == 0 ? [self openFolderCell] : [self autoResolveCell];
     if (indexPath.section == 1) {
         NSInteger filterRow = [self filterRow:indexPath.row];
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
@@ -804,7 +825,7 @@ static NSString *MRCategorySymbol(NSString *category) {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (self.isInstalledMode) { [self selectInstalled:indexPath]; return; }
     if (indexPath.section == 0) {
-        [self openContentFolder];
+        if (indexPath.row == 0) [self openContentFolder];
     } else if (indexPath.section == 1) {
         [self.searchBar resignFirstResponder];
         NSInteger filterRow = [self filterRow:indexPath.row];
@@ -866,7 +887,8 @@ static NSString *MRCategorySymbol(NSString *category) {
             [cancel addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) { [self.installedOperation cancel]; }] forControlEvents:UIControlEventTouchUpInside]; cell.accessoryView = cancel;
         } else {
             cell.textLabel.text = localize(indexPath.row == 0 ? @"mods.installed.check_updates" : @"mods.installed.dependencies", nil);
-            cell.detailTextLabel.text = indexPath.row == 0 && self.installedLoading ? localize(@"mods.loading", nil) : nil;
+            cell.detailTextLabel.text = indexPath.row == 0 && self.installedLoading ? localize(@"mods.loading", nil)
+                : indexPath.row == 1 && !getPrefBool(@"general.auto_resolve_dependencies") ? localize(@"mods.installed.dependencies_manual", nil) : nil;
             cell.textLabel.textColor = [ModrinthModInstallation isInstalling] || self.installedLoading ? UIColor.secondaryLabelColor : self.view.tintColor;
         }
         return cell;
@@ -933,7 +955,7 @@ static NSString *MRCategorySymbol(NSString *category) {
     if (!entries.count) { if (self.installedError) [self refreshInstalled:YES]; return; }
     NSDictionary *entry = entries[indexPath.row];
     UIAlertController *menu = [UIAlertController alertControllerWithTitle:entry[@"project"][@"title"] ?: entry[@"filename"] message:entry[@"filename"] preferredStyle:UIAlertControllerStyleActionSheet];
-    [menu addAction:[UIAlertAction actionWithTitle:localize([entry[@"enabled"] boolValue] ? @"mods.installed.disable" : entry[@"version"] ? @"mods.installed.enable" : @"mods.installed.enable_file", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    [menu addAction:[UIAlertAction actionWithTitle:localize([entry[@"enabled"] boolValue] ? @"mods.installed.disable" : entry[@"version"] && getPrefBool(@"general.auto_resolve_dependencies") ? @"mods.installed.enable" : @"mods.installed.enable_file", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         if (![entry[@"enabled"] boolValue] && entry[@"version"]) [self runInstalledVersion:entry[@"version"] entry:entry enable:YES]; else [self changeInstalledEntry:entry remove:NO];
     }]];
     if (entry[@"update"]) [menu addAction:[UIAlertAction actionWithTitle:localize(@"mods.install.update", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { [self runInstalledVersion:entry[@"update"] entry:entry enable:NO]; }]];

@@ -490,6 +490,9 @@
 "mods.installed.actions" = "Manage selected profile";
 "mods.installed.check_updates" = "Check for updates";
 "mods.installed.dependencies" = "Resolve dependencies";
+"mods.installed.dependencies_manual" = "Automatic resolution is off. Tap to resolve now.";
+"mods.auto_resolve_dependencies" = "Auto resolve dependencies";
+"mods.auto_resolve_dependencies_help" = "Install required dependencies automatically when installing or enabling a mod";
 "mods.installed.resolving" = "Resolving required dependencies…";
 "mods.installed.downloading" = "Downloading mods and dependencies…";
 "mods.installed.empty" = "No installed mods match this search";
