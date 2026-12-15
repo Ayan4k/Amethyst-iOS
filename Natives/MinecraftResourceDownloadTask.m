@@ -12,6 +12,11 @@
 
 @interface MinecraftResourceDownloadTask ()
 @property AFURLSessionManager* manager;
+@property(nonatomic, readwrite, getter=isCancelled) BOOL cancelled;
+// Destination paths that did not exist before this download. On cancel
+// they are removed again; pre-existing files are never touched.
+@property NSMutableSet<NSString*>* cleanupPaths;
+- (void)removeDownloadedFileAtPath:(NSString *)path;
 @end
 
 @implementation MinecraftResourceDownloadTask
@@ -25,11 +30,15 @@
     self.manager = [[AFURLSessionManager alloc] initWithSessionConfiguration:configuration];
     self.fileList = [NSMutableArray new];
     self.progressList = [NSMutableArray new];
+    self.cleanupPaths = [NSMutableSet new];
     return self;
 }
 
 // Add file to the queue
 - (NSURLSessionDownloadTask *)createDownloadTask:(NSString *)url size:(NSUInteger)size sha:(NSString *)sha altName:(NSString *)altName toPath:(NSString *)path success:(void (^)())success {
+    if (self.cancelled) {
+        return nil;
+    }
     BOOL fileExists = [NSFileManager.defaultManager fileExistsAtPath:path];
     // logSuccess?
     if (fileExists && [self checkSHA:sha forFile:path altName:altName]) {
@@ -52,10 +61,24 @@
         }
         [NSFileManager.defaultManager createDirectoryAtPath:path.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
         [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+        if (!fileExists) {
+            @synchronized (self.cleanupPaths) {
+                [self.cleanupPaths addObject:path];
+            }
+        }
         return [NSURL fileURLWithPath:path];
     } completionHandler:^(NSURLResponse * _Nonnull response, NSURL * _Nullable filePath, NSError * _Nullable error) {
-        if (self.progress.cancelled) {
-            // Ignore any further errors
+        if (self.cancelled || self.progress.cancelled) {
+            // Cancelled (or errored out): if this file was newly created by
+            // this download and raced past the cancel cleanup, remove it
+            // now so no partial install is left behind.
+            BOOL shouldClean;
+            @synchronized (self.cleanupPaths) {
+                shouldClean = [self.cleanupPaths containsObject:path];
+            }
+            if (self.cancelled && shouldClean) {
+                [self removeDownloadedFileAtPath:path];
+            }
         } else if (error != nil) {
             [self finishDownloadWithError:error file:name];
         } else if (![self checkSHA:sha forFile:path altName:altName]) {
@@ -193,7 +216,7 @@
         NSURLSessionDownloadTask *task = [self createDownloadTask:url size:size sha:sha altName:name toPath:path success:nil];
         if (task) {
             [tasks addObject:task];
-        } else if (self.progress.cancelled) {
+        } else if (self.cancelled || self.progress.cancelled) {
             return nil;
         }
     }
@@ -232,7 +255,7 @@
         NSURLSessionDownloadTask *task = [self createDownloadTask:url size:size sha:hash altName:name toPath:path success:nil];
         if (task) {
             [tasks addObject:task];
-        } else if (self.progress.cancelled) {
+        } else if (self.cancelled || self.progress.cancelled) {
             return nil;
         }
     }
@@ -240,9 +263,12 @@
 }
 
 - (void)downloadVersion:(NSDictionary *)version {
+    if (self.cancelled) return;
     [self prepareForDownload];
     [self downloadVersionMetadata:version success:^{
+        if (self.cancelled) return;
         [self downloadAssetMetadataWithSuccess:^{
+            if (self.cancelled) return;
             NSArray *libTasks = [self downloadClientLibraries];
             NSArray *assetTasks = [self downloadClientAssets];
             // Drop the 1 byte we set initially
@@ -266,6 +292,7 @@
 #pragma mark - Modpack installation
 
 - (void)downloadModpackFromAPI:(ModpackAPI *)api detail:(NSDictionary *)modDetail atIndex:(NSUInteger)selectedVersion {
+    if (self.cancelled) return;
     [self prepareForDownload];
 
     NSString *url = modDetail[@"versionUrls"][selectedVersion];
@@ -276,6 +303,7 @@
     NSString *packagePath = [NSTemporaryDirectory() stringByAppendingFormat:@"/%@.zip", name];
 
     NSURLSessionDownloadTask *task = [self createDownloadTask:url size:size sha:sha altName:nil toPath:packagePath success:^{
+        if (self.cancelled) return;
         NSString *path = [NSString stringWithFormat:@"%s/custom_gamedir/%@", getenv("GAME_DIR"), name];
         [api downloader:self submitDownloadTasksFromPackage:packagePath toPath:path];
     }];
@@ -297,9 +325,56 @@
     self.progress.totalUnitCount = 1;
     [self.fileList removeAllObjects];
     [self.progressList removeAllObjects];
+    @synchronized (self.cleanupPaths) {
+        [self.cleanupPaths removeAllObjects];
+    }
+}
+
+// Remove a file this download newly created, plus any parent directories
+// it leaves empty inside the game dir (an empty versions/<id> folder would
+// otherwise make a cancelled version look installed).
+- (void)removeDownloadedFileAtPath:(NSString *)path {
+    [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+    NSString *gameDir = @(getenv("GAME_DIR") ?: "");
+    NSString *parent = path.stringByDeletingLastPathComponent;
+    while (gameDir.length && [parent hasPrefix:gameDir] && ![parent isEqualToString:gameDir]) {
+        if ([NSFileManager.defaultManager contentsOfDirectoryAtPath:parent error:nil].count) {
+            break;
+        }
+        [NSFileManager.defaultManager removeItemAtPath:parent error:nil];
+        parent = parent.stringByDeletingLastPathComponent;
+    }
+}
+
+- (void)cancelDownload {
+    if (self.cancelled || self.progress.finished) {
+        return;
+    }
+    self.cancelled = YES;
+    NSLog(@"[MCDL] Download cancelled by user");
+    [self.progress cancel];
+    [self.manager invalidateSessionCancelingTasks:YES resetSession:YES];
+    // Remove everything this download newly created. Files still in flight
+    // never reach their destination (NSURLSession discards the partial
+    // temp file), and any completion that races past this point removes
+    // its own file in the completion handler above.
+    NSArray<NSString*> *paths;
+    @synchronized (self.cleanupPaths) {
+        paths = self.cleanupPaths.allObjects;
+    }
+    for (NSString *path in paths) {
+        [self removeDownloadedFileAtPath:path];
+    }
+    if (self.handleCancel) {
+        self.handleCancel();
+    }
 }
 
 - (void)finishDownloadWithErrorString:(NSString *)error {
+    if (self.cancelled) {
+        // User cancelled: no error dialog, handleCancel already reset the UI
+        return;
+    }
     [self.progress cancel];
     [self.manager invalidateSessionCancelingTasks:YES resetSession:YES];
     showDialog(localize(@"Error", nil), error);

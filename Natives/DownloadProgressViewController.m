@@ -21,6 +21,10 @@ static void *TotalProgressObserverContext = &TotalProgressObserverContext;
 - (void)loadView {
     [super loadView];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(actionClose)];
+    // Cancel actually stops the download (for a wrong-version pick);
+    // Close only dismisses this sheet while downloading continues.
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(actionCancel)];
+    self.navigationItem.leftBarButtonItem.tintColor = UIColor.systemRedColor;
     self.tableView.allowsSelection = NO;
 
     // Load WFWorkflowProgressView
@@ -45,6 +49,12 @@ static void *TotalProgressObserverContext = &TotalProgressObserverContext;
     [self.navigationController dismissViewControllerAnimated:YES completion:nil];
 }
 
+- (void)actionCancel {
+    self.navigationItem.leftBarButtonItem.enabled = NO;
+    [self.task cancelDownload];
+    [self actionClose];
+}
+
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     NSProgress *progress = object;
     if (context == CellProgressObserverContext) {
@@ -61,6 +71,9 @@ static void *TotalProgressObserverContext = &TotalProgressObserverContext;
     } else if (context == TotalProgressObserverContext) {
         dispatch_async(dispatch_get_main_queue(), ^{
             self.title = progress.localizedDescription;
+            if (progress.finished) {
+                self.navigationItem.leftBarButtonItem.enabled = NO;
+            }
             if (self.fileListCount != self.task.fileList.count) {
                 [self.tableView reloadData];
             }

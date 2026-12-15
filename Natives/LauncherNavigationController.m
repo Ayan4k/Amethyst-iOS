@@ -344,19 +344,32 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     }
 
     self.task = [MinecraftResourceDownloadTask new];
+    MinecraftResourceDownloadTask *task = self.task;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         __weak LauncherNavigationController *weakSelf = self;
-        self.task.handleError = ^{
+        task.handleError = ^{
             dispatch_async(dispatch_get_main_queue(), ^{
                 [weakSelf setInteractionEnabled:YES forDownloading:YES];
-                weakSelf.task = nil;
+                if (weakSelf.task == task) weakSelf.task = nil;
                 weakSelf.progressVC = nil;
             });
         };
-        [self.task downloadVersion:object];
+        task.handleCancel = ^{
+            dispatch_async(dispatch_get_main_queue(), ^{
+                @try {
+                    [task.progress removeObserver:weakSelf forKeyPath:@"fractionCompleted"];
+                } @catch(id anException) {}
+                weakSelf.progressViewMain.observedProgress = nil;
+                [weakSelf setInteractionEnabled:YES forDownloading:YES];
+                if (weakSelf.task == task) weakSelf.task = nil;
+                weakSelf.progressVC = nil;
+            });
+        };
+        [task downloadVersion:object];
         dispatch_async(dispatch_get_main_queue(), ^{
-            self.progressViewMain.observedProgress = self.task.progress;
-            [self.task.progress addObserver:self
+            if (weakSelf.task != task || task.isCancelled) return;
+            weakSelf.progressViewMain.observedProgress = task.progress;
+            [task.progress addObserver:weakSelf
                 forKeyPath:@"fractionCompleted"
                 options:NSKeyValueObservingOptionInitial
                 context:ProgressObserverContext];
@@ -394,6 +407,9 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     if (context != ProgressObserverContext) {
         [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+        return;
+    }
+    if (!self.task || self.task.isCancelled) {
         return;
     }
 
@@ -441,20 +457,33 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     }
     [self setInteractionEnabled:NO forDownloading:YES];
     self.task = [MinecraftResourceDownloadTask new];
+    MinecraftResourceDownloadTask *task = self.task;
     NSDictionary *userInfo = notification.userInfo;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         __weak LauncherNavigationController *weakSelf = self;
-        self.task.handleError = ^{
+        task.handleError = ^{
             dispatch_async(dispatch_get_main_queue(), ^{
                 [weakSelf setInteractionEnabled:YES forDownloading:YES];
-                weakSelf.task = nil;
+                if (weakSelf.task == task) weakSelf.task = nil;
                 weakSelf.progressVC = nil;
             });
         };
-        [self.task downloadModpackFromAPI:notification.object detail:userInfo[@"detail"] atIndex:[userInfo[@"index"] unsignedLongValue]];
+        task.handleCancel = ^{
+            dispatch_async(dispatch_get_main_queue(), ^{
+                @try {
+                    [task.progress removeObserver:weakSelf forKeyPath:@"fractionCompleted"];
+                } @catch(id anException) {}
+                weakSelf.progressViewMain.observedProgress = nil;
+                [weakSelf setInteractionEnabled:YES forDownloading:YES];
+                if (weakSelf.task == task) weakSelf.task = nil;
+                weakSelf.progressVC = nil;
+            });
+        };
+        [task downloadModpackFromAPI:notification.object detail:userInfo[@"detail"] atIndex:[userInfo[@"index"] unsignedLongValue]];
         dispatch_async(dispatch_get_main_queue(), ^{
-            self.progressViewMain.observedProgress = self.task.progress;
-            [self.task.progress addObserver:self
+            if (weakSelf.task != task || task.isCancelled) return;
+            weakSelf.progressViewMain.observedProgress = task.progress;
+            [task.progress addObserver:weakSelf
                 forKeyPath:@"fractionCompleted"
                 options:NSKeyValueObservingOptionInitial
                 context:ProgressObserverContext];
