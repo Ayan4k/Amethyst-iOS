@@ -48,6 +48,7 @@ static __weak SurfaceViewController *touchOwner;
 
 @property(nonatomic) TrackedTextField *inputTextField;
 @property(nonatomic) UIButton *touchEscapeButton;
+@property(nonatomic) UIButton *touchKeyboardButton;
 @property(nonatomic) NSMutableArray* swipeableButtons;
 @property(nonatomic) ControlButton* swipingButton;
 @property(nonatomic) UITouch *primaryTouch, *hotbarTouch;
@@ -1079,6 +1080,21 @@ JNIEXPORT void JNICALL Java_org_lwjgl_sdl_AmethystTouch_nativeEnable(JNIEnv *env
     CallbackBridge_nativeSendKey(GLFW_KEY_ESCAPE, 0, 0, 0);
 }
 
+- (void)toggleTouchKeyboard {
+    if (directTouch && directGUI && self.view.window && UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
+        [self keyboardGesture:nil];
+    }
+}
+
+JNIEXPORT void JNICALL Java_org_lwjgl_sdl_AmethystTouch_nativeKeyboard(JNIEnv *env, jclass cls, jboolean visible) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        SurfaceViewController *owner = touchOwner;
+        if (owner && owner.inputTextField.isFirstResponder != (BOOL)visible) {
+            [owner toggleTouchKeyboard];
+        }
+    });
+}
+
 - (void)showTouchEscape:(BOOL)visible {
     if (visible && !self.touchEscapeButton) {
         // A sibling of touchView keeps the button out of the game's touch recognizers.
@@ -1099,11 +1115,32 @@ JNIEXPORT void JNICALL Java_org_lwjgl_sdl_AmethystTouch_nativeEnable(JNIEnv *env
             [button.heightAnchor constraintEqualToConstant:44]
         ]];
         self.touchEscapeButton = button;
+
+        UIButton *keyboard = [UIButton buttonWithType:UIButtonTypeSystem];
+        keyboard.translatesAutoresizingMaskIntoConstraints = NO;
+        keyboard.backgroundColor = button.backgroundColor;
+        keyboard.layer.cornerRadius = button.layer.cornerRadius;
+        keyboard.tintColor = UIColor.whiteColor;
+        keyboard.accessibilityLabel = localize(@"game.menu.touch_keyboard", nil);
+        [keyboard setImage:[UIImage systemImageNamed:@"keyboard"] forState:UIControlStateNormal];
+        [keyboard addTarget:self action:@selector(toggleTouchKeyboard) forControlEvents:UIControlEventTouchUpInside];
+        [self.rootView addSubview:keyboard];
+        [NSLayoutConstraint activateConstraints:@[
+            [keyboard.leftAnchor constraintEqualToAnchor:button.rightAnchor constant:6],
+            [keyboard.topAnchor constraintEqualToAnchor:button.topAnchor],
+            [keyboard.widthAnchor constraintEqualToAnchor:button.widthAnchor],
+            [keyboard.heightAnchor constraintEqualToAnchor:button.heightAnchor]
+        ]];
+        self.touchKeyboardButton = keyboard;
     }
     self.touchEscapeButton.hidden = !visible;
+    self.touchKeyboardButton.hidden = !visible;
 }
 
 - (void)setDirectTouchEnabled:(BOOL)enabled gui:(BOOL)gui {
+    if (directTouch && directGUI && (!enabled || !gui)) {
+        [self.inputTextField resignFirstResponder];
+    }
     if (gui != directGUI) {
         [self cancelDirectTouches];
         directGUI = gui;

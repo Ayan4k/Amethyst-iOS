@@ -20,6 +20,16 @@ public final class AmethystTouch {
     private static volatile Stats stats;
     private static native void nativeEnable(boolean enabled, boolean gui);
 
+    private static native void nativeKeyboard(boolean visible);
+    private static volatile boolean textRequested;
+
+    // Minecraft can focus an edit box before the render hook enters GUI mode.
+    static void textInput(boolean requested) {
+        if (textRequested == requested) return;
+        textRequested = requested;
+        if (active && inGui) nativeKeyboard(requested);
+    }
+
     public static void frame(boolean enabled, boolean gui) {
         if (enabled != active || gui != inGui) {
             if (enabled && !active && METRICS) stats = new Stats();
@@ -30,6 +40,7 @@ public final class AmethystTouch {
             }
             inGui = gui;
             active = enabled;
+            if (enabled && gui && textRequested) nativeKeyboard(true);
         }
         if (retryNeeded) retryCancels();
         if (stats != null) stats.frame();
