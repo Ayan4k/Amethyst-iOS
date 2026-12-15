@@ -11,6 +11,7 @@
 #import "input/ControllerInput.h"
 #import "input/GyroInput.h"
 #import "input/KeyboardInput.h"
+#import "TouchContacts.h"
 
 #import "JavaLauncher.h"
 #import "LauncherPreferences.h"
@@ -18,7 +19,6 @@
 #import "PLProfiles.h"
 #import "SurfaceViewController.h"
 #import "sdl3_hook.h"
-#import "TouchContacts.h"
 #import "TrackedTextField.h"
 #import "UIKit+hook.h"
 #import "ios_uikit_bridge.h"
@@ -287,15 +287,6 @@ static __weak SurfaceViewController *touchOwner;
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     [self setNeedsUpdateOfPrefersPointerLocked];
-}
-
-- (void)touchWillResignActive:(NSNotification *)note {
-    [self cancelDirectTouches];
-}
-
-- (void)viewDidDisappear:(BOOL)animated {
-    [self cancelDirectTouches];
-    [super viewDidDisappear:animated];
 }
 
 - (void)updateAudioSettings {
@@ -1058,6 +1049,15 @@ JNIEXPORT void JNICALL Java_org_lwjgl_sdl_AmethystTouch_nativeEnable(JNIEnv *env
     } else {
         AmethystSDL3ForwardInput(AM_SDL_INPUT_TOUCH, action, c.id, 0, 0, c.x, c.y);
     }
+}
+
+- (void)touchWillResignActive:(NSNotification *)note {
+    [self cancelDirectTouches];
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [self cancelDirectTouches];
+    [super viewDidDisappear:animated];
 }
 
 - (void)cancelDirectTouches {
