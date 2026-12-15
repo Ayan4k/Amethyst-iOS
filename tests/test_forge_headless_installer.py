@@ -24,6 +24,12 @@ class ForgeHeadlessInstallerTests(unittest.TestCase):
         self.assertIn("launchHeadlessInstallerJVM", nav)
         self.assertIn("-Djava.awt.headless=true", launcher)
         self.assertIn("[ForgeInstaller] headless install starting", launcher)
+        # setupOptions asserts windowWidth/windowHeight; the headless installer
+        # has no window, so it must skip game options setup entirely.
+        self.assertIn("skipping game options setup for headless install", launcher)
+        guard = launcher.index("if (headlessJar) {\n        // The installer has no window")
+        setup = launcher.index("[MinecraftOptionUtils setupOptionsAtGameDir")
+        self.assertLess(guard, setup)
 
     def test_installer_exit_reports_instead_of_closing_app(self):
         hook = read("Natives/main_hook.m")

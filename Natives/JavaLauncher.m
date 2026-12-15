@@ -442,7 +442,13 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
     } else {
         unsetenv("AME_GRAPHICS_BACKEND");
     }
-    [MinecraftOptionUtils setupOptionsAtGameDir:gameDir graphicsBackend:graphicsBackend];
+    if (headlessJar) {
+        // The installer has no window: setupOptions asserts windowWidth/windowHeight
+        // and writes game options, neither of which a console install needs.
+        NSLog(@"[ForgeInstaller] skipping game options setup for headless install");
+    } else {
+        [MinecraftOptionUtils setupOptionsAtGameDir:gameDir graphicsBackend:graphicsBackend];
+    }
 
     /*
      * What the game itself asks for decides how a GL context is served. MinecraftOptionUtils only
