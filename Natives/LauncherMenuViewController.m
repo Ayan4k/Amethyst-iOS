@@ -231,13 +231,11 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
 }
 
 - (UIBarButtonItem *)drawUpdateButton {
-    if (!self.updateBtnItem) {
-        self.updateBtnItem = [[UIBarButtonItem alloc] initWithImage:nil
-                                                              style:UIBarButtonItemStylePlain
-                                                             target:self
-                                                             action:@selector(updateButtonTapped:)];
-        [self refreshUpdateButton];
-    }
+    // Always rebuild from the current state: screens such as Profiles ask
+    // for the icon in viewWillAppear, and returning the cached item left
+    // them showing the grey "checking" symbol after the automatic check
+    // had already finished.
+    [self refreshUpdateButton];
     return self.updateBtnItem;
 }
 
@@ -270,9 +268,31 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
     UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightSemibold];
     UIImage *image = [UIImage systemImageNamed:symbol withConfiguration:config];
     if (!image) image = [UIImage systemImageNamed:@"arrow.down.circle" withConfiguration:config];
-    self.updateBtnItem.image = image;
-    self.updateBtnItem.tintColor = color;
-    self.updateBtnItem.accessibilityLabel = label;
+
+    // Build a fresh item and swap it into every navigation bar that holds
+    // the old one. The same item instance used to be shared by the menu and
+    // every content screen, and mutating its image/tint in place did not
+    // redraw the Profiles bar, so it kept the grey checking symbol even
+    // though the automatic check had finished. Reassigning the items array
+    // forces each bar to redraw with the new state.
+    UIBarButtonItem *oldItem = self.updateBtnItem;
+    UIBarButtonItem *newItem = [[UIBarButtonItem alloc] initWithImage:image
+                                                                  style:UIBarButtonItemStylePlain
+                                                                 target:self
+                                                                 action:@selector(updateButtonTapped:)];
+    newItem.tintColor = color;
+    newItem.accessibilityLabel = label;
+    self.updateBtnItem = newItem;
+    self.navigationItem.rightBarButtonItem = newItem;
+    for (LauncherMenuCustomItem *option in self.options) {
+        UIViewController *vc = option.vcArray.firstObject;
+        NSArray<UIBarButtonItem *> *items = vc.navigationItem.rightBarButtonItems;
+        if (!oldItem || ![items containsObject:oldItem]) continue;
+        NSMutableArray<UIBarButtonItem *> *updated = items.mutableCopy;
+        updated[[items indexOfObject:oldItem]] = newItem;
+        vc.navigationItem.rightBarButtonItems = updated;
+    }
+    NSLog(@"[UpdateCheck] icon refreshed state=%ld", (long)self.updateState);
 }
 
 - (void)updateButtonTapped:(id)sender {
