@@ -284,6 +284,11 @@
                              localize(@"preference.touch_input_mode.original", nil)],
               @"enableCondition": whenNotInGame
             },
+            @{@"key": @"touch_shortcuts",
+              @"hasDetail": @YES,
+              @"icon": @"rectangle.and.hand.point.up.left",
+              @"type": self.typeSwitch,
+            },
             @{@"key": @"gesture_mouse",
                 @"icon": @"cursorarrow.click",
                 @"hasDetail": @YES,

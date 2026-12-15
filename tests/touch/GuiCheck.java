@@ -52,9 +52,29 @@ public class GuiCheck {
                 }
                 assert !SDL_PollEvent(e);
             }
+            // TouchController.json binds GLFW F3 and L in one button.
+            // A cancelled hold must release both keys just like a normal release.
+            for (int pass=0; pass<2; pass++) {
+                int[] glfw={292,76,76,292};
+                int f3=SDLScancode.SDL_SCANCODE_F3, l=SDLScancode.SDL_SCANCODE_L;
+                try (MemoryStack stack=MemoryStack.stackPush()) {
+                    SDL_Event e=SDL_Event.calloc(stack);
+                    for (int i=0; i<4; i++) {
+                        SDL3Bridge.onInput(2,glfw[i],0,i<2 ? 1 : 0,0,0,0);
+                        assert SDL_PollEvent(e);
+                        assert e.type()==(i<2 ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP);
+                        assert e.key().scancode()==((i==0 || i==3) ? f3 : l);
+                        assert !e.key().repeat();
+                        var state=SDLKeyboard.SDL_GetKeyboardState();
+                        assert (state.get(f3)!=0)==(i<3);
+                        assert (state.get(l)!=0)==(i==1);
+                        assert !SDL_PollEvent(e);
+                    }
+                }
+            }
             SDL_DestroyWindow(window);
         }
         SDLInit.SDL_Quit();
-        System.out.println("SDL virtual display: menu press, drag, release and cancel, 4 sizes, Esc down/up with no duplicate events passed");
+        System.out.println("SDL virtual display: menu press, drag, release and cancel, 4 sizes, Esc and F3+L down/up with no duplicate events passed");
     }
 }

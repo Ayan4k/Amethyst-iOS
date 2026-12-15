@@ -502,3 +502,7 @@
 "preference.touch_input_mode.auto" = "Automatic";
 "preference.touch_input_mode.original" = "Original controls";
 "preference.detail.touch_input_mode" = "On Minecraft 26.4, Automatic uses a compatible TouchController when enabled. Original controls skips TouchController on the next Fabric launch without removing the mod.";
+
+"preference.title.touch_shortcuts" = "TouchController shortcuts";
+"preference.detail.touch_shortcuts" = "Edit the separate layout in the in-game side menu. The default F3+L button records a performance profile.";
+"game.menu.touch_shortcuts" = "TouchController shortcuts";

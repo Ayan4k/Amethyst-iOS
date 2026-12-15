@@ -41,6 +41,8 @@
             @"hardware_hide": @YES,
             @"recording_hide": @YES,
             @"touch_input_mode": @"auto",
+            @"touch_layout": @"TouchController.json",
+            @"touch_shortcuts": @YES,
             @"gesture_mouse": @YES,
             @"gesture_hotbar": @YES,
             @"disable_haptics": @NO,

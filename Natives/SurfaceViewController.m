@@ -33,15 +33,16 @@
 int memorystatus_control(uint32_t command, int32_t pid, uint32_t flags, void *buffer, size_t buffersize);
 #define MEMORYSTATUS_CMD_SET_JETSAM_TASK_LIMIT        6
 
+static const int AMShortcutCancel = -100;
 static int currentHotbarSlot = -1;
 static GameSurfaceView* pojavWindow;
 static __weak SurfaceViewController *touchOwner;
 
 @interface SurfaceViewController ()<UITextFieldDelegate, UIGestureRecognizerDelegate> {
     AMContacts contacts;
-    BOOL directTouch, directGUI, previousEdge;
+    BOOL directTouch, directGUI, previousToggle;
     int guiFinger;
-    CGFloat previousAlpha;
+    NSMutableSet<ControlButton *> *heldControls;
 }
 
 @property(nonatomic) NSDictionary* metadata;
@@ -125,6 +126,7 @@ static __weak SurfaceViewController *touchOwner;
     self.rootView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.frame.size.width + 30.0, self.view.frame.size.height)];
     [self.view addSubview:self.rootView];
 
+    heldControls = [NSMutableSet set];
     self.ctrlView = [[ControlLayout alloc] initWithFrame:getSafeArea(self.view.frame)];
 
     [self performSelector:@selector(initCategory_Navigation)];
@@ -350,6 +352,11 @@ static __weak SurfaceViewController *touchOwner;
     [self.ctrlView hideViewFromCapture:self.shouldHideControlsFromRecording];
     self.ctrlView.frame = getSafeArea(self.view.frame);
 
+    if (directTouch) {
+        if (!getPrefBool(@"control.touch_shortcuts")) [self releaseControlButtons];
+        self.ctrlView.alpha = getPrefBool(@"control.touch_shortcuts") ? 1 : 0;
+    }
+
     // Update gestures state
     self.slideableHotbar = getPrefBool(@"control.slideable_hotbar");
     self.enableMouseGestures = getPrefBool(@"control.gesture_mouse");
@@ -431,12 +438,13 @@ static __weak SurfaceViewController *touchOwner;
 }
 
 - (void)updateControlHiddenState:(BOOL)hide {
+    BOOL playing = directTouch ? !directGUI : isGrabbing;
     for (UIView *view in self.ctrlView.subviews) {
         ControlButton *button = (ControlButton *)view;
         if (!button.canBeHidden) continue;
         BOOL hidden = hide || !(
-            (isGrabbing && [button.properties[@"displayInGame"] boolValue]) ||
-            (!isGrabbing && [button.properties[@"displayInMenu"] boolValue]));
+            (playing && [button.properties[@"displayInGame"] boolValue]) ||
+            (!playing && [button.properties[@"displayInMenu"] boolValue]));
         if (!hidden && ![button isKindOfClass:ControlSubButton.class]) {
             button.hidden = hidden;
             if ([button isKindOfClass:ControlDrawer.class]) {
@@ -462,7 +470,7 @@ static __weak SurfaceViewController *touchOwner;
     [self setNeedsUpdateOfPrefersPointerLocked];
 
     // Update buttons visibility
-    [self updateControlHiddenState:NO];
+    [self updateControlHiddenState:directTouch && self.toggleHidden];
 }
 
 - (void)launchMinecraft {
@@ -480,14 +488,42 @@ static __weak SurfaceViewController *touchOwner;
     });
 }
 
+- (BOOL)usesTouchShortcuts {
+    return directTouch;
+}
+
+- (NSString *)currentControlFile {
+    if (!directTouch) return [PLProfiles resolveKeyForCurrentProfile:@"defaultTouchCtrl"];
+    NSString *name = getPrefObject(@"control.touch_layout");
+    NSString *folder = [@(getenv("AME_HOME")) stringByAppendingPathComponent:@"controlmap"];
+    if (!name.length || ![NSFileManager.defaultManager fileExistsAtPath:[folder stringByAppendingPathComponent:name]]) {
+        return @"TouchController.json";
+    }
+    return name;
+}
+
+- (void)releaseControlButtons {
+    for (ControlButton *button in heldControls.allObjects) {
+        [self executebtn:button withAction:AMShortcutCancel];
+        if (button.isToggleOn) {
+            button.isToggleOn = NO;
+            button.backgroundColor = button.savedBackgroundColor;
+        }
+    }
+    self.swipingButton = nil;
+}
+
 - (void)loadCustomControls {
+    [self releaseControlButtons];
+    self.ctrlView.alpha = (!directTouch || getPrefBool(@"control.touch_shortcuts")) ? 1 : 0;
     self.edgeGesture.enabled = YES;
     [self.swipeableButtons removeAllObjects];
-    NSString *controlFile = [PLProfiles resolveKeyForCurrentProfile:@"defaultTouchCtrl"];
-    [self.ctrlView loadControlFile:controlFile];
+    [self.ctrlView loadControlFile:self.currentControlFile];
 
     ControlButton *menuButton;
     for (ControlButton *button in self.ctrlView.subviews) {
+        // Only an actual button hit consumes the touch. Blank space passes through ControlLayout.
+        if (directTouch) button.properties[@"passThruEnabled"] = @NO;
         BOOL isSwipeable = [button.properties[@"isSwipeable"] boolValue];
 
         button.canBeHidden = YES;
@@ -503,6 +539,9 @@ static __weak SurfaceViewController *touchOwner;
         [button addTarget:self action:@selector(executebtn_down:) forControlEvents:UIControlEventTouchDown];
         [button addTarget:self action:@selector(executebtn_up_inside:) forControlEvents:UIControlEventTouchUpInside];
         [button addTarget:self action:@selector(executebtn_up_outside:) forControlEvents:UIControlEventTouchUpOutside];
+        if (directTouch && !isSwipeable) {
+            [button addTarget:self action:@selector(cancelShortcut:) forControlEvents:UIControlEventTouchCancel];
+        }
 
         if (isSwipeable) {
             UIPanGestureRecognizer *panRecognizerButton = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(executebtn_swipe:)];
@@ -525,7 +564,6 @@ static __weak SurfaceViewController *touchOwner;
             options:UIMenuOptionsDisplayInline children:items];
         menuButton.showsMenuAsPrimaryAction = YES;
         self.edgeGesture.enabled = directTouch;
-        if (directTouch) previousEdge = NO;
     }
 }
 
@@ -883,9 +921,20 @@ static __weak SurfaceViewController *touchOwner;
 #pragma mark - On-screen button functions
 
 - (void)executebtn:(ControlButton *)sender withAction:(int)action {
+    if (!sender) return;
     int held = action == ACTION_DOWN;
-    for (int i = 0; i < 4; i++) {
+    if (held) [heldControls addObject:sender];
+    else {
+        if (directTouch && ![heldControls containsObject:sender]) return;
+        [heldControls removeObject:sender];
+    }
+    // Release the chord in reverse order so the debug modifier is released last.
+    for (int slot = 0; slot < 4; slot++) {
+        int i = directTouch && !held ? 3 - slot : slot;
         int keycode = ((NSNumber *)sender.properties[@"keycodes"][i]).intValue;
+        // Interrupted shortcuts should release physical keys, never trigger an up-only action.
+        if (action == AMShortcutCancel && keycode < 0 && keycode != SPECIALBTN_MOUSEPRI &&
+            keycode != SPECIALBTN_MOUSESEC && keycode != SPECIALBTN_MOUSEMID) continue;
         if (keycode < 0) {
             switch (keycode) {
                 case SPECIALBTN_KEYBOARD:
@@ -955,6 +1004,10 @@ static __weak SurfaceViewController *touchOwner;
             CallbackBridge_nativeSendKey(keycode, 0, held, 0);
         }
     }
+}
+
+- (void)cancelShortcut:(ControlButton *)sender {
+    if (!sender.isToggleOn) [self executebtn:sender withAction:AMShortcutCancel];
 }
 
 - (void)executebtn_down:(ControlButton *)sender
@@ -1054,10 +1107,12 @@ JNIEXPORT void JNICALL Java_org_lwjgl_sdl_AmethystTouch_nativeEnable(JNIEnv *env
 
 - (void)touchWillResignActive:(NSNotification *)note {
     [self cancelDirectTouches];
+    if (directTouch) [self releaseControlButtons];
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
     [self cancelDirectTouches];
+    if (directTouch) [self releaseControlButtons];
     [super viewDidDisappear:animated];
 }
 
@@ -1143,27 +1198,31 @@ JNIEXPORT void JNICALL Java_org_lwjgl_sdl_AmethystTouch_nativeKeyboard(JNIEnv *e
     }
     if (gui != directGUI) {
         [self cancelDirectTouches];
+        if (directTouch) [self releaseControlButtons];
         directGUI = gui;
+        if (enabled == directTouch) [self updateControlHiddenState:self.toggleHidden];
     }
     [self showTouchEscape:enabled && gui];
     if (enabled == directTouch) return;
     if (enabled) {
-        previousAlpha = self.ctrlView.alpha;
-        previousEdge = self.edgeGesture.enabled;
-        self.ctrlView.alpha = 0;
-        self.edgeGesture.enabled = YES; // keep the menu accessible without a virtual button
+        previousToggle = self.toggleHidden;
+        self.toggleHidden = NO;
         if (self.primaryTouch) [self sendTouchEvent:self.primaryTouch withUIEvent:nil withEvent:ACTION_UP];
         if (self.hotbarTouch) [self sendTouchEvent:self.hotbarTouch withUIEvent:nil withEvent:ACTION_UP];
         self.primaryTouch = self.hotbarTouch = nil;
     } else {
         [self cancelDirectTouches];
-        self.ctrlView.alpha = previousAlpha;
-        self.edgeGesture.enabled = previousEdge;
+        self.toggleHidden = previousToggle;
     }
+    [self releaseControlButtons];
     directTouch = enabled;
+    NSMutableArray *items = self.menuArray.mutableCopy;
+    items[2] = enabled ? @"game.menu.touch_shortcuts" : @"game.menu.custom_controls";
+    self.menuArray = items;
     if (enabled) self.menuArray = [self.menuArray arrayByAddingObject:@"game.menu.touch_keyboard"];
     else self.menuArray = [self.menuArray subarrayWithRange:NSMakeRange(0, self.menuArray.count - 1)];
     [self.menuView reloadData];
+    [self loadCustomControls];
     self.mousePointerView.hidden = enabled || isGrabbing || !virtualMouseEnabled;
     for (UIGestureRecognizer *g in @[self.tapGesture, self.doubleTapGesture, self.longPressGesture,
                                     self.longPressTwoGesture]) g.enabled = !enabled;

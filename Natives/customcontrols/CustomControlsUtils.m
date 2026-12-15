@@ -223,6 +223,20 @@ BOOL convertLayoutIfNecessary(NSMutableDictionary* dict) {
     return YES;
 }
 
+void generateTouchShortcuts(void) {
+    NSString *path = [@(getenv("AME_HOME")) stringByAppendingPathComponent:@"controlmap/TouchController.json"];
+    if ([NSFileManager.defaultManager fileExistsAtPath:path]) return;
+    NSDictionary *button = createDefaultControlButton(@"F3+L", (int[]){GLFW_KEY_F3, GLFW_KEY_L, 0, 0},
+        @"${right} - 12 * ${margin}", @"4 * ${margin}", 68, 44, NO, NO, YES, NO, 2);
+    NSDictionary *layout = @{@"version": @8, @"scaledAt": @100, @"mControlDataList": @[button],
+                             @"mDrawerDataList": @[], @"mJoystickDataList": @[]};
+    NSError *error = nil;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:layout options:NSJSONWritingPrettyPrinted error:&error];
+    if (![data writeToFile:path options:NSDataWritingWithoutOverwriting error:&error]) {
+        NSLog(@"Could not create touch shortcuts: %@", error.localizedDescription);
+    }
+}
+
 void generateAndSaveDefaultControl() {
     NSString *defaultPath = [NSString stringWithFormat:@"%s/controlmap/default.json", getenv("AME_HOME")];
     if ([NSFileManager.defaultManager fileExistsAtPath:defaultPath]) {

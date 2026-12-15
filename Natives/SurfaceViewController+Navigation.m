@@ -129,9 +129,18 @@ static CGPoint lastCenterPoint;
 
 - (void)actionOpenCustomControls {
     [self animateMenuScale:1 duration:0.5];
+    [self releaseControlButtons];
     [self.ctrlView removeAllButtons];
     CustomControlsViewController *vc = [[CustomControlsViewController alloc] init];
     vc.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    if (self.usesTouchShortcuts) {
+        NSString *file = self.currentControlFile;
+        vc.getDefaultCtrl = ^{ return file; };
+        vc.setDefaultCtrl = ^(NSString *name){ setPrefObject(@"control.touch_layout", name); };
+        vc.selectOnSave = YES;
+        [self presentViewController:vc animated:NO completion:nil];
+        return;
+    }
     vc.setDefaultCtrl = ^(NSString *name){
         if (PLProfiles.current.selectedProfile[@"defaultTouchCtrl"]) {
             // Save default to current profile

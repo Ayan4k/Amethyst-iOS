@@ -294,3 +294,7 @@
 "preference.touch_input_mode.auto" = "自动";
 "preference.touch_input_mode.original" = "原版控制";
 "preference.detail.touch_input_mode" = "适用于 Minecraft 26.4。自动模式仅在兼容的 TouchController 已启用时接管触控。原版控制会在下次启动 Fabric 时跳过此模组，保留文件和配置。";
+
+"preference.title.touch_shortcuts" = "TouchController 快捷键";
+"preference.detail.touch_shortcuts" = "从游戏右侧菜单编辑独立布局。默认的 F3+L 按钮可录制性能报告。";
+"game.menu.touch_shortcuts" = "TouchController 快捷键";

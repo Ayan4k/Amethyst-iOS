@@ -284,6 +284,7 @@
             return;
         }
 
+        if (self.selectOnSave) self.setDefaultCtrl([field.text stringByAppendingPathExtension:@"json"]);
         if (exit) {
             [self dismissViewControllerAnimated:!isInGame completion:nil];
         }

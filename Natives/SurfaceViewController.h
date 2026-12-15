@@ -26,6 +26,9 @@ CGPoint lastVirtualMousePoint;
 - (void)keyboardGesture:(UIGestureRecognizer *)gesture;
 - (void)updateSavedResolution;
 - (void)updateGrabState;
+- (BOOL)usesTouchShortcuts;
+- (NSString *)currentControlFile;
+- (void)releaseControlButtons;
 
 + (GameSurfaceView *)surface;
 + (BOOL)isRunning;
