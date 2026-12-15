@@ -270,6 +270,7 @@ final class SDL3Bridge {
                     AmethystTouch.push(inputWindowId, a, b, f1, f2);
                     break;
                 case INPUT_GUI_TOUCH:
+                    AmethystTouch.gui(a);
                     if (a == 0) winSizeAt = 0;
                     if (a != 3) onCursor(a == 2 ? ACTION_MOVE : ACTION_DOWN, true, f1, f2);
                     if (a != 2) onButton(0, a == 0);
