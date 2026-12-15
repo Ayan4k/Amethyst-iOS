@@ -350,6 +350,15 @@ static BOOL MIMissingFileStatus(NSURLResponse *response) {
     NSMutableDictionary *context = filters.mutableCopy; context[@"enableRequested"] = @YES;
     [self startDependencyOperation:version filters:context resolveDependencies:getPrefBool(@"general.auto_resolve_dependencies")];
 }
+- (void)installVersionWithoutResolvingDependencies:(NSDictionary *)version filters:(NSDictionary *)filters {
+    NSLog(@"[Mods] Install anyway: skipping dependency resolution for %@", version[@"name"] ?: version[@"version_number"] ?: version[@"id"]);
+    [self startDependencyOperation:version filters:filters resolveDependencies:NO];
+}
+- (void)enableVersionWithoutResolvingDependencies:(NSDictionary *)version filters:(NSDictionary *)filters {
+    NSLog(@"[Mods] Enable anyway: skipping dependency resolution for %@", version[@"name"] ?: version[@"version_number"] ?: version[@"id"]);
+    NSMutableDictionary *context = filters.mutableCopy; context[@"enableRequested"] = @YES;
+    [self startDependencyOperation:version filters:context resolveDependencies:NO];
+}
 - (void)startDependencyOperation:(NSDictionary *)version filters:(NSDictionary *)filters resolveDependencies:(BOOL)resolveDependencies {
     NSMutableDictionary *context = filters.mutableCopy ?: [NSMutableDictionary new];
     context[@"autoResolveDependencies"] = @(resolveDependencies);

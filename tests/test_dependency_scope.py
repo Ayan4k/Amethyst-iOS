@@ -18,3 +18,13 @@ def test_errors_show_names_not_raw_ids():
 
 def test_auto_resolve_switch_unchanged():
     assert 'filters[@"autoResolveDependencies"]' in text
+
+def test_install_anyway_offered_on_dependency_error():
+    root = pathlib.Path(__file__).resolve().parents[1]
+    vc = (root / "Natives/installer/ModrinthModsViewController.m").read_text()
+    mgr = (root / "Natives/installer/modpack/InstalledModsManager.m").read_text()
+    inst = (root / "Natives/installer/modpack/ModrinthModInstallation.m").read_text()
+    assert 'info[@"amethystDependencyError"] = @YES' in mgr
+    assert "canInstallAnyway" in vc and "install_anyway" in vc
+    assert "installVersionWithoutResolvingDependencies" in inst
+    assert "resolveDependencies:NO" in inst

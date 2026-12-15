@@ -29,7 +29,10 @@ static NSData *IMPayload(id value) { return [value isKindOfClass:NSData.class] ?
 static NSError *IMError(NSString *key, NSString *detail) {
     NSString *message = NSLocalizedString(key, nil);
     if (detail.length) message = [message stringByAppendingFormat:@"\n%@", detail];
-    return [NSError errorWithDomain:@"InstalledMods" code:1 userInfo:@{NSLocalizedDescriptionKey:message}];
+    NSMutableDictionary *info = [@{NSLocalizedDescriptionKey:message} mutableCopy];
+    // Lets the UI offer "Install anyway" for dependency failures specifically.
+    if ([key isEqual:@"mods.installed.unresolved"] || [key isEqual:@"mods.installed.conflict"]) info[@"amethystDependencyError"] = @YES;
+    return [NSError errorWithDomain:@"InstalledMods" code:1 userInfo:info];
 }
 static ModpackAPI *IMAPI(NSString *provider) { return [provider isEqual:@"curseforge"] ? [CurseForgeAPI new] : [ModrinthAPI new]; }
 static NSString *IMID(NSString *provider, NSString *project) { return [NSString stringWithFormat:@"%@:%@", provider, project]; }

@@ -385,9 +385,16 @@ static NSString *MRCategorySymbol(NSString *category) {
     self.lastAttempt = version;
     [self.installation installVersion:version resolvingDependenciesWithFilters:self.filters];
 }
+- (BOOL)canInstallAnyway {
+    return self.lastAttempt && !self.installation.busy && [self.installation.error.userInfo[@"amethystDependencyError"] boolValue];
+}
+- (void)installAnyway {
+    if (![self canInstallAnyway]) return;
+    [self.installation installVersionWithoutResolvingDependencies:self.lastAttempt filters:self.filters];
+}
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return section == 0 ? (self.installation.busy || self.installation.error ? 4 : 3) : MAX(1, self.versions.count);
+    return section == 0 ? (self.installation.busy || self.installation.error ? ([self canInstallAnyway] ? 5 : 4) : 3) : MAX(1, self.versions.count);
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     return section == 0 ? MRFilterSummary(self.filters) : localize(@"mods.versions.title", nil);
@@ -429,9 +436,15 @@ static NSString *MRCategorySymbol(NSString *category) {
             cell.textLabel.text = [NSString stringWithFormat:localize(@"content.open_project", nil), ContentProviderTitle(self.project[@"provider"])];
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-        } else {
+        } else if (indexPath.row == 3) {
             cell.textLabel.text = localize(@"mods.install.retry", nil);
             cell.detailTextLabel.text = self.installation.error.localizedDescription;
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        } else {
+            cell.textLabel.text = localize(@"mods.install.install_anyway", nil);
+            cell.textLabel.textColor = UIColor.systemOrangeColor;
+            cell.detailTextLabel.text = localize(@"mods.install.install_anyway_help", nil);
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
         }
@@ -475,6 +488,8 @@ static NSString *MRCategorySymbol(NSString *category) {
     } else if (indexPath.row == 3 && !self.installation.busy) {
         self.retryAfterChecking = self.lastAttempt != nil;
         [self.installation inspectWithVersions:self.versions ?: @[]];
+    } else if (indexPath.row == 4) {
+        [self installAnyway];
     }
 }
 @end
@@ -498,6 +513,8 @@ static NSString *MRCategorySymbol(NSString *category) {
 @property(nonatomic) NSError *installedError;
 @property(nonatomic) NSUInteger installedGeneration;
 @property(nonatomic) ModrinthModInstallation *installedOperation;
+@property(nonatomic) NSDictionary *installedAttemptVersion, *installedAttemptEntry;
+@property(nonatomic) BOOL installedAttemptEnable;
 
 @end
 
@@ -925,13 +942,36 @@ static NSString *MRCategorySymbol(NSString *category) {
             [self refreshInstalled:YES];
         } else if (self.isInstalledMode) [self.tableView reloadData];
     };
+    self.installedAttemptVersion = version; self.installedAttemptEntry = entry; self.installedAttemptEnable = enable;
     if (!version) [self.installedOperation resolveDependenciesWithFilters:self.profileDefaults];
     else if (enable) [self.installedOperation enableVersion:version resolvingDependenciesWithFilters:self.profileDefaults];
     else [self.installedOperation installVersion:version resolvingDependenciesWithFilters:self.profileDefaults];
 }
 - (void)showInstalledError:(NSError *)error {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:localize(@"Error", nil) message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDefault handler:nil]];
+    if ([error.userInfo[@"amethystDependencyError"] boolValue] && self.installedAttemptVersion) {
+        [alert addAction:[UIAlertAction actionWithTitle:localize(@"mods.install.install_anyway", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            NSDictionary *version = self.installedAttemptVersion, *entry = self.installedAttemptEntry;
+            BOOL enable = self.installedAttemptEnable;
+            // Rebuild the operation like a fresh attempt, then skip resolution.
+            NSString *directory = self.installedDirectory; NSArray *context = self.profileSignature;
+            self.installedOperation = [ModrinthModInstallation installationForDirectory:directory projectID:entry[@"version"][@"project_id"] ?: @"" provider:entry[@"provider"] ?: @"modrinth"];
+            __weak typeof(self) weakSelf = self;
+            __block BOOL wasBusy = NO;
+            self.installedOperation.stateChanged = ^{
+                typeof(self) self = weakSelf; if (!self || ![context isEqual:self.profileSignature]) return;
+                if (self.installedOperation.busy) wasBusy = YES;
+                if (wasBusy && !self.installedOperation.busy && !self.installedOperation.checking) {
+                    wasBusy = NO;
+                    if (self.installedOperation.error) [self showInstalledError:self.installedOperation.error];
+                    [self refreshInstalled:YES];
+                } else if (self.isInstalledMode) [self.tableView reloadData];
+            };
+            if (enable) [self.installedOperation enableVersionWithoutResolvingDependencies:version filters:self.profileDefaults];
+            else [self.installedOperation installVersionWithoutResolvingDependencies:version filters:self.profileDefaults];
+        }]];
+    }
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleCancel handler:nil]];
     if (!self.presentedViewController) [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)changeInstalledEntry:(NSDictionary *)entry remove:(BOOL)remove {

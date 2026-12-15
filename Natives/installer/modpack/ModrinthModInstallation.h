@@ -26,5 +26,8 @@ FOUNDATION_EXPORT NSNotificationName const ModrinthModInstallStateDidChangeNotif
 - (void)installVersion:(NSDictionary *)version resolvingDependenciesWithFilters:(NSDictionary *)filters;
 - (void)enableVersion:(NSDictionary *)version resolvingDependenciesWithFilters:(NSDictionary *)filters;
 - (void)resolveDependenciesWithFilters:(NSDictionary *)filters;
+// "Install anyway": plan only this version, skipping dependency resolution.
+- (void)installVersionWithoutResolvingDependencies:(NSDictionary *)version filters:(NSDictionary *)filters;
+- (void)enableVersionWithoutResolvingDependencies:(NSDictionary *)version filters:(NSDictionary *)filters;
 - (void)cancel;
 @end

@@ -515,6 +515,8 @@
 "mods.installed.remove_confirm" = "Remove %@ from this profile? Mods that depend on it may stop working.";
 "mods.installed.profile_required" = "Select a profile with a Minecraft version and mod loader to resolve dependencies.";
 "mods.installed.unresolved" = "A required dependency could not be resolved for this profile. No mod files were changed.";
+"mods.install.install_anyway" = "Install anyway";
+"mods.install.install_anyway_help" = "Install this mod without its unresolved dependencies. It may not work until they are installed.";
 "mods.installed.conflict" = "The required versions conflict with other enabled mods. No mod files were changed.";
 "mods.installed.enable_file" = "Enable";
 "content.modrinth.invalid_categories" = "Invalid Modrinth category response.";
