@@ -810,7 +810,11 @@
         self.forgeList[indexPath.section][indexPath.row];
     
     versionString = [versionString copy];
-    
+    // Sections are keyed by Minecraft version for both vendors; the headless
+    // installer needs it to pick a Java runtime for the target game.
+    NSString *minecraftVersion = indexPath.section < self.versionList.count ?
+        [self.versionList[indexPath.section] copy] : nil;
+
     [self.dataLock unlock];
     
     self.currentDownloadIndexPath = indexPath;
@@ -863,7 +867,8 @@
 
             LauncherNavigationController *navVC = (id)((UISplitViewController *)self.presentingViewController).viewControllers[1];
             NSString *vendor = [self.currentVendor copy];
-            [navVC installForgeHeadlessWithPath:outPath vendor:vendor presenter:self
+            [navVC installForgeHeadlessWithPath:outPath vendor:vendor
+                               minecraftVersion:minecraftVersion presenter:self
                                      completion:^(BOOL success, NSString *message) {
                 self.isInstalling = NO;
                 tableView.allowsSelection = YES;
