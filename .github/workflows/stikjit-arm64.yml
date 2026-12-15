@@ -1,5 +1,5 @@
-name: Build with built-in StikJIT (macOS 27 arm64)
-run-name: ${{ inputs.build_name || 'Build with built-in StikJIT (macOS 27 arm64)' }}
+name: Test builds
+run-name: ${{ inputs.build_name || 'Test builds' }}
 
 on:
   workflow_dispatch:
