@@ -141,6 +141,15 @@ MOBILEGL_SOURCE_DIR	?= $(SOURCEDIR)/Natives/external/MobileGL
 MOLTENVK_LIBRARY    ?= $(SOURCEDIR)/Natives/resources/Frameworks/libMoltenVK.dylib
 MOBILEGL_LOG_LEVEL   ?= MOBILEGL_LOG_LEVEL_INFO
 
+# The optional helper keeps the host compatible with iOS 14. It requires the
+# macOS Swift toolchain; StikJIT's release framework recommends Xcode 27.1+.
+BUILTIN_STIKJIT ?= $(if $(and $(filter Darwin,$(DETECTPLAT)),$(filter 0,$(IOS)),$(filter 2,$(PLATFORM))),1,0)
+ifeq ($(BUILTIN_STIKJIT),1)
+ifneq ($(DETECTPLAT)-$(IOS)-$(PLATFORM),Darwin-0-2)
+$(error BUILTIN_STIKJIT=1 requires building the iOS device target on macOS)
+endif
+endif
+
 # Function to use later for checking dependencies
 METHOD_DEPCHECK   = $(shell $(1) >/dev/null 2>&1 && echo 1)
 
@@ -281,6 +290,7 @@ help:
 	echo '    make all                            Builds the entire app'
 	echo '    make native                         Builds the native app'
 	echo '    make java                           Builds the Java app'
+	echo '    make stikjit                        Builds the optional built-in JIT helper'
 	echo '    make jre                            Downloads/unpacks the iOS JREs'
 	echo '    make assets                         Compiles Assets.xcassets'
 	echo '    make payload                        Makes Payload/AngelAuraAmethyst.app'
@@ -297,7 +307,7 @@ check:
 		$(info $(shell printf "%-20s" "$(v)") = $(value $(v)))) \
 	)
 
-native: dep_mg
+native: dep_mg dep_sidesign
 	echo '[Amethyst v$(VERSION)] native - start'
 	mkdir -p $(WORKINGDIR)
 	cd $(WORKINGDIR) && cmake \
@@ -490,6 +500,18 @@ dep_dh:
 	rm -rf $(WORKINGDIR)/dh
 	echo '[Amethyst v$(VERSION)] dep_dh - end'
 
+stikjit: native
+ifeq ($(BUILTIN_STIKJIT),1)
+	bash $(SOURCEDIR)/scripts/build-stikjit-helper.sh build $(SOURCEDIR) $(WORKINGDIR) "$(SDKPATH)" $(CMAKE_BUILD_TYPE)
+	bash $(SOURCEDIR)/scripts/build-ondevice-pairing.sh build $(SOURCEDIR) $(WORKINGDIR) "$(SDKPATH)" $(CMAKE_BUILD_TYPE)
+endif
+
+dep_sidesign:
+	@if [ "$$(uname -s)" = "Darwin" ]; then bash $(SOURCEDIR)/scripts/build-sidesign-bridge.sh $(SOURCEDIR) $(WORKINGDIR) "$(SDKPATH)"; else echo '[Amethyst] skipping SideSign bridge build outside macOS'; fi
+
+dep_zink_harmonise:
+	@if [ "$$GITHUB_ACTIONS" = "true" ]; then bash scripts/build-harmonise-libosmesa.sh; else echo '[Amethyst] skipping harmonise zink build outside CI'; fi
+
 payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan dep_jna dep_dh dep_zink_harmonise java jre assets stikjit
 	echo '[Amethyst v$(VERSION)] payload - start'
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs)
@@ -506,7 +528,14 @@ payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan dep_jna dep_dh de
 		done; \
 	done
 	cp $(WORKINGDIR)/*.dylib $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1
+	cp -R $(WORKINGDIR)/sidesign/MemoryLimitBridge.framework $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1
 	cp $(WORKINGDIR)/libjnidispatch.jnilib $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1
+ifeq ($(BUILTIN_STIKJIT),1)
+	bash $(SOURCEDIR)/scripts/build-stikjit-helper.sh embed $(SOURCEDIR) $(WORKINGDIR)
+	bash $(SOURCEDIR)/scripts/build-ondevice-pairing.sh embed $(SOURCEDIR) $(WORKINGDIR)
+else
+	rm -rf $(WORKINGDIR)/AngelAuraAmethyst.app/PlugIns/AmethystJITHelper.appex $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/StikJIT.framework $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/AmethystPairing.framework
+endif
 	cp -R $(SOURCEDIR)/JavaApp/libs/others/* $(WORKINGDIR)/AngelAuraAmethyst.app/libs/ || exit 1
 	for sub in $(LWJGL_SUBS); do mkdir -p $(WORKINGDIR)/AngelAuraAmethyst.app/libs/$$sub || exit 1; done
 	$(call METHOD_LWJGL_JARS,cp,$(WORKINGDIR)/AngelAuraAmethyst.app)
@@ -530,6 +559,9 @@ payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan dep_jna dep_dh de
 		$(call METHOD_MACHO,$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app,$(call METHOD_CHANGE_PLAT,$(PLATFORM),$$file)); \
 		$(call METHOD_MACHO,$(OUTPUTDIR)/java_runtimes,$(call METHOD_CHANGE_PLAT,$(PLATFORM),$$file)); \
 	fi
+	python3 $(SOURCEDIR)/scripts/check-bundle-deps.py '$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app' || exit 1
+	python3 $(SOURCEDIR)/scripts/check-bundle-deps.py '$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app' || exit 1
+	python3 $(SOURCEDIR)/scripts/check-bundle-deps.py '$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app' || exit 1
 	echo '[Amethyst v$(VERSION)] payload - end'
 
 deploy:
@@ -594,4 +626,4 @@ clean:
 	rm -rf $(OUTPUTDIR)
 	echo '[Amethyst v$(VERSION)] clean - end'
 
-.PHONY: all clean check native java jre package dsym deploy help
+.PHONY: all clean check native java jre package dsym deploy help stikjit
