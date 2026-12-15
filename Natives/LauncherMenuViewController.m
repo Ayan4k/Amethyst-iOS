@@ -317,7 +317,39 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
           (long)self.updateState, (unsigned long)replaced, (unsigned long)screens.count);
 }
 
+// The menu itself is not on screen in portrait/collapsed split view, so
+// presenting an alert from self silently does nothing (top.view.window is
+// nil). Always present from the actually visible view controller.
+- (UIViewController *)amethystTopViewController {
+    UIViewController *top = self.splitViewController ?: self;
+    while (YES) {
+        if (top.presentedViewController) {
+            top = top.presentedViewController;
+        } else if ([top isKindOfClass:UINavigationController.class] &&
+                   ((UINavigationController *)top).visibleViewController) {
+            top = ((UINavigationController *)top).visibleViewController;
+        } else if ([top isKindOfClass:UITabBarController.class] &&
+                   ((UITabBarController *)top).selectedViewController) {
+            top = ((UITabBarController *)top).selectedViewController;
+        } else {
+            break;
+        }
+    }
+    return top;
+}
+
+- (void)presentUpdateAlertWithTitle:(NSString *)title message:(NSString *)message {
+    UIViewController *top = [self amethystTopViewController];
+    if (!top.view.window) return;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+                                                                     message:message
+                                                              preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [top presentViewController:alert animated:YES completion:nil];
+}
+
 - (void)updateButtonTapped:(id)sender {
+    NSLog(@"[UpdateCheck] icon tapped state=%ld", (long)self.updateState);
     if (self.updateState == 2) {
         NSURL *pageURL = [NSURL URLWithString:self.availableUpdatePage ?: @"https://github.com/Ayan4k/Amethyst-iOS/releases"];
         if (pageURL) [UIApplication.sharedApplication openURL:pageURL options:@{} completionHandler:nil];
@@ -358,20 +390,30 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
         if (error || !data) {
             NSLog(@"[UpdateCheck] check failed silently: %@", error.localizedDescription);
             dispatch_async(dispatch_get_main_queue(), ^{
+                BOOL wasManual = self.manualUpdateCheck;
                 self.updateCheckInFlight = NO;
                 self.manualUpdateCheck = NO;
                 self.updateState = 3;
                 [self refreshUpdateButton];
+                if (wasManual) {
+                    [self presentUpdateAlertWithTitle:@"Couldn't check for updates"
+                                              message:@"Check your connection and try again."];
+                }
             });
             return;
         }
         NSDictionary *release = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         if (![release isKindOfClass:NSDictionary.class]) {
             dispatch_async(dispatch_get_main_queue(), ^{
+                BOOL wasManual = self.manualUpdateCheck;
                 self.updateCheckInFlight = NO;
                 self.manualUpdateCheck = NO;
                 self.updateState = 3;
                 [self refreshUpdateButton];
+                if (wasManual) {
+                    [self presentUpdateAlertWithTitle:@"Couldn't check for updates"
+                                              message:@"Check your connection and try again."];
+                }
             });
             return;
         }
@@ -379,10 +421,15 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
         NSString *page = release[@"html_url"];
         if (![tag isKindOfClass:NSString.class] || tag.length == 0) {
             dispatch_async(dispatch_get_main_queue(), ^{
+                BOOL wasManual = self.manualUpdateCheck;
                 self.updateCheckInFlight = NO;
                 self.manualUpdateCheck = NO;
                 self.updateState = 3;
                 [self refreshUpdateButton];
+                if (wasManual) {
+                    [self presentUpdateAlertWithTitle:@"Couldn't check for updates"
+                                              message:@"Check your connection and try again."];
+                }
             });
             return;
         }
@@ -396,15 +443,8 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
                 self.updateState = 1;
                 [self refreshUpdateButton];
                 if (wasManual) {
-                    UIViewController *top = self;
-                    while (top.presentedViewController) top = top.presentedViewController;
-                    if (!top.view.window) return;
                     NSString *message = [NSString stringWithFormat:@"Amethyst %@ is the latest version.", AMETHYST_CURRENT_RELEASE];
-                    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"You're up to date"
-                                                                                     message:message
-                                                                              preferredStyle:UIAlertControllerStyleAlert];
-                    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
-                    [top presentViewController:alert animated:YES completion:nil];
+                    [self presentUpdateAlertWithTitle:@"You're up to date" message:message];
                 }
             });
             return;
@@ -433,8 +473,7 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
         [defaults setObject:NSDate.date forKey:@"amethyst.updateCheck.lastDate"];
 
         dispatch_async(dispatch_get_main_queue(), ^{
-            UIViewController *top = self;
-            while (top.presentedViewController) top = top.presentedViewController;
+            UIViewController *top = [self amethystTopViewController];
             if (!top.view.window) return;
             NSString *message = [NSString stringWithFormat:@"Amethyst %@ is available. You are on %@.", latest, AMETHYST_CURRENT_RELEASE];
             UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Update available"
