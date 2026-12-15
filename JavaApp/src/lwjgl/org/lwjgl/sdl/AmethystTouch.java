@@ -9,6 +9,18 @@ import org.lwjgl.system.MemoryStack;
 /** Called by the 26.4 adapter only after TouchController has registered its SDL handler. */
 public final class AmethystTouch {
     private AmethystTouch() {}
+
+    /** Launcher endpoint for the optional TouchController SDL3 v1 protocol. */
+    public static final class ModeListener implements java.util.function.IntConsumer {
+        @Override public void accept(int mode) {
+            switch (mode) {
+                case 0: frame(false, false); break;
+                case 1: frame(true, false); break;
+                case 2: frame(true, true); break;
+                default: throw new IllegalArgumentException("Unknown touch mode " + mode);
+            }
+        }
+    }
     public static final long DEVICE = 0x414d455448595354L;
     private static final int[] TYPES = {SDLEvents.SDL_EVENT_FINGER_DOWN, SDLEvents.SDL_EVENT_FINGER_UP,
         SDLEvents.SDL_EVENT_FINGER_MOTION, SDLEvents.SDL_EVENT_FINGER_CANCELED};

@@ -595,8 +595,11 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
                                     prefix, ids, ids.length ? @"," : @""];
                 margv[++margc] = option.UTF8String;
             }
+            margv[++margc] = "-Dtouchcontroller.sdl3.modeListener.v1=";
             margv[++margc] = "-Damethyst.sdl.directTouch=false";
         } else {
+            margv[++margc] = "-Dtouchcontroller.sdl3.modeListener.v1=org.lwjgl.sdl.AmethystTouch$ModeListener";
+            // Keep the previous adapter JAR working during migration.
             margv[++margc] = "-Damethyst.sdl.directTouch=true";
         }
     }
