@@ -18,6 +18,7 @@
 #import "PLProfiles.h"
 #import "SurfaceViewController.h"
 #import "sdl3_hook.h"
+#import "TouchContacts.h"
 #import "TrackedTextField.h"
 #import "UIKit+hook.h"
 #import "ios_uikit_bridge.h"
@@ -34,13 +35,19 @@ int memorystatus_control(uint32_t command, int32_t pid, uint32_t flags, void *bu
 
 static int currentHotbarSlot = -1;
 static GameSurfaceView* pojavWindow;
+static __weak SurfaceViewController *touchOwner;
 
 @interface SurfaceViewController ()<UITextFieldDelegate, UIGestureRecognizerDelegate> {
+    AMContacts contacts;
+    BOOL directTouch, directGUI, previousEdge;
+    int guiFinger;
+    CGFloat previousAlpha;
 }
 
 @property(nonatomic) NSDictionary* metadata;
 
 @property(nonatomic) TrackedTextField *inputTextField;
+@property(nonatomic) UIButton *touchEscapeButton;
 @property(nonatomic) NSMutableArray* swipeableButtons;
 @property(nonatomic) ControlButton* swipingButton;
 @property(nonatomic) UITouch *primaryTouch, *hotbarTouch;
@@ -75,6 +82,9 @@ static GameSurfaceView* pojavWindow;
 - (void)viewDidLoad
 {
     [super viewDidLoad];
+    touchOwner = self;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(touchWillResignActive:)
+        name:UIApplicationWillResignActiveNotification object:nil];
     isControlModifiable = NO;
     self.isMacCatalystApp = NSProcessInfo.processInfo.isMacCatalystApp;
     // Load MetalHUD library
@@ -211,7 +221,7 @@ static GameSurfaceView* pojavWindow;
         NSLog(@"Input: Mouse connected!");
         GCMouse* mouse = note.object;
         [self registerMouseCallbacks:mouse];
-        self.mousePointerView.hidden = isGrabbing || !virtualMouseEnabled;
+        self.mousePointerView.hidden = directTouch || isGrabbing || !virtualMouseEnabled;
         [self setNeedsUpdateOfPrefersPointerLocked];
     }];
     self.mouseDisconnectCallback = [[NSNotificationCenter defaultCenter] addObserverForName:GCMouseDidDisconnectNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
@@ -238,7 +248,7 @@ static GameSurfaceView* pojavWindow;
         GCController* controller = note.object;
         [ControllerInput initKeycodeTable];
         [ControllerInput registerControllerCallbacks:controller];
-        self.mousePointerView.hidden = isGrabbing;
+        self.mousePointerView.hidden = self->directTouch || isGrabbing;
         virtualMouseEnabled = YES;
         if (getPrefBool(@"control.hardware_hide")) {
             self.ctrlView.hidden = YES;
@@ -277,6 +287,15 @@ static GameSurfaceView* pojavWindow;
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     [self setNeedsUpdateOfPrefersPointerLocked];
+}
+
+- (void)touchWillResignActive:(NSNotification *)note {
+    [self cancelDirectTouches];
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [self cancelDirectTouches];
+    [super viewDidDisappear:animated];
 }
 
 - (void)updateAudioSettings {
@@ -328,7 +347,7 @@ static GameSurfaceView* pojavWindow;
     self.mouseSpeed = getPrefFloat(@"control.mouse_speed") / 100.0;
 
     virtualMouseEnabled = getPrefBool(@"control.virtmouse_enable");
-    self.mousePointerView.hidden = isGrabbing || !virtualMouseEnabled;
+    self.mousePointerView.hidden = directTouch || isGrabbing || !virtualMouseEnabled;
 
     // Update virtual mouse scale
     CGFloat mouseScale = getPrefFloat(@"control.mouse_scale") / 100.0;
@@ -345,8 +364,8 @@ static GameSurfaceView* pojavWindow;
     self.enableHotbarGestures = getPrefBool(@"control.gesture_hotbar");
     self.shouldTriggerHaptic = !getPrefBool(@"control.disable_haptics");
 
-    self.scrollPanGesture.enabled = self.enableMouseGestures;
-    self.doubleTapGesture.enabled = self.enableHotbarGestures;
+    self.scrollPanGesture.enabled = !directTouch && self.enableMouseGestures;
+    self.doubleTapGesture.enabled = !directTouch && self.enableHotbarGestures;
     self.longPressGesture.minimumPressDuration = getPrefFloat(@"control.press_duration") / 1000.0;
 
     // Update audio settings
@@ -446,8 +465,8 @@ static GameSurfaceView* pojavWindow;
         virtualMouseFrame.origin.y = self.view.frame.size.height / 2;
         self.mousePointerView.frame = virtualMouseFrame;
     }
-    self.scrollPanGesture.enabled = !isGrabbing;
-    self.mousePointerView.hidden = isGrabbing || !virtualMouseEnabled;
+    self.scrollPanGesture.enabled = !directTouch && !isGrabbing;
+    self.mousePointerView.hidden = directTouch || isGrabbing || !virtualMouseEnabled;
     [self setNeedsUpdateOfPrefersPointerLocked];
 
     // Update buttons visibility
@@ -513,12 +532,14 @@ static GameSurfaceView* pojavWindow;
         menuButton.menu = [UIMenu menuWithTitle:@"" image:nil identifier:nil
             options:UIMenuOptionsDisplayInline children:items];
         menuButton.showsMenuAsPrimaryAction = YES;
-        self.edgeGesture.enabled = NO;
+        self.edgeGesture.enabled = directTouch;
+        if (directTouch) previousEdge = NO;
     }
 }
 
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator
 {
+    [self cancelDirectTouches];
     [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext>  _Nonnull context) {
         self.rootView.bounds = CGRectMake(0, 0, size.width + 30.0, size.height);
 
@@ -580,7 +601,7 @@ static GameSurfaceView* pojavWindow;
 }
 
 - (void)keyboardGesture:(UIGestureRecognizer*)gestureRecognizer {
-    if (gestureRecognizer.state == UIGestureRecognizerStateBegan) {
+    if (!gestureRecognizer || gestureRecognizer.state == UIGestureRecognizerStateBegan) {
         if (self.inputTextField.isFirstResponder) {
             [self.inputTextField resignFirstResponder];
             self.inputTextField.alpha = 1.0f;
@@ -1019,13 +1040,123 @@ static GameSurfaceView* pojavWindow;
 
 #pragma mark - Input: On-screen touch events
 
+// Activated only after the mod has installed its SDL event handler.
+JNIEXPORT void JNICALL Java_org_lwjgl_sdl_AmethystTouch_nativeEnable(JNIEnv *env, jclass cls, jboolean enabled, jboolean gui) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [touchOwner setDirectTouchEnabled:enabled gui:gui];
+    });
+}
+
+- (void)forwardContact:(AMContact)c action:(int)action {
+    if (directGUI) {
+        // The mod clears gameplay pointers in screens. Use one absolute SDL
+        // pointer for menus and inventory drags, with no parallel finger event.
+        if (action == AMDown && !guiFinger) guiFinger = c.id;
+        if (guiFinger != c.id) return;
+        AmethystSDL3ForwardInput(AM_SDL_INPUT_GUI_TOUCH, action, c.id, 0, 0, c.x, c.y);
+        if (action == AMUp || action == AMCancel) guiFinger = 0;
+    } else {
+        AmethystSDL3ForwardInput(AM_SDL_INPUT_TOUCH, action, c.id, 0, 0, c.x, c.y);
+    }
+}
+
+- (void)cancelDirectTouches {
+    if (!directTouch) return;
+    for (unsigned i = 0; i < sizeof(contacts.slots)/sizeof(AMContact); ++i) {
+        AMContact *c = &contacts.slots[i];
+        if (!c->key) continue;
+        [self forwardContact:*c action:AMCancel];
+        c->key = 0;
+    }
+}
+
+- (void)sendTouchEscape {
+    if (!directTouch || !directGUI || !self.view.window || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    // End any inventory drag before the screen disappears.
+    [self cancelDirectTouches];
+    [self.inputTextField resignFirstResponder];
+    CallbackBridge_nativeSendKey(GLFW_KEY_ESCAPE, 0, 1, 0);
+    CallbackBridge_nativeSendKey(GLFW_KEY_ESCAPE, 0, 0, 0);
+}
+
+- (void)showTouchEscape:(BOOL)visible {
+    if (visible && !self.touchEscapeButton) {
+        // A sibling of touchView keeps the button out of the game's touch recognizers.
+        UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+        button.translatesAutoresizingMaskIntoConstraints = NO;
+        button.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.65];
+        button.layer.cornerRadius = 14;
+        button.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+        [button setTitle:@"Esc" forState:UIControlStateNormal];
+        [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        [button addTarget:self action:@selector(sendTouchEscape) forControlEvents:UIControlEventTouchUpInside];
+        [self.rootView addSubview:button];
+        UILayoutGuide *safe = self.touchView.safeAreaLayoutGuide;
+        [NSLayoutConstraint activateConstraints:@[
+            [button.leftAnchor constraintEqualToAnchor:safe.leftAnchor constant:8],
+            [button.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
+            [button.widthAnchor constraintEqualToConstant:56],
+            [button.heightAnchor constraintEqualToConstant:44]
+        ]];
+        self.touchEscapeButton = button;
+    }
+    self.touchEscapeButton.hidden = !visible;
+}
+
+- (void)setDirectTouchEnabled:(BOOL)enabled gui:(BOOL)gui {
+    if (gui != directGUI) {
+        [self cancelDirectTouches];
+        directGUI = gui;
+    }
+    [self showTouchEscape:enabled && gui];
+    if (enabled == directTouch) return;
+    if (enabled) {
+        previousAlpha = self.ctrlView.alpha;
+        previousEdge = self.edgeGesture.enabled;
+        self.ctrlView.alpha = 0;
+        self.edgeGesture.enabled = YES; // keep the menu accessible without a virtual button
+        if (self.primaryTouch) [self sendTouchEvent:self.primaryTouch withUIEvent:nil withEvent:ACTION_UP];
+        if (self.hotbarTouch) [self sendTouchEvent:self.hotbarTouch withUIEvent:nil withEvent:ACTION_UP];
+        self.primaryTouch = self.hotbarTouch = nil;
+    } else {
+        [self cancelDirectTouches];
+        self.ctrlView.alpha = previousAlpha;
+        self.edgeGesture.enabled = previousEdge;
+    }
+    directTouch = enabled;
+    if (enabled) self.menuArray = [self.menuArray arrayByAddingObject:@"game.menu.touch_keyboard"];
+    else self.menuArray = [self.menuArray subarrayWithRange:NSMakeRange(0, self.menuArray.count - 1)];
+    [self.menuView reloadData];
+    self.mousePointerView.hidden = enabled || isGrabbing || !virtualMouseEnabled;
+    for (UIGestureRecognizer *g in @[self.tapGesture, self.doubleTapGesture, self.longPressGesture,
+                                    self.longPressTwoGesture]) g.enabled = !enabled;
+    self.doubleTapGesture.enabled = !enabled && self.enableHotbarGestures;
+    self.scrollPanGesture.enabled = !enabled && !isGrabbing && self.enableMouseGestures;
+}
+
+- (BOOL)routeDirectTouch:(UITouch *)touch action:(int)action {
+    if (!directTouch || touch.type != UITouchTypeDirect) return NO;
+    if (!self.view.window || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return YES;
+    // Coordinates are relative to the rendered content, not the controls' safe-area inset.
+    UIView *view = self.surfaceView.window == self.touchView.window ? self.surfaceView : self.touchView;
+    CGRect bounds = view.bounds;
+    CGPoint point = [touch locationInView:view];
+    AMContact c;
+    if (AMContactUpdate(&contacts, (uintptr_t)(__bridge void *)touch, action,
+                        point.x - bounds.origin.x, point.y - bounds.origin.y,
+                        bounds.size.width, bounds.size.height, &c)) {
+        [self forwardContact:c action:action];
+    }
+    return YES;
+}
+
 int touchesMovedCount;
 // Equals to Android ACTION_DOWN
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event
 {
     [super touchesBegan:touches withEvent:event];
-    int i = 0;
     for (UITouch *touch in touches) {
+        if ([self routeDirectTouch:touch action:AMDown]) continue;
         if (touch.type == UITouchTypeIndirectPointer) {
             continue; // handle this in a different place
         }
@@ -1050,6 +1181,7 @@ int touchesMovedCount;
     [super touchesMoved:touches withEvent:event];
 
     for (UITouch *touch in touches) {
+        if ([self routeDirectTouch:touch action:AMMotion]) continue;
         if (touch.type == UITouchTypeIndirectPointer) {
             if (!isGrabbing && !virtualMouseEnabled) {
                 CGPoint point = [touch locationInView:self.rootView];
@@ -1070,6 +1202,7 @@ int touchesMovedCount;
 - (void)touchesEndedGlobal:(NSSet *)touches withEvent:(UIEvent *)event
 {
     for (UITouch *touch in touches) {
+        if ([self routeDirectTouch:touch action:touch.phase == UITouchPhaseCancelled ? AMCancel : AMUp]) continue;
         if (touch.type == UITouchTypeIndirectPointer) {
             continue; // handle this in a different place
         }

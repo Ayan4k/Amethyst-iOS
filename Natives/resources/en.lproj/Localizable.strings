@@ -496,3 +496,9 @@
 "content.version.beta" = "Beta";
 "content.version.alpha" = "Alpha";
 "content.version.recommended" = "Recommended";
+
+"game.menu.touch_keyboard" = "Toggle keyboard";
+"preference.title.touch_input_mode" = "Touch input mode";
+"preference.touch_input_mode.auto" = "Automatic";
+"preference.touch_input_mode.original" = "Original controls";
+"preference.detail.touch_input_mode" = "On Minecraft 26.4, Automatic uses a compatible TouchController when enabled. Original controls skips TouchController on the next Fabric launch without removing the mod.";

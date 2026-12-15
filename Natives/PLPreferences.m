@@ -40,6 +40,7 @@
             @"controller_type": @"xbox",
             @"hardware_hide": @YES,
             @"recording_hide": @YES,
+            @"touch_input_mode": @"auto",
             @"gesture_mouse": @YES,
             @"gesture_hotbar": @YES,
             @"disable_haptics": @NO,

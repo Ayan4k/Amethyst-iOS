@@ -204,6 +204,9 @@ static CGPoint lastCenterPoint;
         case 2:
             [self actionOpenCustomControls];
             break;
+        case 4:
+            [self keyboardGesture:nil];
+            break;
         case 3:
             [self actionOpenPreferences];
             break;
