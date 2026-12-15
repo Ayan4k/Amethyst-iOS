@@ -87,8 +87,9 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
 
-    // Put navigation buttons back in place
-    self.navigationItem.rightBarButtonItems = @[[sidebarViewController drawAccountButton], self.createButtonItem];
+    // Put navigation buttons back in place, keeping the update status
+    // icon the menu installed instead of overwriting it.
+    self.navigationItem.rightBarButtonItems = @[[sidebarViewController drawAccountButton], self.createButtonItem, [sidebarViewController drawUpdateButton]];
 
     // Pickup changes made in the profile editor and switching instance
     [PLProfiles updateCurrent];

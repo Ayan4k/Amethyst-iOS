@@ -457,8 +457,17 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
             self.lastSelectedIndex = indexPath.row;
         }
         selected.vcArray[0].navigationItem.rightBarButtonItems = @[self.accountBtnItem, self.updateBtnItem];
-        selected.vcArray[0].navigationItem.leftBarButtonItem = self.splitViewController.displayModeButtonItem;
-        selected.vcArray[0].navigationItem.leftItemsSupplementBackButton = true;
+        if (@available(iOS 26.0, *)) {
+            // iOS 26 split view adds its own sidebar toggle to the detail
+            // navigation bar. Assigning displayModeButtonItem as well left
+            // a second, empty glass circle next to it, so only the system
+            // toggle (and the normal back button) should show.
+            selected.vcArray[0].navigationItem.leftBarButtonItem = nil;
+            selected.vcArray[0].navigationItem.leftItemsSupplementBackButton = false;
+        } else {
+            selected.vcArray[0].navigationItem.leftBarButtonItem = self.splitViewController.displayModeButtonItem;
+            selected.vcArray[0].navigationItem.leftItemsSupplementBackButton = true;
+        }
     }
 }
 
