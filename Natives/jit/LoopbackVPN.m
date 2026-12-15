@@ -311,13 +311,26 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
     uint32_t source = 0, destination = 0;
     memcpy(&source, packet + 12, 4);
     memcpy(&destination, packet + 16, 4);
-    static BOOL loggedFirstPacket;
-    if (!loggedFirstPacket) {
-        loggedFirstPacket = YES;
-        NSLog(@"[LoopbackVPN] reflecting data packets (%u.%u.%u.%u -> %u.%u.%u.%u, proto %u, %zu bytes, padded to %zu)",
-            packet[12], packet[13], packet[14], packet[15],
-            packet[16], packet[17], packet[18], packet[19],
-            packet[9], totalLength, length);
+    // Log the first packets in detail (ports and TCP flags) so a stall
+    // shows whether the SYN-ACK ever came back through the tunnel.
+    static NSInteger loggedPackets;
+    if (loggedPackets < 60) {
+        loggedPackets++;
+        unsigned srcPort = 0, dstPort = 0, flags = 0;
+        if ((packet[9] == 6 || packet[9] == 17) &&
+            totalLength >= headerLength + 4) {
+            srcPort = ((unsigned)packet[headerLength] << 8) |
+                      packet[headerLength + 1];
+            dstPort = ((unsigned)packet[headerLength + 2] << 8) |
+                      packet[headerLength + 3];
+        }
+        if (packet[9] == 6 && totalLength >= headerLength + 14)
+            flags = packet[headerLength + 13];
+        NSLog(@"[LoopbackVPN] reflect #%ld %u.%u.%u.%u:%u -> %u.%u.%u.%u:%u proto %u flags 0x%02x %zu bytes",
+            (long)loggedPackets,
+            packet[12], packet[13], packet[14], packet[15], srcPort,
+            packet[16], packet[17], packet[18], packet[19], dstPort,
+            packet[9], flags, totalLength);
     }
     // Swap, do not rewrite: swapping keeps the IPv4 and TCP/UDP checksums
     // valid whatever the source was, exactly like em_proxy.  Rewriting to
@@ -359,6 +372,11 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
 - (NSString *)wireGuardConfiguration {
     // The client private key is public by design (see above); the tunnel
     // endpoint is this same device.
+    // AllowedIPs must cover the whole /24, not just 10.7.0.1/32: iOS
+    // derives the tunnel's included routes from it, and a reflected
+    // packet is addressed to 10.7.0.10.  With a /32 the system drops
+    // that packet before it reaches the local stack, so the SYN is
+    // reflected but no SYN-ACK ever comes back.  em_proxy uses /24.
     return @"[Interface]\n"
         "PrivateKey = 0qKaY7MXeq1wZgs6CODDxhvdfh5lb7gCZFwR9650BFU=\n"
         "Address = 10.7.0.10/24\n"
@@ -366,7 +384,7 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
         "[Peer]\n"
         "PublicKey = lkuDmjJKvhML5MD9cwLv1iXbVxNtCeyifvf/7AzT+x8=\n"
         "Endpoint = 127.0.0.1:51820\n"
-        "AllowedIPs = 10.7.0.1/32\n";
+        "AllowedIPs = 10.7.0.0/24\n";
 }
 
 - (NSURL *)writeWireGuardConfigurationFile:(NSError **)error {

@@ -47,7 +47,7 @@ class LoopbackVPNTests(unittest.TestCase):
         source = read("Natives/jit/LoopbackVPN.m")
         self.assertIn("Address = 10.7.0.10/24", source)
         self.assertIn("Endpoint = 127.0.0.1:51820", source)
-        self.assertIn("AllowedIPs = 10.7.0.1/32", source)
+        self.assertIn("AllowedIPs = 10.7.0.0/24", source)
         self.assertIn("Loopback.conf", source)
 
 
