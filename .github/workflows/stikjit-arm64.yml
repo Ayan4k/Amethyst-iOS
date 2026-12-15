@@ -20,7 +20,7 @@ permissions:
 jobs:
   build:
     name: StikJIT build
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 240
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
