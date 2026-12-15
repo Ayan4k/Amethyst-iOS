@@ -458,6 +458,11 @@
 "content.open_folder" = "Open folder";
 "content.open_folder_failed" = "Could not open this folder in Files:\n%@";
 "content.search_placeholder" = "Search on %@";
+"content.installed.search" = "Search installed";
+"content.installed.empty" = "Nothing installed here yet";
+"content.installed.downloading" = "Downloading…";
+"content.installed.remove" = "Remove";
+"content.installed.remove_confirm" = "Remove %@ from this profile?";
 "content.curseforge.pending" = "CurseForge is not available right now.";
 "content.curseforge.key_error" = "Could not save the API key in the Keychain.";
 "content.curseforge.key_present" = "Key saved · enter a replacement";

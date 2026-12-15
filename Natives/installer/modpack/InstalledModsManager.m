@@ -10,10 +10,21 @@ static NSString *IMHash(NSData *data) {
     unsigned char digest[CC_SHA1_DIGEST_LENGTH]; CC_SHA1(data.bytes, (CC_LONG)data.length, digest);
     NSMutableString *hash = [NSMutableString new]; for (NSUInteger i=0; i<sizeof(digest); i++) [hash appendFormat:@"%02x", digest[i]]; return hash;
 }
-static NSString *IMRoot(NSString *directory) { return [directory.stringByDeletingLastPathComponent stringByAppendingPathComponent:@".amethyst-modrinth"]; }
-static BOOL IMName(NSString *name) {
-    return IMString(name).length && [name isEqual:name.lastPathComponent] && ![name containsString:@"\\"] && ![name hasPrefix:@"."] && ([name.lowercaseString hasSuffix:@".jar"] || [name.lowercaseString hasSuffix:@".jar.disabled"]);
+static NSString *IMFolder(NSString *directory) { return directory.stringByStandardizingPath.lastPathComponent; }
+static BOOL IMIsPackFolder(NSString *directory) { return [@[@"resourcepacks", @"shaderpacks"] containsObject:IMFolder(directory)]; }
+static NSString *IMExtension(NSString *directory) { return IMIsPackFolder(directory) ? @"zip" : @"jar"; }
+static NSString *IMContentType(NSString *directory) { return [IMFolder(directory) isEqual:@"resourcepacks"] ? @"resourcepack" : [IMFolder(directory) isEqual:@"shaderpacks"] ? @"shader" : @"mod"; }
+static NSString *IMRoot(NSString *directory) {
+    NSString *root = [directory.stringByDeletingLastPathComponent stringByAppendingPathComponent:@".amethyst-modrinth"];
+    // Match ModrinthModInstallation's per-folder state directory for packs.
+    return IMIsPackFolder(directory) ? [root stringByAppendingPathComponent:IMFolder(directory)] : root;
 }
+static BOOL IMNameForExtension(NSString *name, NSString *extension) {
+    NSString *suffix = [@"." stringByAppendingString:extension];
+    return IMString(name).length && [name isEqual:name.lastPathComponent] && ![name containsString:@"\\"] && ![name hasPrefix:@"."] && ([name.lowercaseString hasSuffix:suffix] || [name.lowercaseString hasSuffix:[suffix stringByAppendingString:@".disabled"]]);
+}
+static BOOL IMName(NSString *name) { return IMNameForExtension(name, @"jar"); }
+static BOOL IMNameInDirectory(NSString *name, NSString *directory) { return IMNameForExtension(name, IMExtension(directory)); }
 static NSData *IMPayload(id value) { return [value isKindOfClass:NSData.class] ? value : [value isKindOfClass:NSString.class] ? [NSData dataWithContentsOfFile:value options:NSDataReadingMappedIfSafe error:nil] : nil; }
 static NSError *IMError(NSString *key, NSString *detail) {
     NSString *message = NSLocalizedString(key, nil);
@@ -24,7 +35,7 @@ static ModpackAPI *IMAPI(NSString *provider) { return [provider isEqual:@"cursef
 static NSString *IMID(NSString *provider, NSString *project) { return [NSString stringWithFormat:@"%@:%@", provider, project]; }
 static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **error) {
     NSString *name = entry[@"filename"];
-    NSDictionary *attrs = IMName(name) ? [NSFileManager.defaultManager attributesOfItemAtPath:[directory stringByAppendingPathComponent:name] error:error] : nil;
+    NSDictionary *attrs = IMNameInDirectory(name, directory) ? [NSFileManager.defaultManager attributesOfItemAtPath:[directory stringByAppendingPathComponent:name] error:error] : nil;
     if (![attrs[NSFileType] isEqual:NSFileTypeRegular] || ![[ModrinthModInstallation sha1ForFile:[directory stringByAppendingPathComponent:name] error:error] isEqual:entry[@"sha1"]]) {
         if (error && !*error) *error = IMError(@"mods.install.changed_file", name);
         return NO;
@@ -49,7 +60,7 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
     NSMutableDictionary *projects = [[NSDictionary dictionaryWithContentsOfFile:[IMRoot(directory) stringByAppendingPathComponent:@"projects.plist"]] mutableCopy] ?: [NSMutableDictionary new];
     NSMutableArray *entries = [NSMutableArray new], *unknown = [NSMutableArray new];
     for (NSString *name in [names sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)]) {
-        if (!IMName(name)) continue;
+        if (!IMNameInDirectory(name, directory)) continue;
         NSString *path = [directory stringByAppendingPathComponent:name];
         if (![[fm attributesOfItemAtPath:path error:nil][NSFileType] isEqual:NSFileTypeRegular]) continue;
         NSString *hash = [ModrinthModInstallation sha1ForFile:path error:error];
@@ -78,7 +89,7 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
         NSString *key = IMID(provider, project);
         NSDictionary *info = projects[key];
         if (identify && !info) { info = [IMAPI(provider) projectForID:project]; if (info) projects[key] = info; }
-        entry[@"project"] = info ?: @{@"id": project, @"provider": provider, @"contentType": @"mod", @"title": IMString(version[@"name"]).length ? version[@"name"] : entry[@"filename"], @"description": @"", @"author": @"", @"imageUrl": @""};
+        entry[@"project"] = info ?: @{@"id": project, @"provider": provider, @"contentType": IMContentType(directory), @"title": IMString(version[@"name"]).length ? version[@"name"] : entry[@"filename"], @"description": @"", @"author": @"", @"imageUrl": @""};
     }
     if (identify) {
         @synchronized (self) {
@@ -104,7 +115,8 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
                 NSArray *versions = [api versionsForProject:project filters:filters];
                 if (versions) versions = [ModrinthSearchFilters versions:versions matchingFilters:filters];
                 NSDictionary *latest;
-                for (NSDictionary *version in [versions sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"date_published" ascending:NO]]]) if (![version[@"downloadUnavailable"] boolValue] && [ModrinthModInstallation jarFileForVersion:version]) { latest = version; break; }
+                NSString *extension = [[ModrinthSearchFilters contentTypeForFilters:filters] isEqual:@"mod"] ? @"jar" : @"zip";
+                for (NSDictionary *version in [versions sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"date_published" ascending:NO]]]) if (![version[@"downloadUnavailable"] boolValue] && [ModrinthModInstallation fileForVersion:version extension:extension]) { latest = version; break; }
                 status = @{@"latest": latest ?: @{}, @"error": api.lastError.localizedDescription ?: @"", @"checked": @(versions != nil)};
                 catalog[key] = status;
             }
