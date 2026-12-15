@@ -181,6 +181,83 @@
         [alert addAction:okAction];
         [self presentViewController:alert animated:YES completion:nil];
     }
+
+    // update check on app open, delayed so the first screen settles first
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self checkForAmethystUpdate];
+    });
+}
+
+// The Amethyst release this build belongs to. Bump this in the same commit
+// that prepares a new release, or that release will announce itself as an
+// update to its own users. CFBundleShortVersionString is the upstream 1.2.0
+// versioning and does not match the release tags, so it cannot be used here.
+#define AMETHYST_CURRENT_RELEASE @"4.0"
+
+static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
+    NSArray<NSString *> *aParts = [a componentsSeparatedByString:@"."];
+    NSArray<NSString *> *bParts = [b componentsSeparatedByString:@"."];
+    NSUInteger count = MAX(aParts.count, bParts.count);
+    for (NSUInteger i = 0; i < count; i++) {
+        int aValue = i < aParts.count ? aParts[i].intValue : 0;
+        int bValue = i < bParts.count ? bParts[i].intValue : 0;
+        if (aValue != bValue) return aValue < bValue ? NSOrderedAscending : NSOrderedDescending;
+    }
+    return NSOrderedSame;
+}
+
+// Asks GitHub for the latest Amethyst release once per app open and offers it
+// when it is newer than this build. Silent on any failure (no network, bad
+// JSON, rate limit): an update check must never block or nag. The same new
+// version is announced at most once a day.
+- (void)checkForAmethystUpdate {
+    NSURL *url = [NSURL URLWithString:@"https://api.github.com/repos/Ayan4k/Amethyst-iOS/releases/latest"];
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
+                                                           cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                       timeoutInterval:15];
+    [request setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
+    [[NSURLSession.sharedSession dataTaskWithRequest:request
+                                   completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        if (error || !data) {
+            NSLog(@"[UpdateCheck] check failed silently: %@", error.localizedDescription);
+            return;
+        }
+        NSDictionary *release = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if (![release isKindOfClass:NSDictionary.class]) return;
+        NSString *tag = release[@"tag_name"];
+        NSString *page = release[@"html_url"];
+        if (![tag isKindOfClass:NSString.class] || tag.length == 0) return;
+        NSString *latest = [tag hasPrefix:@"v"] ? [tag substringFromIndex:1] : tag;
+        NSLog(@"[UpdateCheck] current %@, latest %@", AMETHYST_CURRENT_RELEASE, latest);
+        if (AMCompareReleaseVersions(latest, AMETHYST_CURRENT_RELEASE) != NSOrderedDescending) return;
+
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        NSString *lastTag = [defaults stringForKey:@"amethyst.updateCheck.lastTag"];
+        NSDate *lastDate = [defaults objectForKey:@"amethyst.updateCheck.lastDate"];
+        if ([lastTag isEqualToString:latest] && lastDate &&
+            [NSDate.date timeIntervalSinceDate:lastDate] < 24 * 60 * 60) {
+            NSLog(@"[UpdateCheck] %@ already announced today, staying quiet", latest);
+            return;
+        }
+        [defaults setObject:latest forKey:@"amethyst.updateCheck.lastTag"];
+        [defaults setObject:NSDate.date forKey:@"amethyst.updateCheck.lastDate"];
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIViewController *top = self;
+            while (top.presentedViewController) top = top.presentedViewController;
+            if (!top.view.window) return;
+            NSString *message = [NSString stringWithFormat:@"Amethyst %@ is available. You are on %@.", latest, AMETHYST_CURRENT_RELEASE];
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Update available"
+                                                                             message:message
+                                                                      preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"Download" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                NSURL *pageURL = [NSURL URLWithString:page ?: @"https://github.com/Ayan4k/Amethyst-iOS/releases"];
+                if (pageURL) [UIApplication.sharedApplication openURL:pageURL options:@{} completionHandler:nil];
+            }]];
+            [alert addAction:[UIAlertAction actionWithTitle:@"Later" style:UIAlertActionStyleCancel handler:nil]];
+            [top presentViewController:alert animated:YES completion:nil];
+        });
+    }] resume];
 }
 
 - (void)viewWillAppear:(BOOL)animated {

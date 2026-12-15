@@ -243,8 +243,10 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         }
 
 
+        // inheritsFrom is the vanilla version behind a loader profile; the LWJGL
+        // pick needs it to tell a modern game (1.21+) from an old one
         AMLWJGLSelection *lwjglPick = [AMLWJGLVersions selectForRequiredVersion:targetInfo[@"lwjglVersion"]
-                                                                       versionId:targetInfo[@"id"]];
+                                                                       versionId:targetInfo[@"inheritsFrom"] ?: targetInfo[@"id"]];
         lwjgl = lwjglPick.version;
         if (lwjglPick.warning) {
             lwjglVersionMismatch = YES;
