@@ -7,9 +7,6 @@ package org.lwjgl.glfw;
 import org.lwjgl.system.*;
 
 import static org.lwjgl.system.Checks.*;
-import static org.lwjgl.system.JNI.*;
-import static org.lwjgl.system.MemoryUtil.*;
-import java.lang.reflect.*;
 
 /** Utility class for GLFW callbacks. */
 public final class Callbacks {
@@ -32,20 +29,35 @@ public final class Callbacks {
             check(window);
         }
 
-        try {
-            for (Method callback : GLFW.class.getMethods()) {
-                if (callback.getName().startsWith("glfwSet") && callback.getName().endsWith("Callback")) {
-                    if (callback.getParameterCount() == 1) {
-                        callback.invoke(null, (Object)null);
-                    } else {
-                        callback.invoke(null, GLFW.glfwGetCurrentContext(), null);
-                    }
-                }
-            }
-        } catch (IllegalAccessException|NullPointerException e) {
-            throw new RuntimeException("org.lwjgl.GLFW.glfwSetXXXCallback() must be set to public and static", e);
-        } catch (InvocationTargetException e) {
-            throw new RuntimeException(e);
-        }
+        // Do not discover the setters with GLFW.class.getMethods(): reflecting
+        // over GLFW resolves every method signature, including the LWJGL 3.4
+        // preedit/IME callback types that do not exist in the LWJGL 3.3.3 jar
+        // used by Minecraft 1.12.2. That made Display.destroy() throw
+        // NoClassDefFoundError: GLFWPreeditCandidateCallbackI on game exit, so
+        // quitting 1.12.2 looked like a crash. Reset the window callbacks
+        // explicitly instead; every type named here exists in both jars.
+        GLFW.glfwSetCharCallback(window, null);
+        GLFW.glfwSetCharModsCallback(window, null);
+        GLFW.glfwSetCursorEnterCallback(window, null);
+        GLFW.glfwSetCursorPosCallback(window, null);
+        GLFW.glfwSetDropCallback(window, null);
+        GLFW.glfwSetFramebufferSizeCallback(window, null);
+        GLFW.glfwSetKeyCallback(window, null);
+        GLFW.glfwSetMouseButtonCallback(window, null);
+        GLFW.glfwSetScrollCallback(window, null);
+        GLFW.glfwSetWindowCloseCallback(window, null);
+        GLFW.glfwSetWindowContentScaleCallback(window, null);
+        GLFW.glfwSetWindowFocusCallback(window, null);
+        GLFW.glfwSetWindowIconifyCallback(window, null);
+        GLFW.glfwSetWindowMaximizeCallback(window, null);
+        GLFW.glfwSetWindowPosCallback(window, null);
+        GLFW.glfwSetWindowRefreshCallback(window, null);
+        GLFW.glfwSetWindowSizeCallback(window, null);
+
+        // LWJGL 3.4 preedit/IME callbacks: clear the holders directly so this
+        // class never names types that are absent from the 3.3.3 jar.
+        GLFW.mGLFWPreeditCallback = null;
+        GLFW.mGLFWIMEStatusCallback = null;
+        GLFW.mGLFWPreeditCandidateCallback = null;
     }
 }
