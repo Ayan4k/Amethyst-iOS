@@ -1,6 +1,11 @@
 #import "LauncherPreferences.h"
 #import "PLProfiles.h"
 #import "utils.h"
+#import "UIKit+hook.h"
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+#import "UIKit+AFNetworking.h"
+#pragma clang diagnostic pop
 
 static PLProfiles* current;
 NSNotificationName const PLProfilesDidChangeNotification = @"PLProfilesDidChange";
@@ -104,6 +109,330 @@ NSNotificationName const PLProfilesDidChangeNotification = @"PLProfilesDidChange
 
 - (void)save {
     saveJSONToFile(self.profileDict, self.profilePath);
+}
+
+
+#pragma mark - Profile icons
+
+static UIColor *PLProfileIconColor(uint32_t hex) {
+    return [UIColor colorWithRed:((hex >> 16) & 0xff) / 255.0
+                           green:((hex >> 8) & 0xff) / 255.0
+                            blue:(hex & 0xff) / 255.0
+                           alpha:1.0];
+}
+
+static void PLProfileIconFillRect(CGRect rect, UIColor *color) {
+    [color setFill];
+    UIRectFill(rect);
+}
+
+static void PLProfileIconDrawSpeckles(CGRect bounds, uint32_t seed, NSArray<UIColor *> *colors) {
+    CGFloat cell = bounds.size.width / 8.0;
+    for (NSInteger y = 0; y < 8; y++) {
+        for (NSInteger x = 0; x < 8; x++) {
+            uint32_t value = seed ^ (uint32_t)(x * 374761393U) ^ (uint32_t)(y * 668265263U);
+            value = (value ^ (value >> 13)) * 1274126177U;
+            if ((value & 3) == 0) {
+                PLProfileIconFillRect(CGRectMake(bounds.origin.x + x * cell,
+                                                 bounds.origin.y + y * cell,
+                                                 ceil(cell), ceil(cell)),
+                                      colors[(value >> 8) % colors.count]);
+            }
+        }
+    }
+}
+
+static void PLProfileIconDrawPixelMap(NSArray<NSString *> *rows,
+                                      NSDictionary<NSString *, UIColor *> *palette,
+                                      CGRect bounds) {
+    if (rows.count == 0) return;
+    CGFloat cellWidth = bounds.size.width / rows.firstObject.length;
+    CGFloat cellHeight = bounds.size.height / rows.count;
+    for (NSUInteger y = 0; y < rows.count; y++) {
+        NSString *row = rows[y];
+        for (NSUInteger x = 0; x < row.length; x++) {
+            NSString *key = [row substringWithRange:NSMakeRange(x, 1)];
+            UIColor *color = palette[key];
+            if (color) {
+                PLProfileIconFillRect(CGRectMake(bounds.origin.x + x * cellWidth,
+                                                 bounds.origin.y + y * cellHeight,
+                                                 ceil(cellWidth), ceil(cellHeight)), color);
+            }
+        }
+    }
+}
+
++ (NSArray<NSDictionary<NSString *, NSString *> *> *)builtinProfileIcons {
+    return @[
+        @{@"id": @"grass_block", @"name": @"Grass Block"},
+        @{@"id": @"dirt", @"name": @"Dirt"},
+        @{@"id": @"stone", @"name": @"Stone"},
+        @{@"id": @"cobblestone", @"name": @"Cobblestone"},
+        @{@"id": @"sand", @"name": @"Sand"},
+        @{@"id": @"oak_log", @"name": @"Oak Log"},
+        @{@"id": @"oak_planks", @"name": @"Oak Planks"},
+        @{@"id": @"leaves", @"name": @"Leaves"},
+        @{@"id": @"crafting_table", @"name": @"Crafting Table"},
+        @{@"id": @"furnace", @"name": @"Furnace"},
+        @{@"id": @"chest", @"name": @"Chest"},
+        @{@"id": @"tnt", @"name": @"TNT"},
+        @{@"id": @"diamond_block", @"name": @"Diamond Block"},
+        @{@"id": @"emerald_block", @"name": @"Emerald Block"},
+        @{@"id": @"gold_block", @"name": @"Gold Block"},
+        @{@"id": @"iron_block", @"name": @"Iron Block"},
+        @{@"id": @"redstone_block", @"name": @"Redstone Block"},
+        @{@"id": @"lapis_block", @"name": @"Lapis Block"},
+        @{@"id": @"amethyst_block", @"name": @"Amethyst Block"},
+        @{@"id": @"obsidian", @"name": @"Obsidian"},
+        @{@"id": @"creeper", @"name": @"Creeper"},
+        @{@"id": @"steve", @"name": @"Steve"},
+        @{@"id": @"zombie", @"name": @"Zombie"},
+        @{@"id": @"skeleton", @"name": @"Skeleton"},
+        @{@"id": @"enderman", @"name": @"Enderman"},
+        @{@"id": @"diamond_pickaxe", @"name": @"Diamond Pickaxe"},
+        @{@"id": @"diamond_sword", @"name": @"Diamond Sword"},
+        @{@"id": @"apple", @"name": @"Apple"},
+        @{@"id": @"enchanted_book", @"name": @"Enchanted Book"},
+        @{@"id": @"ender_pearl", @"name": @"Ender Pearl"},
+    ];
+}
+
++ (UIImage *)builtinProfileIconImageForIdentifier:(NSString *)identifier size:(CGSize)size {
+    if (identifier.length == 0 || size.width <= 0 || size.height <= 0) return nil;
+    static NSCache<NSString *, UIImage *> *cache;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ cache = [NSCache new]; });
+    NSString *cacheKey = [NSString stringWithFormat:@"%@-%.0fx%.0f", identifier, size.width, size.height];
+    UIImage *cached = [cache objectForKey:cacheKey];
+    if (cached) return cached;
+
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = 2.0;
+    format.opaque = NO;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        CGRect bounds = CGRectMake(0, 0, size.width, size.height);
+        CGFloat w = size.width;
+        CGFloat h = size.height;
+        CGContextRef ctx = context.CGContext;
+
+        NSDictionary<NSString *, NSArray<UIColor *> *> *blockColors = @{
+            @"dirt": @[PLProfileIconColor(0x8a5a32), PLProfileIconColor(0x6f4525), PLProfileIconColor(0xa06a3b)],
+            @"stone": @[PLProfileIconColor(0x7d7d7d), PLProfileIconColor(0x686868), PLProfileIconColor(0x8f8f8f)],
+            @"sand": @[PLProfileIconColor(0xdcd29b), PLProfileIconColor(0xcabf82), PLProfileIconColor(0xeee3ae)],
+            @"leaves": @[PLProfileIconColor(0x2f6b24), PLProfileIconColor(0x1f4d1a), PLProfileIconColor(0x438534)],
+            @"diamond_block": @[PLProfileIconColor(0x5ff2e2), PLProfileIconColor(0x35c9bd), PLProfileIconColor(0x9ffff2)],
+            @"emerald_block": @[PLProfileIconColor(0x17c964), PLProfileIconColor(0x0b9448), PLProfileIconColor(0x4be38a)],
+            @"gold_block": @[PLProfileIconColor(0xf6d13c), PLProfileIconColor(0xd9a91f), PLProfileIconColor(0xffe873)],
+            @"iron_block": @[PLProfileIconColor(0xd8d8d8), PLProfileIconColor(0xbdbdbd), PLProfileIconColor(0xf2f2f2)],
+            @"redstone_block": @[PLProfileIconColor(0xc41414), PLProfileIconColor(0x8f0d0d), PLProfileIconColor(0xe83a2d)],
+            @"lapis_block": @[PLProfileIconColor(0x2456c8), PLProfileIconColor(0x173a8f), PLProfileIconColor(0x3d74e8)],
+            @"amethyst_block": @[PLProfileIconColor(0x9b6dd6), PLProfileIconColor(0x7650ad), PLProfileIconColor(0xc49af2)],
+            @"obsidian": @[PLProfileIconColor(0x1b102e), PLProfileIconColor(0x2b1b47), PLProfileIconColor(0x090611)],
+        };
+
+        if ([identifier isEqualToString:@"grass_block"]) {
+            PLProfileIconFillRect(bounds, PLProfileIconColor(0x8a5a32));
+            PLProfileIconDrawSpeckles(bounds, 17, @[PLProfileIconColor(0x6f4525), PLProfileIconColor(0xa06a3b)]);
+            PLProfileIconFillRect(CGRectMake(0, 0, w, h * 0.30), PLProfileIconColor(0x55a630));
+            for (NSInteger x = 0; x < 8; x++) {
+                CGFloat depth = h * ((x % 3 == 0) ? 0.42 : 0.34);
+                PLProfileIconFillRect(CGRectMake(x * w / 8.0, h * 0.28, ceil(w / 8.0), depth - h * 0.28),
+                                      PLProfileIconColor(x % 2 ? 0x4c9630 : 0x62b83a));
+            }
+        } else if (blockColors[identifier]) {
+            NSArray<UIColor *> *colors = blockColors[identifier];
+            PLProfileIconFillRect(bounds, colors[0]);
+            PLProfileIconDrawSpeckles(bounds, (uint32_t)identifier.hash, colors);
+            if ([identifier hasSuffix:@"_block"]) {
+                [colors[1] setStroke];
+                CGContextSetLineWidth(ctx, MAX(2.0, w * 0.06));
+                CGContextStrokeRect(ctx, CGRectInset(bounds, w * 0.08, h * 0.08));
+            }
+        } else if ([identifier isEqualToString:@"cobblestone"]) {
+            PLProfileIconFillRect(bounds, PLProfileIconColor(0x555555));
+            NSArray<UIColor *> *grays = @[PLProfileIconColor(0x7a7a7a), PLProfileIconColor(0x8c8c8c), PLProfileIconColor(0x666666)];
+            for (NSInteger y = 0; y < 3; y++) {
+                for (NSInteger x = 0; x < 3; x++) {
+                    CGRect stone = CGRectInset(CGRectMake(x * w / 3.0, y * h / 3.0, w / 3.0, h / 3.0), w * 0.035, h * 0.035);
+                    [grays[(x + y) % grays.count] setFill];
+                    [[UIBezierPath bezierPathWithRoundedRect:stone cornerRadius:w * 0.09] fill];
+                }
+            }
+        } else if ([identifier isEqualToString:@"oak_log"]) {
+            PLProfileIconFillRect(bounds, PLProfileIconColor(0x6b4a26));
+            for (NSInteger x = 0; x < 6; x++) {
+                PLProfileIconFillRect(CGRectMake(x * w / 6.0, 0, w / 12.0, h),
+                                      PLProfileIconColor(x % 2 ? 0x543818 : 0x7d5a30));
+            }
+        } else if ([identifier isEqualToString:@"oak_planks"]) {
+            PLProfileIconFillRect(bounds, PLProfileIconColor(0xb58a4e));
+            PLProfileIconDrawSpeckles(bounds, 41, @[PLProfileIconColor(0x9a713d), PLProfileIconColor(0xc79d5f)]);
+            for (NSInteger y = 1; y < 4; y++) {
+                PLProfileIconFillRect(CGRectMake(0, y * h / 4.0 - 1, w, 2), PLProfileIconColor(0x7a5a30));
+            }
+            PLProfileIconFillRect(CGRectMake(w * 0.48, 0, 2, h * 0.25), PLProfileIconColor(0x7a5a30));
+            PLProfileIconFillRect(CGRectMake(w * 0.22, h * 0.50, 2, h * 0.25), PLProfileIconColor(0x7a5a30));
+            PLProfileIconFillRect(CGRectMake(w * 0.72, h * 0.75, 2, h * 0.25), PLProfileIconColor(0x7a5a30));
+        } else if ([identifier isEqualToString:@"crafting_table"]) {
+            PLProfileIconFillRect(bounds, PLProfileIconColor(0xa67c44));
+            PLProfileIconFillRect(CGRectInset(bounds, w * 0.14, h * 0.14), PLProfileIconColor(0xc49a5c));
+            [PLProfileIconColor(0x6f4d26) setStroke];
+            CGContextSetLineWidth(ctx, MAX(2.0, w * 0.045));
+            CGContextStrokeRect(ctx, CGRectInset(bounds, w * 0.14, h * 0.14));
+            CGContextMoveToPoint(ctx, w / 3.0, h * 0.14); CGContextAddLineToPoint(ctx, w / 3.0, h * 0.86);
+            CGContextMoveToPoint(ctx, w * 2.0 / 3.0, h * 0.14); CGContextAddLineToPoint(ctx, w * 2.0 / 3.0, h * 0.86);
+            CGContextMoveToPoint(ctx, w * 0.14, h / 3.0); CGContextAddLineToPoint(ctx, w * 0.86, h / 3.0);
+            CGContextMoveToPoint(ctx, w * 0.14, h * 2.0 / 3.0); CGContextAddLineToPoint(ctx, w * 0.86, h * 2.0 / 3.0);
+            CGContextStrokePath(ctx);
+        } else if ([identifier isEqualToString:@"furnace"]) {
+            PLProfileIconFillRect(bounds, PLProfileIconColor(0x777777));
+            PLProfileIconDrawSpeckles(bounds, 73, @[PLProfileIconColor(0x606060), PLProfileIconColor(0x8a8a8a)]);
+            PLProfileIconFillRect(CGRectMake(w * 0.20, h * 0.18, w * 0.60, h * 0.42), PLProfileIconColor(0x222222));
+            PLProfileIconFillRect(CGRectMake(w * 0.28, h * 0.72, w * 0.44, h * 0.10), PLProfileIconColor(0x333333));
+            PLProfileIconFillRect(CGRectMake(w * 0.36, h * 0.38, w * 0.28, h * 0.12), PLProfileIconColor(0xff7b24));
+        } else if ([identifier isEqualToString:@"chest"]) {
+            PLProfileIconFillRect(bounds, PLProfileIconColor(0x9a6a2f));
+            PLProfileIconFillRect(CGRectMake(0, h * 0.30, w, h * 0.07), PLProfileIconColor(0x5d3d18));
+            [PLProfileIconColor(0x5d3d18) setStroke];
+            CGContextSetLineWidth(ctx, MAX(3.0, w * 0.07));
+            CGContextStrokeRect(ctx, CGRectInset(bounds, w * 0.05, h * 0.05));
+            PLProfileIconFillRect(CGRectMake(w * 0.42, h * 0.25, w * 0.16, h * 0.25), PLProfileIconColor(0xd8d8d8));
+            PLProfileIconFillRect(CGRectMake(w * 0.47, h * 0.36, w * 0.06, h * 0.08), PLProfileIconColor(0x333333));
+        } else if ([identifier isEqualToString:@"tnt"]) {
+            PLProfileIconFillRect(bounds, PLProfileIconColor(0xd63a22));
+            PLProfileIconDrawSpeckles(bounds, 97, @[PLProfileIconColor(0xb92c18), PLProfileIconColor(0xf05635)]);
+            PLProfileIconFillRect(CGRectMake(0, h * 0.34, w, h * 0.32), PLProfileIconColor(0xf2ead8));
+            NSDictionary *attrs = @{NSFontAttributeName: [UIFont boldSystemFontOfSize:h * 0.28],
+                                    NSForegroundColorAttributeName: UIColor.blackColor};
+            NSString *text = @"TNT";
+            CGSize textSize = [text sizeWithAttributes:attrs];
+            [text drawAtPoint:CGPointMake((w - textSize.width) / 2.0, (h - textSize.height) / 2.0) withAttributes:attrs];
+        } else if ([identifier isEqualToString:@"creeper"]) {
+            PLProfileIconDrawPixelMap(@[@"GLGGGLGG", @"GGGDGGGG", @"GKKGGKKG", @"GKKGGKKG",
+                                        @"GGGK KGGG", @"GGKKKKGG", @"GGKGGKGG", @"GGKGGKGG"],
+                @{@"G": PLProfileIconColor(0x43a832), @"L": PLProfileIconColor(0x62c94e),
+                  @"D": PLProfileIconColor(0x2d7d22), @"K": PLProfileIconColor(0x101510),
+                  @" ": PLProfileIconColor(0x101510)}, bounds);
+        } else if ([identifier isEqualToString:@"steve"] || [identifier isEqualToString:@"zombie"]) {
+            BOOL zombie = [identifier isEqualToString:@"zombie"];
+            PLProfileIconDrawPixelMap(@[@"HHHHHHHH", @"HHHHHHHH", @"SSSSSSSS", @"SWPSSPWS",
+                                        @"SSSSSSSS", @"SSNNNNSS", @"SSMMMMSS", @"SSSSSSSS"],
+                @{@"H": PLProfileIconColor(zombie ? 0x24401f : 0x3a2415),
+                  @"S": PLProfileIconColor(zombie ? 0x4d8a4a : 0xc98d64),
+                  @"W": UIColor.whiteColor,
+                  @"P": PLProfileIconColor(zombie ? 0x101510 : 0x4b2e83),
+                  @"N": PLProfileIconColor(zombie ? 0x3d7040 : 0xb57a52),
+                  @"M": PLProfileIconColor(zombie ? 0x24401f : 0x8a5638)}, bounds);
+        } else if ([identifier isEqualToString:@"skeleton"]) {
+            PLProfileIconDrawPixelMap(@[@"WWWWWWWW", @"WGGWWGGW", @"WKKWWKKW", @"WWWN NWWW",
+                                        @"WWWWWWWW", @"WKWKWKWK", @"WWWWWWWW", @"GWGGGGWG"],
+                @{@"W": PLProfileIconColor(0xd9d9d9), @"G": PLProfileIconColor(0xa8a8a8),
+                  @"K": PLProfileIconColor(0x222222), @"N": PLProfileIconColor(0x777777),
+                  @" ": PLProfileIconColor(0x777777)}, bounds);
+        } else if ([identifier isEqualToString:@"enderman"]) {
+            PLProfileIconFillRect(bounds, PLProfileIconColor(0x111111));
+            PLProfileIconFillRect(CGRectMake(w * 0.08, h * 0.38, w * 0.34, h * 0.10), PLProfileIconColor(0xd86cff));
+            PLProfileIconFillRect(CGRectMake(w * 0.58, h * 0.38, w * 0.34, h * 0.10), PLProfileIconColor(0xd86cff));
+            PLProfileIconDrawSpeckles(bounds, 131, @[PLProfileIconColor(0x1d1d1d), PLProfileIconColor(0x050505)]);
+        } else if ([identifier isEqualToString:@"diamond_pickaxe"]) {
+            PLProfileIconDrawPixelMap(@[@"..DDDDDD..", @".DD....DD.", @"DD..HH..DD", @"....HH....",
+                                        @"...HH.....", @"..HH......", @".HH.......", @"HH........"],
+                @{@"D": PLProfileIconColor(0x4fe3d0), @"H": PLProfileIconColor(0x8a5a32)}, bounds);
+        } else if ([identifier isEqualToString:@"diamond_sword"]) {
+            PLProfileIconDrawPixelMap(@[@".......DDD", @"......DDDD", @".....DDD..", @"....DDD...",
+                                        @"...DDD....", @"..GGG.....", @".HHG......", @"HH........"],
+                @{@"D": PLProfileIconColor(0x4fe3d0), @"G": PLProfileIconColor(0xf6d13c),
+                  @"H": PLProfileIconColor(0x8a5a32)}, bounds);
+        } else if ([identifier isEqualToString:@"apple"]) {
+            [PLProfileIconColor(0xd92323) setFill];
+            [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(w * 0.14, h * 0.24, w * 0.72, h * 0.68)] fill];
+            [PLProfileIconColor(0xff6b5e) setFill];
+            [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(w * 0.27, h * 0.36, w * 0.20, h * 0.28)] fill];
+            PLProfileIconFillRect(CGRectMake(w * 0.47, h * 0.10, w * 0.07, h * 0.20), PLProfileIconColor(0x6b4a26));
+            [PLProfileIconColor(0x43a832) setFill];
+            UIBezierPath *leaf = [UIBezierPath bezierPath];
+            [leaf moveToPoint:CGPointMake(w * 0.52, h * 0.18)];
+            [leaf addQuadCurveToPoint:CGPointMake(w * 0.82, h * 0.08) controlPoint:CGPointMake(w * 0.72, h * 0.02)];
+            [leaf addQuadCurveToPoint:CGPointMake(w * 0.52, h * 0.18) controlPoint:CGPointMake(w * 0.66, h * 0.28)];
+            [leaf fill];
+        } else if ([identifier isEqualToString:@"enchanted_book"]) {
+            PLProfileIconFillRect(CGRectMake(w * 0.16, h * 0.10, w * 0.68, h * 0.80), PLProfileIconColor(0x5b2a86));
+            PLProfileIconFillRect(CGRectMake(w * 0.24, h * 0.18, w * 0.52, h * 0.64), PLProfileIconColor(0x7b3fb3));
+            PLProfileIconFillRect(CGRectMake(w * 0.16, h * 0.10, w * 0.10, h * 0.80), PLProfileIconColor(0x3d1a5c));
+            [PLProfileIconColor(0xd86cff) setFill];
+            [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(w * 0.40, h * 0.34, w * 0.24, h * 0.24)] fill];
+            PLProfileIconFillRect(CGRectMake(w * 0.34, h * 0.68, w * 0.36, h * 0.06), PLProfileIconColor(0xf6d13c));
+        } else if ([identifier isEqualToString:@"ender_pearl"]) {
+            [PLProfileIconColor(0x0e6b63) setFill];
+            [[UIBezierPath bezierPathWithOvalInRect:CGRectInset(bounds, w * 0.10, h * 0.10)] fill];
+            [PLProfileIconColor(0x1fbfae) setFill];
+            [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(w * 0.22, h * 0.20, w * 0.46, h * 0.46)] fill];
+            [UIColor.whiteColor setFill];
+            [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(w * 0.30, h * 0.26, w * 0.16, h * 0.16)] fill];
+        } else {
+            PLProfileIconFillRect(bounds, PLProfileIconColor(0x9b6dd6));
+            PLProfileIconDrawSpeckles(bounds, 149, @[PLProfileIconColor(0x7650ad), PLProfileIconColor(0xc49af2)]);
+        }
+    }];
+    if (image) [cache setObject:image forKey:cacheKey];
+    return image;
+}
+
++ (void)loadIconForProfile:(NSDictionary *)profile intoImageView:(UIImageView *)imageView size:(CGSize)size {
+    if (!imageView) return;
+    [imageView cancelImageDownloadTask];
+    imageView.contentMode = UIViewContentModeScaleAspectFill;
+    imageView.clipsToBounds = YES;
+    imageView.layer.cornerRadius = MIN(size.width, size.height) * 0.16;
+    imageView.layer.magnificationFilter = kCAFilterNearest;
+
+    UIImage *fallback = [[UIImage imageNamed:@"DefaultProfile"] _imageWithSize:size];
+    id iconValue = [profile isKindOfClass:NSDictionary.class] ? profile[@"icon"] : nil;
+    NSString *icon = [iconValue isKindOfClass:NSString.class] ? iconValue : nil;
+    if (icon.length == 0) {
+        imageView.image = fallback;
+        return;
+    }
+    if ([icon hasPrefix:@"builtin:"]) {
+        imageView.image = [self builtinProfileIconImageForIdentifier:[icon substringFromIndex:8] size:size] ?: fallback;
+        return;
+    }
+    if ([icon hasPrefix:@"data:image/"]) {
+        NSRange comma = [icon rangeOfString:@","];
+        if (comma.location != NSNotFound) {
+            NSData *data = [[NSData alloc] initWithBase64EncodedString:[icon substringFromIndex:comma.location + 1]
+                                                               options:NSDataBase64DecodingIgnoreUnknownCharacters];
+            UIImage *custom = data ? [UIImage imageWithData:data] : nil;
+            if (custom) {
+                UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+                imageView.image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+                    CGFloat scale = MAX(size.width / custom.size.width, size.height / custom.size.height);
+                    CGSize drawSize = CGSizeMake(custom.size.width * scale, custom.size.height * scale);
+                    [custom drawInRect:CGRectMake((size.width - drawSize.width) / 2.0,
+                                                  (size.height - drawSize.height) / 2.0,
+                                                  drawSize.width, drawSize.height)];
+                }];
+                return;
+            }
+        }
+        imageView.image = fallback;
+        return;
+    }
+
+    NSURL *url = [NSURL URLWithString:icon];
+    if (!url) {
+        imageView.image = fallback;
+        return;
+    }
+    __weak UIImageView *weakImageView = imageView;
+    [imageView setImageWithURLRequest:[NSURLRequest requestWithURL:url]
+                     placeholderImage:fallback
+                              success:^(NSURLRequest *request, NSHTTPURLResponse *response, UIImage *image) {
+                                  weakImageView.image = [image _imageWithSize:size];
+                              } failure:^(NSURLRequest *request, NSHTTPURLResponse *response, NSError *error) {
+                                  weakImageView.image = fallback;
+                              }];
 }
 
 @end

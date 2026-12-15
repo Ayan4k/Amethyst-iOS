@@ -223,6 +223,7 @@ target_link_libraries(AngelAuraAmethyst
   "-framework CoreMotion"
   "-framework GameController"
   "-framework IOKit"
+  "-framework PhotosUI"
   "-framework QuartzCore"
   "-framework Security"
   "-framework UIKit"

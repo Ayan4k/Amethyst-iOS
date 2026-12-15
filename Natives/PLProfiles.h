@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 
 FOUNDATION_EXPORT NSNotificationName const PLProfilesDidChangeNotification;
 
@@ -17,6 +18,13 @@ FOUNDATION_EXPORT NSNotificationName const PLProfilesDidChangeNotification;
 
 //+ (id)profile:(NSMutableDictionary *)profile resolveKey:(id)key;
 + (NSString *)resolveKeyForCurrentProfile:(id)key;
+
+// Built-in profile icons are stored in the profile's existing "icon" value as
+// "builtin:<identifier>". Custom photos are stored as PNG data URIs in the
+// same value, so both survive in launcher_profiles.json without extra files.
++ (NSArray<NSDictionary<NSString *, NSString *> *> *)builtinProfileIcons;
++ (UIImage *)builtinProfileIconImageForIdentifier:(NSString *)identifier size:(CGSize)size;
++ (void)loadIconForProfile:(NSDictionary *)profile intoImageView:(UIImageView *)imageView size:(CGSize)size;
 
 - (id)initWithCurrentInstance;
 - (NSMutableDictionary<NSString *, NSMutableDictionary<NSString *, NSString *> *> *)profiles;

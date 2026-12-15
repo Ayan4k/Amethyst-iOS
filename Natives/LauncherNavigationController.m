@@ -605,24 +605,14 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 #pragma mark - UIPickerView stuff
 - (void)pickerView:(PLPickerView *)pickerView didSelectRow:(NSInteger)row inComponent:(NSInteger)component {
     self.profileSelectedAt = row;
-    // Load the icon straight into the bottom bar's image view. Reading it
-    // back from a picker cell (imageAtRow) returns the placeholder at
-    // startup, because the download is async and only updates the cell;
-    // after opening the picker the cache made it look correct. Setting it
-    // here lets the async load land in the bar itself, on restart too.
-    // Pin the view to the original 40x40 and resize the downloaded icon
-    // to match the placeholder: profile icons are small (e.g. 16px), so
-    // setting the raw image rendered it tiny in the bar.
-    UIImage *fallbackImage = [[UIImage imageNamed:@"DefaultProfile"] _imageWithSize:CGSizeMake(40, 40)];
-    NSString *iconURL = PLProfiles.current.profiles.allValues[row][@"icon"];
+    // Load the selected profile's icon straight into the bottom bar.
+    // Built-in and custom-photo icons are stored in the profile itself;
+    // remote installer icons still load asynchronously through PLProfiles.
     UIImageView *iconView = (UIImageView *)self.versionTextField.leftView;
     iconView.frame = CGRectMake(0, 0, 40, 40);
-    iconView.contentMode = UIViewContentModeScaleAspectFit;
-    [iconView setImageWithURLRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:iconURL]]
-             placeholderImage:fallbackImage
-                      success:^(NSURLRequest *request, NSHTTPURLResponse *response, UIImage *image) {
-                          iconView.image = [image _imageWithSize:CGSizeMake(40, 40)];
-                      } failure:nil];
+    [PLProfiles loadIconForProfile:PLProfiles.current.profiles.allValues[row]
+                   intoImageView:iconView
+                            size:CGSizeMake(40, 40)];
     self.versionTextField.text = [self pickerView:pickerView titleForRow:row forComponent:component];
     PLProfiles.current.selectedProfileName = self.versionTextField.text;
 }
@@ -640,9 +630,9 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 }
 
 - (void)pickerView:(UIPickerView *)pickerView enumerateImageView:(UIImageView *)imageView forRow:(NSInteger)row forComponent:(NSInteger)component {
-    UIImage *fallbackImage = [[UIImage imageNamed:@"DefaultProfile"] _imageWithSize:CGSizeMake(40, 40)];
-    NSString *urlString = PLProfiles.current.profiles.allValues[row][@"icon"];
-    [imageView setImageWithURL:[NSURL URLWithString:urlString] placeholderImage:fallbackImage];
+    [PLProfiles loadIconForProfile:PLProfiles.current.profiles.allValues[row]
+                   intoImageView:imageView
+                            size:CGSizeMake(40, 40)];
 }
 
 - (void)versionClosePicker {
