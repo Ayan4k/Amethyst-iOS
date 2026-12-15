@@ -9,6 +9,7 @@
 
 @implementation PLLogOutputView
 static BOOL fatalErrorOccurred;
+static int fatalExitCode;
 static NSMutableArray* logLines;
 static PLLogOutputView* current;
 
@@ -112,6 +113,96 @@ static PLLogOutputView* current;
     [currentVC() presentViewController:activityVC animated:YES completion:nil];
 }
 
+- (NSString *)latestLogTailWithMaxCharacters:(NSUInteger)maxCharacters {
+    const char *home = getenv("AME_HOME");
+    if (!home) return @"(latestlog.txt was not available)";
+
+    NSString *path = [NSString stringWithFormat:@"%s/latestlog.txt", home];
+    NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:path];
+    if (!handle) return @"(latestlog.txt was not available)";
+
+    // Read only the end of the file: crash logs can be large, and the issue
+    // URL has a practical length limit even after percent-encoding.
+    unsigned long long fileSize = [handle seekToEndOfFile];
+    unsigned long long bytesToRead = MIN(fileSize, 16384ULL);
+    [handle seekToFileOffset:fileSize - bytesToRead];
+    NSData *data = [handle readDataToEndOfFile];
+    [handle closeFile];
+
+    NSString *log = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if (!log) {
+        log = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
+    }
+    if (log.length == 0) return @"(latestlog.txt was empty)";
+
+    if (log.length > maxCharacters) {
+        log = [log substringFromIndex:log.length - maxCharacters];
+        NSRange firstNewline = [log rangeOfString:@"\n"];
+        if (firstNewline.location != NSNotFound && firstNewline.location + 1 < log.length) {
+            log = [log substringFromIndex:firstNewline.location + 1];
+        }
+        log = [@"... (log truncated)\n" stringByAppendingString:log];
+    }
+
+    // Keep the Markdown code fence intact and avoid posting obvious secrets
+    // if a launcher/auth library happened to log one.
+    log = [log stringByReplacingOccurrencesOfString:@"```" withString:@"` ` `"];
+    NSRegularExpression *secretRegex = [NSRegularExpression
+        regularExpressionWithPattern:@"(?i)(access[_-]?token|refresh[_-]?token|password|authorization|api[_-]?key|secret)(\\s*[:=]\\s*)\\S+"
+        options:0 error:nil];
+    log = [secretRegex stringByReplacingMatchesInString:log options:0
+        range:NSMakeRange(0, log.length) withTemplate:@"$1$2[redacted]"];
+    NSRegularExpression *bearerRegex = [NSRegularExpression
+        regularExpressionWithPattern:@"(?i)Bearer\\s+\\S+" options:0 error:nil];
+    log = [bearerRegex stringByReplacingMatchesInString:log options:0
+        range:NSMakeRange(0, log.length) withTemplate:@"Bearer [redacted]"];
+    return log;
+}
+
+- (void)actionReportCrashOnGitHub {
+    NSString *title = [NSString stringWithFormat:@"Crash report (exit code %d)", fatalExitCode];
+    NSString *appVersion = NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"unknown";
+    NSString *appBuild = NSBundle.mainBundle.infoDictionary[@"CFBundleVersion"] ?: @"unknown";
+    NSUInteger logCharacters = 3500;
+    NSURL *issueURL = nil;
+
+    // Percent-encoding can expand the log several times over. Shrink the
+    // included tail until the complete prefilled issue URL stays usable.
+    while (YES) {
+        NSString *log = [self latestLogTailWithMaxCharacters:logCharacters];
+        NSString *body = [NSString stringWithFormat:
+            @"## What happened?\n"
+             @"<!-- Please describe what you were doing when Amethyst crashed. -->\n\n"
+             @"## Device info\n"
+             @"- Amethyst version: %@ (%@)\n"
+             @"- Device: %@\n"
+             @"- OS: %@ %@\n"
+             @"- Exit code: %d\n\n"
+             @"## Latest log (tail)\n"
+             @"```text\n%@\n```\n\n"
+             @"_The log above is truncated to fit the issue URL. Use the share button on the crash screen if the full latestlog.txt is requested._",
+            appVersion, appBuild, UIDevice.currentDevice.model,
+            UIDevice.currentDevice.systemName, UIDevice.currentDevice.systemVersion,
+            fatalExitCode, log];
+
+        NSURLComponents *components = [NSURLComponents new];
+        components.scheme = @"https";
+        components.host = @"github.com";
+        components.path = @"/Ayan4k/Amethyst-iOS/issues/new";
+        components.queryItems = @[
+            [NSURLQueryItem queryItemWithName:@"title" value:title],
+            [NSURLQueryItem queryItemWithName:@"body" value:body]
+        ];
+        issueURL = components.URL;
+        if (issueURL.absoluteString.length <= 7500 || logCharacters <= 500) break;
+        logCharacters /= 2;
+    }
+
+    if (issueURL) {
+        [UIApplication.sharedApplication openURL:issueURL options:@{} completionHandler:nil];
+    }
+}
+
 - (void)actionStartStopLogOutput {
     canAppendToLog = !canAppendToLog;
     UINavigationItem* item = self.navigationBar.items[0];
@@ -179,9 +270,14 @@ static PLLogOutputView* current;
         UINavigationBar *navigationBar = current.navigationBar;
         navigationBar.topItem.title = [NSString stringWithFormat:
             localize(@"game.title.exit_code", nil), code];
-        navigationBar.items[0].leftBarButtonItem = [[UIBarButtonItem alloc]
+        fatalExitCode = code;
+        UIBarButtonItem *shareItem = [[UIBarButtonItem alloc]
             initWithBarButtonSystemItem:UIBarButtonSystemItemAction
             target:current action:@selector(actionShareLatestlog)];
+        UIBarButtonItem *reportItem = [[UIBarButtonItem alloc]
+            initWithTitle:@"Report on GitHub" style:UIBarButtonItemStylePlain
+            target:current action:@selector(actionReportCrashOnGitHub)];
+        navigationBar.items[0].leftBarButtonItems = @[shareItem, reportItem];
         UIBarButtonItem *exitItem = navigationBar.items[0].rightBarButtonItems[0];
         navigationBar.items[0].rightBarButtonItems = nil;
         navigationBar.items[0].rightBarButtonItem = exitItem;
