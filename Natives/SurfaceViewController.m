@@ -201,12 +201,9 @@ static __weak SurfaceViewController *touchOwner;
     self.mousePointerView.userInteractionEnabled = NO;
     [self.touchView addSubview:self.mousePointerView];
 
-    self.inputTextField = [[TrackedTextField alloc] initWithFrame:CGRectMake(0, -32.0, self.view.frame.size.width, 30.0)];
-    self.inputTextField.backgroundColor = UIColor.secondarySystemBackgroundColor;
+    self.inputTextField = [[TrackedTextField alloc] initWithFrame:CGRectZero];
     self.inputTextField.delegate = self;
-    self.inputTextField.font = [UIFont fontWithName:@"Menlo-Regular" size:20];
     self.inputTextField.clearsOnBeginEditing = YES;
-    self.inputTextField.textAlignment = NSTextAlignmentCenter;
     self.inputTextField.sendChar = ^(jchar keychar){
         CallbackBridge_nativeSendChar(keychar);
     };
@@ -270,7 +267,7 @@ static __weak SurfaceViewController *touchOwner;
         [ControllerInput registerControllerCallbacks:GCController.controllers.firstObject];
     }
 
-    [self.rootView addSubview:self.inputTextField];
+    [self.inputTextField installAboveKeyboardInView:self.view];
 
     [self performSelector:@selector(initCategory_LogView)];
 
@@ -576,7 +573,6 @@ static __weak SurfaceViewController *touchOwner;
         CGRect frame = self.view.frame;
         frame.size = size;
         self.touchView.frame = frame;
-        self.inputTextField.frame = CGRectMake(0, -32.0, size.width, 30.0);
         [self viewWillTransitionToSize_Navigation:frame];
 
         // Update custom controls button position

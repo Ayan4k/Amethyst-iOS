@@ -13,11 +13,73 @@ extern bool isUseStackQueueCall;
 @end
 
 @interface TrackedTextField()
+@property(nonatomic) NSLayoutConstraint *keyboardBottom;
+@property(nonatomic) NSLayoutConstraint *parkedBottom;
 @property(nonatomic) int lastTextPos;
 @property(nonatomic) CGFloat lastPointX;
 @end
 
 @implementation TrackedTextField
+
+- (void)installAboveKeyboardInView:(UIView *)view {
+    // Present the actual responder so UIKit draws the caret, selection and IME
+    // composition. Never duplicate edits or resize the game surface.
+    self.translatesAutoresizingMaskIntoConstraints = NO;
+    self.backgroundColor = UIColor.secondarySystemBackgroundColor;
+    self.textColor = UIColor.labelColor;
+    self.font = [UIFont systemFontOfSize:18];
+    self.textAlignment = NSTextAlignmentNatural;
+    self.borderStyle = UITextBorderStyleRoundedRect;
+    [view addSubview:self];
+    UILayoutGuide *safe = view.safeAreaLayoutGuide;
+    self.parkedBottom = [self.bottomAnchor constraintEqualToAnchor:view.topAnchor constant:-4];
+    if (@available(iOS 15.0, *)) {
+        view.keyboardLayoutGuide.followsUndockedKeyboard = YES;
+        self.keyboardBottom = [self.bottomAnchor constraintEqualToAnchor:view.keyboardLayoutGuide.topAnchor constant:-6];
+    } else {
+        self.keyboardBottom = [self.bottomAnchor constraintEqualToAnchor:view.bottomAnchor];
+    }
+    self.keyboardBottom.priority = UILayoutPriorityDefaultHigh;
+    NSLayoutConstraint *top = [self.topAnchor constraintGreaterThanOrEqualToAnchor:safe.topAnchor constant:4];
+    top.priority = UILayoutPriorityDefaultHigh + 1;
+    [NSLayoutConstraint activateConstraints:@[
+        [self.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:10],
+        [self.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-10],
+        [self.heightAnchor constraintEqualToConstant:40],
+        self.parkedBottom, top
+    ]];
+    [self addTarget:self action:@selector(parkGameField) forControlEvents:UIControlEventEditingDidEnd];
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserver:self selector:@selector(gameKeyboardChanged:) name:UIKeyboardWillChangeFrameNotification object:nil];
+    [center addObserver:self selector:@selector(gameKeyboardChanged:) name:UIKeyboardWillHideNotification object:nil];
+}
+
+- (void)parkGameField {
+    self.keyboardBottom.active = NO;
+    self.parkedBottom.active = YES;
+}
+
+- (void)gameKeyboardChanged:(NSNotification *)note {
+    UIView *view = self.superview;
+    if (!self.isFirstResponder || !view.window) return;
+    UIScreen *screen = view.window.screen;
+    if ([note.object isKindOfClass:UIScreen.class] && note.object != screen) return;
+    CGRect end = [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    CGRect local = [view convertRect:end fromCoordinateSpace:screen.coordinateSpace];
+    CGRect overlap = CGRectIntersection(view.bounds, local);
+    if ([note.name isEqual:UIKeyboardWillHideNotification] || CGRectIsEmpty(overlap)) {
+        [self parkGameField];
+        return;
+    }
+    if (@available(iOS 15.0, *)) {
+        // The keyboard layout guide tracks rotation and candidate bar changes.
+    } else {
+        self.keyboardBottom.constant = CGRectGetMinY(overlap) - CGRectGetMaxY(view.bounds) - 6;
+    }
+    self.parkedBottom.active = NO;
+    self.keyboardBottom.active = YES;
+    [view bringSubviewToFront:self];
+}
 
 - (void)sendMultiBackspaces:(int)times {
     for (int i = 0; i < times; i++) {
