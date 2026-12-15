@@ -33,6 +33,19 @@ static NSError *IMError(NSString *key, NSString *detail) {
 }
 static ModpackAPI *IMAPI(NSString *provider) { return [provider isEqual:@"curseforge"] ? [CurseForgeAPI new] : [ModrinthAPI new]; }
 static NSString *IMID(NSString *provider, NSString *project) { return [NSString stringWithFormat:@"%@:%@", provider, project]; }
+// Human-readable project name for error messages, so users never see a raw
+// Modrinth/CurseForge ID like "ghjoiQAI" when a dependency cannot resolve.
+static NSString *IMProjectName(NSArray *entries, NSString *provider, NSString *project) {
+    if (!project.length) return @"";
+    for (NSDictionary *entry in entries)
+        if ([entry[@"provider"] isEqual:provider] && [entry[@"version"][@"project_id"] isEqual:project]) {
+            NSString *title = IMString(entry[@"project"][@"title"]);
+            if (title.length) return title;
+            break;
+        }
+    NSString *title = IMString([IMAPI(provider) projectForID:project][@"title"]);
+    return title.length ? title : project;
+}
 static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **error) {
     NSString *name = entry[@"filename"];
     NSDictionary *attrs = IMNameInDirectory(name, directory) ? [NSFileManager.defaultManager attributesOfItemAtPath:[directory stringByAppendingPathComponent:name] error:error] : nil;
@@ -140,13 +153,19 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
     // Absent flag keeps the old behaviour for any other caller.
     BOOL autoResolve = filters[@"autoResolveDependencies"] ? [filters[@"autoResolveDependencies"] boolValue] : YES;
     NSMutableDictionary *selected = [NSMutableDictionary new], *providers = [NSMutableDictionary new], *explicit = [NSMutableDictionary new], *pins = [NSMutableDictionary new], *disabled = [NSMutableDictionary new];
-    // With auto resolve off, only the requested mod is planned: existing mods
-    // are not validated and no dependencies are fetched or enabled.
-    for (NSDictionary *entry in autoResolve ? entries : @[]) {
+    // Installing/enabling a specific mod resolves only that mod and its own
+    // required dependencies. Other enabled mods are left alone: an unrelated
+    // broken dependency must not block this install. Seeding every enabled
+    // mod happens only for the explicit "Resolve dependencies" action, which
+    // passes no requested mod. With auto resolve off, only the requested mod
+    // is planned and no dependencies are fetched or enabled.
+    BOOL scopedToRequested = requested.count > 0;
+    NSLog(@"[Mods] Dependency resolution scope: %@", !autoResolve ? @"off" : scopedToRequested ? @"requested mod only" : @"all enabled mods");
+    for (NSDictionary *entry in autoResolve && !scopedToRequested ? entries : @[]) {
         NSString *project = IMString(entry[@"version"][@"project_id"]), *provider = entry[@"provider"];
         if (!project.length || ![entry[@"enabled"] boolValue]) continue;
         NSString *key = IMID(provider, project);
-        if (selected[key] && ![selected[key][@"id"] isEqual:entry[@"version"][@"id"]]) { if (error) *error = IMError(@"mods.installed.conflict", project); return nil; }
+        if (selected[key] && ![selected[key][@"id"] isEqual:entry[@"version"][@"id"]]) { if (error) *error = IMError(@"mods.installed.conflict", IMProjectName(entries, provider, project)); return nil; }
         NSDictionary *version = entry[@"version"];
         // A stored entry can lack the fields the filters read; refetch it, but keep what we
         // have if the lookup fails instead of failing the whole operation.
@@ -162,7 +181,7 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
     }
     for (NSDictionary *request in requested) {
         NSDictionary *version = request[@"version"]; NSString *provider = request[@"provider"] ?: @"modrinth", *project = IMString(version[@"project_id"]);
-        if (!project.length || ![ModrinthSearchFilters versions:@[version] matchingFilters:filters].count) { if (error) *error = IMError(@"mods.installed.unresolved", project); return nil; }
+        if (!project.length || ![ModrinthSearchFilters versions:@[version] matchingFilters:filters].count) { if (error) *error = IMError(@"mods.installed.unresolved", IMString(version[@"name"]).length ? version[@"name"] : IMProjectName(entries, provider, project)); return nil; }
         NSString *key = IMID(provider, project); selected[key] = version; explicit[key] = version[@"id"]; providers[key] = provider; disabled[key] = request[@"disabled"] ?: @NO;
     }
     // Revisit dependencies after pinned versions replace a candidate. Detect cycles by version ID.
@@ -179,10 +198,10 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
             if (![dep isKindOfClass:NSDictionary.class] || ![dep[@"dependency_type"] isEqual:@"required"]) continue;
             NSString *project = IMString(dep[@"project_id"]), *pin = IMString(dep[@"version_id"]);
             ModpackAPI *api = IMAPI(provider); NSDictionary *candidate;
-            if (pin.length) { candidate = [api versionForID:pin projectID:project]; if (!candidate) { if (error) *error = api.lastError ?: IMError(@"mods.installed.unresolved", pin); return nil; } project = IMString(candidate[@"project_id"]); }
+            if (pin.length) { candidate = [api versionForID:pin projectID:project]; if (!candidate) { if (error) *error = api.lastError ?: IMError(@"mods.installed.unresolved", project.length ? IMProjectName(entries, provider, project) : IMString(dep[@"file_name"])); return nil; } project = IMString(candidate[@"project_id"]); }
             if (!project.length) { if (error) *error = IMError(@"mods.installed.unresolved", IMString(dep[@"file_name"])); return nil; }
             NSString *depKey = IMID(provider, project);
-            if (pin.length && ((pins[depKey] && ![pins[depKey] isEqual:pin]) || (explicit[depKey] && ![explicit[depKey] isEqual:pin]))) { if (error) *error = IMError(@"mods.installed.conflict", project); return nil; }
+            if (pin.length && ((pins[depKey] && ![pins[depKey] isEqual:pin]) || (explicit[depKey] && ![explicit[depKey] isEqual:pin]))) { if (error) *error = IMError(@"mods.installed.conflict", IMProjectName(entries, provider, project)); return nil; }
             if (pin.length) pins[depKey] = pin;
             if (!candidate) {
                 candidate = selected[depKey];
@@ -193,14 +212,21 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
                     for (NSDictionary *value in versions) if (![value[@"downloadUnavailable"] boolValue] && [ModrinthModInstallation jarFileForVersion:value]) { candidate = value; break; }
                 }
             }
-            if (!candidate || ![candidate[@"project_id"] isEqual:project] || ![ModrinthSearchFilters versions:@[candidate] matchingFilters:filters].count) { if (error) *error = api.lastError ?: IMError(@"mods.installed.unresolved", project); return nil; }
-            if (pins[depKey] && ![pins[depKey] isEqual:candidate[@"id"]]) { if (error) *error = IMError(@"mods.installed.conflict", project); return nil; }
+            if (!candidate || ![candidate[@"project_id"] isEqual:project] || ![ModrinthSearchFilters versions:@[candidate] matchingFilters:filters].count) { if (error) *error = api.lastError ?: IMError(@"mods.installed.unresolved", IMProjectName(entries, provider, project)); return nil; }
+            if (pins[depKey] && ![pins[depKey] isEqual:candidate[@"id"]]) { if (error) *error = IMError(@"mods.installed.conflict", IMProjectName(entries, provider, project)); return nil; }
             if (!selected[depKey] || ![selected[depKey][@"id"] isEqual:candidate[@"id"]]) { selected[depKey] = candidate; providers[depKey] = provider; [queue addObject:depKey]; }
             // Required dependencies are enabled, including previously disabled files.
             disabled[depKey] = @NO;
         }
     }
-    // Check incompatibilities against the final enabled set, including existing dependents.
+    // Check incompatibilities declared by the resolved set, against itself and
+    // against mods already enabled on disk. Incompatibilities between other
+    // installed mods are not this operation's problem and must not block it.
+    NSMutableDictionary *enabledExisting = [NSMutableDictionary new];
+    if (scopedToRequested) for (NSDictionary *entry in entries) {
+        NSString *project = IMString(entry[@"version"][@"project_id"]);
+        if (project.length && [entry[@"enabled"] boolValue]) enabledExisting[IMID(entry[@"provider"], project)] = entry;
+    }
     for (NSString *key in autoResolve ? selected : @{}) {
         if ([disabled[key] boolValue]) continue;
         for (NSDictionary *dep in selected[key][@"dependencies"] ?: @[]) {
@@ -208,7 +234,10 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
             NSString *project = IMString(dep[@"project_id"]), *pin = IMString(dep[@"version_id"]);
             if (!project.length && pin.length) project = IMString([IMAPI(providers[key]) versionForID:pin projectID:@""][@"project_id"]);
             NSString *depKey = IMID(providers[key], project);
-            if (selected[depKey] && ![disabled[depKey] boolValue] && (!pin.length || [pin isEqual:selected[depKey][@"id"]])) { if (error) *error = IMError(@"mods.installed.conflict", project); return nil; }
+            BOOL clashesSelected = selected[depKey] && ![disabled[depKey] boolValue] && (!pin.length || [pin isEqual:selected[depKey][@"id"]]);
+            NSDictionary *existing = enabledExisting[depKey];
+            BOOL clashesExisting = existing && !selected[depKey] && (!pin.length || [pin isEqual:existing[@"version"][@"id"]]);
+            if (clashesSelected || clashesExisting) { if (error) *error = IMError(@"mods.installed.conflict", IMProjectName(entries, providers[key], project)); return nil; }
         }
     }
     NSMutableArray *plan = [NSMutableArray new];
