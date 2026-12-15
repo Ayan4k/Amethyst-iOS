@@ -49,7 +49,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 // on wide screens the old width is unchanged.
 - (CGFloat)profileSelectorWidth {
     CGFloat preferred = MIN(self.view.frame.size.width, self.view.frame.size.height) * 0.8 - 40;
-    CGFloat available = self.view.frame.size.width - 120; // Play button + spacing/margins
+    CGFloat available = self.view.frame.size.width - 140; // Play button + spacing/margins
     return MAX(MIN(preferred, available), 160);
 }
 
