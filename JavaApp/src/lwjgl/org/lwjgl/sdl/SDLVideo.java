@@ -736,6 +736,7 @@ public class SDLVideo {
          Checks.check(window);
       }
 
+      if (SDL3Bridge.usesHostSurface(window)) return SDL3Bridge.hostWindowSize(window, w, h, false);
       return JNI.invokePPPZ(window, w, h, __functionAddress);
    }
 
@@ -824,6 +825,7 @@ public class SDLVideo {
          Checks.check(window);
       }
 
+      if (SDL3Bridge.usesHostSurface(window)) return SDL3Bridge.hostWindowSize(window, w, h, true);
       boolean ok = JNI.invokePPPZ(window, w, h, __functionAddress);
       if (ok && w != 0L && h != 0L) {
          MemoryUtil.memPutInt(w, SDL3Bridge.scalePixels(MemoryUtil.memGetInt(w)));
@@ -947,6 +949,7 @@ public class SDLVideo {
          Checks.check(window);
       }
 
+      if (SDL3Bridge.usesHostSurface(window)) return SDL3Bridge.nativeShowVulkanWindow(__functionAddress, window);
       return (SDL3Bridge.invokeOnMain(__functionAddress, window, 0L, 0L, 0L) & 0xFFL) != 0L;
    }
 
@@ -1329,6 +1332,7 @@ public class SDLVideo {
          return;
       }
       SDL3GLContext.windowGone(window);
+      SDL3Bridge.clearHostWindow(window);
       SDL3Bridge.armExitWatchdog("SDL_DestroyWindow");
       SDL3Bridge.trace("[SDL3 TRACE] SDL_DestroyWindow BEGIN");
       SDL3Bridge.invokeOnMain(__functionAddress, window, 0L, 0L, 0L);

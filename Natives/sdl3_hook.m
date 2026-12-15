@@ -19,6 +19,7 @@
 #import "GameSurfaceView.h"
 #import "SurfaceViewController.h"
 #import "utils.h"
+#import "VulkanSurface.h"
 
 // the [SDL3 TRACE] / [SDL3 EMBED] chatter is off by default, AMETHYST_SDL_TRACE=1 in the custom env vars brings it back
 static BOOL AMTraceOn(void) {
@@ -450,6 +451,7 @@ static void AMApplyPixelFilter(UIView *view) {
 
 // MoltenVK and ANGLE size their drawable from bounds * contentsScale, so the resolution setting has to live in the scale
 void AmethystSDL3ApplyResolutionScale(void) {
+    if (AMUsesVulkanSurfaceGeometry()) return;
     UIView *view = gSDLView;
     // MobileGL sizes its own surface
     if (view == nil || isMobileGLRenderer(getenv("AME_RENDERER"))) return;
@@ -494,7 +496,15 @@ static void AMLogSDLViewGeometry(const char *when) {
           drawable.width, drawable.height);
 }
 
+void AmethystSDL3DetachEmbeddedView(void) {
+    [gSDLView removeFromSuperview];
+    gSDLView = nil;
+    gSDLWindow = nil;
+    gSDLInstalled = NO;
+}
+
 static void AMEmbedSDLViewOnMain(void) {
+    if (AMUsesVulkanSurfaceGeometry()) return;
     GameSurfaceView *host = [SurfaceViewController surface];
 
     if (host == nil) {
@@ -1173,7 +1183,7 @@ static BOOL AMSDLViewIsEmbedded(void) {
 
 static void AMScheduleEmbedRetry(int attempt) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (AMSDLViewIsEmbedded()) return;
+        if (AMUsesVulkanSurfaceGeometry() || AMSDLViewIsEmbedded()) return;
 
         AMEmbedSDLViewOnMain();
 

@@ -19,6 +19,7 @@
 #import "SurfaceViewController.h"
 #import "GameRefreshRate.h"
 #import "sdl3_hook.h"
+#import "VulkanSurface.h"
 #import "TrackedTextField.h"
 #import "VirtualMouseCursor.h"
 #import "UIKit+hook.h"
@@ -421,10 +422,20 @@ static GameSurfaceView* pojavWindow;
     }
 
     if (self.surfaceView.superview != nil) {
-        self.surfaceView.frame = self.surfaceView.superview.frame;
+        self.surfaceView.frame = AMUsesVulkanSurfaceGeometry() ?
+            self.surfaceView.superview.bounds : self.surfaceView.superview.frame;
     }
 
     resolutionScale = getPrefFloat(@"video.resolution") / 100.0;
+    if (AMUsesVulkanSurfaceGeometry()) {
+        // Keep the touch bridge in window points. Only VulkanSurface writes
+        // the Metal layer while the SDL MoltenVK path is active.
+        self.screenScale = self.surfaceView.window.screen.scale ?: UIScreen.mainScreen.scale;
+        physicalWidth = round(self.surfaceView.bounds.size.width * self.screenScale);
+        physicalHeight = round(self.surfaceView.bounds.size.height * self.screenScale);
+        AMUpdateVulkanSurfaceGeometry(self.surfaceView);
+        return;
+    }
     // ANGLE sizes its drawable from bounds * contentsScale and ignores drawableSize, MoltenVK compares the two
     ame_renderer_t renderer = ame_renderer_from_name(getenv("AME_RENDERER"));
     BOOL vulkanNative = ame_renderer_is_vulkan_native(renderer) || AMVulkanNativeActive();

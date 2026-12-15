@@ -180,13 +180,13 @@ public class SDLEvents {
    }
 
    public static boolean nSDL_PollEvent(long event) {
-      long __functionAddress = SDLEvents.Functions.PollEvent;
+      long address = SDLEvents.Functions.PollEvent;
       SDL3Lifecycle.awaitForeground();
-      boolean got = JNI.invokePZ(event, __functionAddress);
-      if (got && event != 0L) {
-         SDL3Bridge.polledEvent(event);
+      if (SDL3Bridge.nextHostResize(event)) return true;
+      while (JNI.invokePZ(event, address)) {
+         if (event == 0L || SDL3Bridge.polledEvent(event)) return true;
       }
-      return got;
+      return false;
    }
 
    @NativeType("bool")
@@ -195,13 +195,10 @@ public class SDLEvents {
    }
 
    public static boolean nSDL_WaitEvent(long event) {
-      long __functionAddress = SDLEvents.Functions.WaitEvent;
+      if (SDL3Bridge.hasHostSurface() && event != 0L) return nSDL_WaitEventTimeout(event, -1);
       SDL3Lifecycle.awaitForeground();
-      boolean got = JNI.invokePZ(event, __functionAddress);
-      if (got && event != 0L) {
-         SDL3Bridge.polledEvent(event);
-      }
-      return got;
+      boolean got = JNI.invokePZ(event, SDLEvents.Functions.WaitEvent);
+      return got && (event == 0L || SDL3Bridge.polledEvent(event));
    }
 
    @NativeType("bool")
@@ -210,13 +207,21 @@ public class SDLEvents {
    }
 
    public static boolean nSDL_WaitEventTimeout(long event, int timeoutMS) {
-      long __functionAddress = SDLEvents.Functions.WaitEventTimeout;
+      long address = SDLEvents.Functions.WaitEventTimeout;
       SDL3Lifecycle.awaitForeground();
-      boolean got = JNI.invokePZ(event, timeoutMS, __functionAddress);
-      if (got && event != 0L) {
-         SDL3Bridge.polledEvent(event);
+      if (!SDL3Bridge.hasHostSurface() || event == 0L) {
+         boolean got = JNI.invokePZ(event, timeoutMS, address);
+         return got && (event == 0L || SDL3Bridge.polledEvent(event));
       }
-      return got;
+      if (timeoutMS == 0) return nSDL_PollEvent(event);
+      long deadline = System.nanoTime() + timeoutMS * 1_000_000L;
+      do {
+         if (SDL3Bridge.nextHostResize(event)) return true;
+         int wait = timeoutMS < 0 ? 50 :
+             (int) Math.min(50, Math.max(0, (deadline - System.nanoTime() + 999_999L) / 1_000_000L));
+         if (JNI.invokePZ(event, wait, address) && SDL3Bridge.polledEvent(event)) return true;
+      } while (timeoutMS < 0 || System.nanoTime() < deadline);
+      return false;
    }
 
    @NativeType("bool")

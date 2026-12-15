@@ -91,6 +91,35 @@ final class SDL3Bridge {
     static native long nativeCreateWindow(long functionAddress, long title, int w, int h, long flags);
     static native long nativeCreateWindowWithProperties(long functionAddress, int props);
     static native void nativeAttachWindow(long sdlWindow, long uiWindow);
+    static native boolean nativeBindVulkanWindow(long window, long uiWindow, boolean highDensity, long resolver);
+    static native boolean nativeShowVulkanWindow(long address, long window);
+    static native void nativeClearVulkanWindow(long window);
+    static native long nativeVulkanSize(long window, boolean pixels);
+
+    private static final boolean ALLOW_VULKAN_GEOMETRY = Boolean.getBoolean("amethyst.vulkanGeometry");
+    private static volatile long hostVulkanWindow;
+
+    static boolean usesHostSurface(long window) {
+        return window != 0 && window == hostVulkanWindow;
+    }
+
+    static boolean hasHostSurface() {
+        return hostVulkanWindow != 0;
+    }
+
+    static void clearHostWindow(long window) {
+        if (!usesHostSurface(window)) return;
+        hostVulkanWindow = 0;
+        nativeClearVulkanWindow(window);
+    }
+
+    static boolean hostWindowSize(long window, long width, long height, boolean pixels) {
+        long size = nativeVulkanSize(window, pixels);
+        if (size == 0) return false;
+        if (width != 0L) MemoryUtil.memPutInt(width, (int) (size >>> 32));
+        if (height != 0L) MemoryUtil.memPutInt(height, (int) size);
+        return true;
+    }
     static native long nativeInvokeOnMain(long functionAddress, long a0, long a1, long a2, long a3);
     static native void nativeRegisterInput();
     static native void nativeSetGrabbing(boolean grabbing);
@@ -109,10 +138,9 @@ final class SDL3Bridge {
         if (sdlWindow == 0L) {
             return;
         }
-        registerInput(sdlWindow);
-
         int properties = SDLVideo.SDL_GetWindowProperties(sdlWindow);
         if (properties == 0) {
+            registerInput(sdlWindow);
             return;
         }
 
@@ -122,7 +150,20 @@ final class SDL3Bridge {
             0L
         );
 
-        nativeAttachWindow(sdlWindow, uiWindow);
+        if (ALLOW_VULKAN_GEOMETRY && !usesHostSurface(sdlWindow)) {
+            long flags = SDLVideo.SDL_GetWindowFlags(sdlWindow);
+            if ((flags & SDLVideo.SDL_WINDOW_VULKAN) != 0) {
+                long resolver = SDLVulkan.SDL_Vulkan_GetVkGetInstanceProcAddr();
+                boolean highDensity = (flags & SDLVideo.SDL_WINDOW_HIGH_PIXEL_DENSITY) != 0;
+                if (nativeBindVulkanWindow(sdlWindow, uiWindow, highDensity, resolver)) {
+                    hostVulkanWindow = sdlWindow;
+                } else {
+                    warn("[Vulkan WSI] host-window inactive: SDL Vulkan window could not be bound");
+                }
+            }
+        }
+        registerInput(sdlWindow);
+        if (!usesHostSurface(sdlWindow)) nativeAttachWindow(sdlWindow, uiWindow);
     }
 
     // ---------------------------------------------------------------------
@@ -318,7 +359,7 @@ final class SDL3Bridge {
                 pixW = pw.get(0);
                 pixH = ph.get(0);
                 trace("[SDL3 TRACE] sdl window size points=" + winW + "x" + winH + " pixels=" + pixW + "x" + pixH);
-                pushWindowResized(winW, winH);
+                if (!usesHostSurface(inputWindow)) pushWindowResized(winW, winH);
             }
         } catch (Throwable t) {
             // keep the old values
@@ -346,7 +387,7 @@ final class SDL3Bridge {
     // setting changes, also while in game. work out the new scale from it and tell minecraft the
     // framebuffer changed so it rebuilds its swapchain
     private static void onScreenSize(int amethystW, int amethystH) {
-        if (amethystW <= 0 || amethystH <= 0) {
+        if (usesHostSurface(inputWindow) || amethystW <= 0 || amethystH <= 0) {
             return;
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -641,15 +682,50 @@ final class SDL3Bridge {
         }
     }
 
-    // called for every event minecraft pulls out of SDL (PollEvent/WaitEvent*)
+    // The secondary SDL window can still emit events while UIKit lays it out.
+    // Deliver host sizes once and keep unrelated SDL events in their original order.
+    private static int geometryWindowId;
+    private static long deliveredPoints, deliveredPixels;
+
+    static synchronized boolean nextHostResize(long event) {
+        if (!usesHostSurface(inputWindow) || event == 0 || inputWindow == 0 || inputWindowId == 0) return false;
+        if (geometryWindowId != inputWindowId) {
+            geometryWindowId = inputWindowId;
+            deliveredPoints = deliveredPixels = 0;
+        }
+        long points = nativeVulkanSize(inputWindow, false);
+        if (points != 0 && points != deliveredPoints) {
+            deliveredPoints = points;
+            writeHostResize(event, SDLEvents.SDL_EVENT_WINDOW_RESIZED, points);
+            return true;
+        }
+        long pixels = nativeVulkanSize(inputWindow, true);
+        if (pixels != 0 && pixels != deliveredPixels) {
+            deliveredPixels = pixels;
+            writeHostResize(event, SDLEvents.SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, pixels);
+            return true;
+        }
+        return false;
+    }
+
+    private static void writeHostResize(long event, int type, long size) {
+        SDL_Event.create(event).window().set(type, SDLTimer.SDL_GetTicksNS(), geometryWindowId,
+            (int) (size >>> 32), (int) size);
+    }
+
     private static int polledCalls;
 
-    static void polledEvent(long event) {
+    static boolean polledEvent(long event) {
         try {
             if ((polledCalls++ & 0xFF) == 0) {
                 checkControllerPassthrough();
             }
             int type = MemoryUtil.memGetInt(event);
+            if (usesHostSurface(inputWindow) && (type == SDLEvents.SDL_EVENT_WINDOW_RESIZED ||
+                    type == SDLEvents.SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) &&
+                    MemoryUtil.memGetInt(event + SDL_WindowEvent.WINDOWID) == inputWindowId) {
+                return nextHostResize(event);
+            }
             if (type == SDLEvents.SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
                 scaleWindowPixelEvent(event);
             }
@@ -661,6 +737,7 @@ final class SDL3Bridge {
                 warn("polled event hook failed: " + t);
             }
         }
+        return true;
     }
 
     private static void polledStats(int type) {

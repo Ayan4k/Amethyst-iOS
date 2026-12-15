@@ -83,10 +83,18 @@ public class SDLVulkan {
       return var5;
    }
 
+   private static native int nativeCreateHostSurface(long resolver, long instance, long allocator, long surface);
+
    public static boolean nSDL_Vulkan_CreateSurface(long window, long instance, long allocator, long surface) {
       long __functionAddress = SDLVulkan.Functions.Vulkan_CreateSurface;
       if (Checks.CHECKS) {
          Checks.check(window);
+      }
+
+      if (SDL3Bridge.usesHostSurface(window)) {
+         int result = nativeCreateHostSurface(SDL_Vulkan_GetVkGetInstanceProcAddr(), instance, allocator, surface);
+         if (result != 0) SDL3Bridge.warn("Host vkCreateMetalSurfaceEXT failed: " + result);
+         return result == 0;
       }
 
       SDL3Bridge.trace("[SDL3 TRACE] SDL_Vulkan_CreateSurface BEGIN");

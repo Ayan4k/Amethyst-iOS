@@ -25,6 +25,7 @@
 #import "MinecraftOptionUtils.h"
 #import "MobileGLConfig.h"
 #import "MoltenVKConfig.h"
+#import "VulkanSurface.h"
 #import "KosmicKrispConfig.h"
 #import "PLLogOutputView.h"
 #import "PLProfiles.h"
@@ -525,6 +526,12 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         margv[++margc] = [NSString stringWithFormat:@"-Dorg.lwjgl.opengl.libname=%s", glLibName].UTF8String;
     }
 
+    // DEFAULT can select Vulkan at runtime. The bridge also checks the SDL
+    // window flags and the actual loader before binding a host surface.
+    BOOL allowHostSurface = gameHasVulkanBackend && !vulkanUnavailable &&
+        ame_renderer_from_name(getenv("AME_RENDERER")) != AME_RENDERER_KOSMICKRISP;
+    AMConfigureVulkanSurface(allowHostSurface);
+    if (allowHostSurface) margv[++margc] = "-Damethyst.vulkanGeometry=true";
     // read by GLFWVulkan.glfwVulkanSupported, absent means yes
     if (vulkanUnavailable) margv[++margc] = "-Dame.vulkan.available=false";
 

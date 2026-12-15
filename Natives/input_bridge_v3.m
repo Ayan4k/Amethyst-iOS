@@ -27,6 +27,7 @@
 
 #include "JavaLauncher.h"
 #include "sdl3_hook.h"
+#import "VulkanSurface.h"
 #include "ctxbridges/vk_bridge.h"
 
 jint (*orig_ProcessImpl_forkAndExec)(JNIEnv *env, jobject process, jint mode, jbyteArray helperpath, jbyteArray prog, jbyteArray argBlock, jint argc, jbyteArray envBlock, jint envc, jbyteArray dir, jintArray std_fds, jboolean redirectErrorStream);
@@ -614,6 +615,16 @@ JNIEXPORT void JNICALL Java_org_lwjgl_glfw_CallbackBridge_nativeSendCursorEnter(
 */
 void CallbackBridge_nativeSendCursorPos(char event, CGFloat x, CGFloat y) {
     if (AmethystSDL3InputActive()) {
+        RenderSurfaceGeometry geometry;
+        if (!isGrabbing && AMReadVulkanGeometry(&geometry)) {
+            // Absolute UIKit positions arrive in UIKit scale * resolution units.
+            // Use the same point size as the SDL window for the input fraction.
+            double inputScale = geometry.screenScale * geometry.resolutionScale;
+            AmethystSDL3ForwardInput(AM_SDL_INPUT_CURSOR, event, 1, 0, 0,
+                (float)(x / (geometry.logicalWidth * inputScale)),
+                (float)(y / (geometry.logicalHeight * inputScale)));
+            return;
+        }
         if (!isGrabbing && windowWidth > 0 && windowHeight > 0) {
             // absolute position: send it as a 0..1 fraction of the game window, java scales it to
             // whatever size SDL reports for its window (b=1 means normalized)
