@@ -5,7 +5,6 @@
 #import "HostManagerBridge.h"
 #import "LauncherNavigationController.h"
 #import "LauncherMenuViewController.h"
-#import "LauncherNewsViewController.h"
 #import "LauncherPreferences.h"
 #import "LauncherPreferencesViewController.h"
 #import "LauncherSetupViewController.h"
@@ -40,7 +39,6 @@
     // color; size and style are unified where the cells are drawn.
     NSDictionary *icons = @{
         NSStringFromClass(LauncherSetupViewController.class): @[@"wrench.and.screwdriver", UIColor.systemOrangeColor],
-        NSStringFromClass(LauncherNewsViewController.class): @[@"newspaper", UIColor.systemRedColor],
         NSStringFromClass(LauncherProfilesViewController.class): @[@"person.crop.rectangle.stack", UIColor.systemBlueColor],
         NSStringFromClass(LauncherPreferencesViewController.class): @[@"gearshape", UIColor.systemGrayColor],
         NSStringFromClass(ModrinthModsViewController.class): @[@"puzzlepiece.extension", UIColor.systemPurpleColor],
@@ -87,7 +85,6 @@
     
     self.options = @[
         [LauncherMenuCustomItem vcClass:LauncherSetupViewController.class],
-        [LauncherMenuCustomItem vcClass:LauncherNewsViewController.class],
         [LauncherMenuCustomItem vcClass:LauncherProfilesViewController.class],
         [LauncherMenuCustomItem vcClass:LauncherPreferencesViewController.class],
         [LauncherMenuCustomItem vcClass:ModrinthModsViewController.class],
@@ -112,7 +109,7 @@
      (id)[LauncherMenuCustomItem
           title:localize(@"login.menu.sendlogs", nil)
           imageName:@"paperplane" imageColor:[UIColor colorWithRed:0.20 green:0.68 blue:0.90 alpha:1] action:^{
-        NSString *latestlogPath = [NSString stringWithFormat:@"file://%s/latestlog.old.txt", getenv("AME_HOME")];
+        NSString *latestlogPath = [NSString stringWithFormat:@"file://%s/latestlog.txt", getenv("AME_HOME")];
         NSLog(@"Path is %@", latestlogPath);
         UIActivityViewController *activityVC;
         if (realUIIdiom != UIUserInterfaceIdiomTV) {
@@ -161,11 +158,11 @@
     
     [self updateAccountInfo];
     
-    // Setup is first in the sidebar; Profiles (the initial screen) moved to row 2.
-    NSIndexPath *indexPath = [NSIndexPath indexPathForRow:2 inSection:0];
+    // Setup is first in the sidebar; Profiles (the initial screen) is row 1.
+    NSIndexPath *indexPath = [NSIndexPath indexPathForRow:1 inSection:0];
     [self.tableView selectRowAtIndexPath:indexPath animated:YES scrollPosition:UITableViewScrollPositionNone];
     [self tableView:self.tableView didSelectRowAtIndexPath:indexPath];
-    self.lastSelectedIndex = 2;
+    self.lastSelectedIndex = 1;
     
     if (getEntitlementValue(@"get-task-allow")) {
         [self displayProgress:localize(@"login.jit.checking", nil)];
