@@ -208,6 +208,41 @@ int AMRequiredJavaVersionForJar(NSString *path, NSString **errorMessage) {
     return MAX(2, majorVersion - 44);
 }
 
+int AMRequiredJavaVersionForMinecraftVersion(NSString *minecraftVersion) {
+    if (minecraftVersion.length == 0) return 0;
+
+    // Snapshot ids are yy w ww, e.g. 24w14a was the first 1.20.5 snapshot
+    // and the first to require Java 21.
+    NSRegularExpression *snapshotRegex = [NSRegularExpression
+        regularExpressionWithPattern:@"^(\\d{2})w(\\d{2})" options:0 error:nil];
+    NSTextCheckingResult *snapshot = [snapshotRegex firstMatchInString:minecraftVersion
+        options:0 range:NSMakeRange(0, minecraftVersion.length)];
+    if (snapshot) {
+        int year = [minecraftVersion substringWithRange:[snapshot rangeAtIndex:1]].intValue;
+        int week = [minecraftVersion substringWithRange:[snapshot rangeAtIndex:2]].intValue;
+        if (year >= 26) return 25;
+        if (year > 24 || (year == 24 && week >= 14)) return 21;
+        if (year > 21 || (year == 21 && week >= 37)) return 17;
+        if (year == 21 && week >= 19) return 16;
+        return 8;
+    }
+
+    NSArray<NSString *> *parts = [minecraftVersion componentsSeparatedByString:@"."];
+    if (parts.count < 2) return 0;
+    int major = parts[0].intValue;
+    int minor = parts[1].intValue;
+    int patch = parts.count > 2 ? parts[2].intValue : 0;
+
+    // Minecraft dropped the leading 1. with 26.x, which needs Java 25.
+    if (major >= 26) return 25;
+    if (major != 1) return 0;
+    if (minor <= 16) return 8;
+    if (minor == 17) return 16;
+    if (minor <= 19) return 17;
+    if (minor == 20) return patch >= 5 ? 21 : 17;
+    return 21;
+}
+
 static int launchJVMInternal(NSString *username, id launchTarget, int width, int height, int minVersion,
                              NSArray<NSString *> *jarArguments, BOOL headlessJar) {
     NSLog(@"[JavaLauncher] Beginning JVM launch");

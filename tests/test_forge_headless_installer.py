@@ -31,6 +31,23 @@ class ForgeHeadlessInstallerTests(unittest.TestCase):
         setup = launcher.index("[MinecraftOptionUtils setupOptionsAtGameDir")
         self.assertLess(guard, setup)
 
+    def test_installer_java_comes_from_target_minecraft_version(self):
+        forge = read("Natives/installer/ForgeInstallViewController.m")
+        nav = read("Natives/LauncherNavigationController.m")
+        launcher = read("Natives/JavaLauncher.m")
+        prefs = read("Natives/LauncherPreferences.m")
+        defaults = read("Natives/PLPreferences.m")
+        # The section's Minecraft version travels to the installer, and the
+        # Java floor is the target game's, not the Java 8 installer jar's.
+        self.assertIn("minecraftVersion:minecraftVersion", forge)
+        self.assertIn("AMRequiredJavaVersionForMinecraftVersion(minecraftVersion)", nav)
+        self.assertIn("MAX(jarJavaVersion, targetJavaVersion)", nav)
+        self.assertIn("if (major >= 26) return 25;", launcher)
+        self.assertIn("return patch >= 5 ? 21 : 17;", launcher)
+        # Java 25 must actually be selectable on existing installs.
+        self.assertIn('@"25": @"internal"', defaults)
+        self.assertIn("java-%d-openjdk", prefs)
+
     def test_installer_exit_reports_instead_of_closing_app(self):
         hook = read("Natives/main_hook.m")
         self.assertIn("AMBeginHeadlessInstaller", hook)

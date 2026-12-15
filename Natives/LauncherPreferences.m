@@ -106,13 +106,24 @@ NSString* getSelectedJavaHome(NSString* defaultJRETag, int minVersion) {
     if (minVersion > selectedVer.intValue) {
         NSArray *sortedVersions = [pref.allKeys valueForKeyPath:@"self.integerValue"];
         sortedVersions = [sortedVersions sortedArrayUsingSelector:@selector(compare:)];
+        NSString *foundVer = nil;
         for (NSNumber *version in sortedVersions) {
             if (version.intValue >= minVersion) {
-                selectedVer = version.stringValue;
+                foundVer = version.stringValue;
                 break;
             }
         }
-        if (!selectedVer) {
+        if (foundVer) {
+            selectedVer = foundVer;
+        } else {
+            // Preferences written before a bundled runtime existed (Java 25)
+            // have no entry for it; use the bundled copy directly instead of
+            // silently keeping the older selected runtime.
+            NSString *bundled = [NSString stringWithFormat:@"%@/java_runtimes/java-%d-openjdk",
+                NSBundle.mainBundle.bundlePath, minVersion];
+            if ([NSFileManager.defaultManager fileExistsAtPath:bundled]) {
+                return bundled;
+            }
             NSLog(@"Error: requested Java >= %d was not installed!", minVersion);
             return nil;
         }

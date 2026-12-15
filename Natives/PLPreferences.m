@@ -69,7 +69,8 @@
                 }.mutableCopy,
                 @"8": @"internal",
                 @"17": @"internal",
-                @"21": @"internal"
+                @"21": @"internal",
+                @"25": @"internal"
             }.mutableCopy,
             @"java_args": @"",
             @"env_variables": @"",
@@ -205,6 +206,15 @@
         if (![jit[@"method"] isEqual:@"builtin"]) {
             jit[@"method"] = @"builtin";
             pref[@"jit"] = jit;
+        }
+        // Java 25 ships in the bundle for Minecraft 26.x; preferences written
+        // before it existed have no java_homes entry for it.
+        NSMutableDictionary *java = [pref[@"java"] mutableCopy];
+        NSMutableDictionary *javaHomes = [java[@"java_homes"] mutableCopy];
+        if (javaHomes && !javaHomes[@"25"]) {
+            javaHomes[@"25"] = @"internal";
+            java[@"java_homes"] = javaHomes;
+            pref[@"java"] = java;
         }
     }
     return pref;
