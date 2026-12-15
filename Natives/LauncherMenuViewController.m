@@ -58,6 +58,10 @@
 @interface LauncherMenuViewController()
 @property(nonatomic) NSMutableArray<LauncherMenuCustomItem*> *options;
 @property(nonatomic) UILabel *statusLabel;
+@property(nonatomic) UIActivityIndicatorView *statusIndicator;
+@property(nonatomic) UIBarButtonItem *statusIndicatorItem;
+@property(nonatomic) UIBarButtonItem *statusLabelItem;
+@property(nonatomic) NSInteger statusGeneration;
 @property(nonatomic) int lastSelectedIndex;
 // Update status icon in the top bar: 0 checking, 1 up to date,
 // 2 update available, 3 check failed/unknown.
@@ -146,14 +150,22 @@
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     
     self.navigationController.toolbarHidden = NO;
-    UIActivityIndicatorViewStyle indicatorStyle = UIActivityIndicatorViewStyleMedium;
-    UIActivityIndicatorView *toolbarIndicator = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:indicatorStyle];
-    [toolbarIndicator startAnimating];
-    self.toolbarItems = @[
-        [[UIBarButtonItem alloc] initWithCustomView:toolbarIndicator],
-        [[UIBarButtonItem alloc] init]
-    ];
-    self.toolbarItems[1].tintColor = UIColor.labelColor;
+    // JIT status toast in the toolbar. The text lives in a label that
+    // shrinks its font to fit instead of truncating, and the spinner item
+    // is removed from the toolbar as soon as it stops: a stopped
+    // UIActivityIndicatorView still reserves its bar item, which Liquid
+    // Glass renders as an empty circle next to the text.
+    self.statusIndicator = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    self.statusIndicatorItem = [[UIBarButtonItem alloc] initWithCustomView:self.statusIndicator];
+    self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 260, 36)];
+    self.statusLabel.font = [UIFont systemFontOfSize:13];
+    self.statusLabel.textColor = UIColor.labelColor;
+    self.statusLabel.textAlignment = NSTextAlignmentCenter;
+    self.statusLabel.numberOfLines = 1;
+    self.statusLabel.adjustsFontSizeToFitWidth = YES;
+    self.statusLabel.minimumScaleFactor = 0.55;
+    self.statusLabelItem = [[UIBarButtonItem alloc] initWithCustomView:self.statusLabel];
+    self.toolbarItems = @[];
     
     // Setup the account button and the update status icon next to it
     self.accountBtnItem = [self drawAccountButton];
@@ -692,10 +704,25 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
 }
 
 - (void)displayProgress:(NSString *)status {
+    self.statusGeneration++;
+    NSInteger generation = self.statusGeneration;
     if (status == nil) {
-        [(UIActivityIndicatorView *)self.toolbarItems[0].customView stopAnimating];
+        // Finished: drop the spinner item entirely (no empty circle) and
+        // clear the status text after a few seconds so it does not sit
+        // clipped in the bottom bar for the whole session.
+        [self.statusIndicator stopAnimating];
+        self.toolbarItems = self.statusLabel.text.length ? @[self.statusLabelItem] : @[];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (generation != self.statusGeneration) return;
+            self.statusLabel.text = nil;
+            self.toolbarItems = @[];
+        });
     } else {
-        self.toolbarItems[1].title = status;
+        CGFloat maxWidth = MIN(260.0, MAX(140.0, self.view.bounds.size.width - 140.0));
+        self.statusLabel.frame = CGRectMake(0, 0, maxWidth, 36);
+        self.statusLabel.text = status;
+        [self.statusIndicator startAnimating];
+        self.toolbarItems = @[self.statusIndicatorItem, self.statusLabelItem];
     }
 }
 
