@@ -1,4 +1,5 @@
 #import "GameSurfaceView.h"
+#import "VulkanSurface.h"
 #import "LauncherPreferences.h"
 #import "PLProfiles.h"
 #import "renderer_info.h"
@@ -15,6 +16,16 @@
     self.layer.opaque = YES;
 
     return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    AMUpdateVulkanSurfaceGeometry(self);
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    AMUpdateVulkanSurfaceGeometry(self);
 }
 
 + (Class)layerClass {
