@@ -56,7 +56,10 @@ typedef int (*wg_rng_fn)(void *ctx, uint8_t *buf, size_t len);
 
 typedef enum {
     WG_EVENT_DROP = 0,        /* invalid / unauthenticated / replay: ignore */
-    WG_EVENT_HANDSHAKE,       /* output holds a 92-byte response to send     */
+    WG_EVENT_HANDSHAKE,       /* output holds a datagram to send: a 92-byte
+                               response, a 148-byte initiation of our own
+                               (unknown-session data), or a keepalive
+                               confirming our initiation                 */
     WG_EVENT_DATA,            /* plaintext holds a decrypted packet          */
     WG_EVENT_KEEPALIVE        /* authenticated empty packet, plaintext len 0 */
 } wg_event;
@@ -95,6 +98,18 @@ typedef struct {
     wg_session previous;
     wg_session current;
     wg_session next;
+    /* Our own handshake, started when transport data arrives under a
+     * session we do not have (the app relaunched while WireGuard kept
+     * its session): without it the client keeps sending under keys we
+     * dropped and only re-handshakes minutes later, so connections to
+     * 10.7.0.1 hang.  SideInstaller's em_proxy-style responder does the
+     * same.  pending_sent is CLOCK_MONOTONIC seconds, for rate limiting. */
+    int      pending_valid;
+    uint32_t pending_index;
+    uint8_t  pending_chaining[WG_KEY_LEN];
+    uint8_t  pending_hash[WG_KEY_LEN];
+    uint8_t  pending_ephemeral_private[WG_KEY_LEN];
+    int64_t  pending_sent;
 } wg_responder;
 
 /* ---- API ---------------------------------------------------------------- */

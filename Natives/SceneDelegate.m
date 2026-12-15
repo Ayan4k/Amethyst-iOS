@@ -1,6 +1,7 @@
 #import "SceneDelegate.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
+#import "jit/LoopbackVPN.h"
 
 extern UIWindow *mainWindow;
 
@@ -18,6 +19,11 @@ extern UIWindow *mainWindow;
     mainWindow = self.window;
     launchInitialViewController(self.window);
     [self.window makeKeyAndVisible];
+    // Answer WireGuard Loopback from app open, not only from JIT setup:
+    // the tunnel is usually switched on before Amethyst, and its first
+    // handshake (or data under a previous run's keys) must find a
+    // listener on 127.0.0.1:51820 or Play hangs on Preparing.
+    [LoopbackVPN.shared start];
 }
 
 
@@ -42,8 +48,9 @@ extern UIWindow *mainWindow;
 
 
 - (void)sceneWillEnterForeground:(UIScene *)scene {
-    // Called as the scene transitions from the background to the foreground.
-    // Use this method to undo the changes made on entering the background.
+    // Retry binding in case another loopback app held the port, or iOS
+    // took the socket while backgrounded.
+    [LoopbackVPN.shared start];
 }
 
 

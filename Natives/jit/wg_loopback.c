@@ -6,10 +6,12 @@
  * RFC 7748) and the WireGuard protocol description.  No dynamic
  * allocation, no platform dependencies beyond <string.h>.
  */
+#define _POSIX_C_SOURCE 199309L
 #include "wg_loopback.h"
 #include "wg_loopback_internal.h"
 
 #include <string.h>
+#include <time.h>
 
 /* ------------------------------------------------------------------ */
 /* small helpers                                                       */
@@ -54,6 +56,20 @@ static void store64_le(uint8_t *p, uint64_t v)
 {
     store32_le(p, (uint32_t)v);
     store32_le(p + 4, (uint32_t)(v >> 32));
+}
+
+static void store32_be(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v >> 24);
+    p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8);
+    p[3] = (uint8_t)v;
+}
+
+static void store64_be(uint8_t *p, uint64_t v)
+{
+    store32_be(p, (uint32_t)(v >> 32));
+    store32_be(p + 4, (uint32_t)v);
 }
 
 static uint32_t rotr32(uint32_t x, int n)
@@ -1115,10 +1131,210 @@ out:
     return result;
 }
 
+
+/* ---- our own handshake ------------------------------------------------
+ * When transport data arrives under a session index we do not have, the
+ * client still holds keys from a previous run of this app (it kept the
+ * tunnel up while we relaunched).  Dropping those packets silently leaves
+ * the client sending under dead keys until its rekey timer fires minutes
+ * later, so every connection to 10.7.0.1 hangs meanwhile.  Instead start
+ * a handshake ourselves, as SideInstaller's responder does: the client
+ * answers, both sides derive fresh keys, and its queued packets flow. */
+
+static int64_t monotonic_seconds(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return 0;
+    return (int64_t)ts.tv_sec;
+}
+
+static void tai64n_now(uint8_t stamp[12])
+{
+    struct timespec ts;
+    uint64_t seconds = 0x400000000000000aULL;
+    uint32_t nanos = 0;
+    if (clock_gettime(CLOCK_REALTIME, &ts) == 0) {
+        seconds += (uint64_t)ts.tv_sec;
+        nanos = (uint32_t)ts.tv_nsec;
+    }
+    store64_be(stamp, seconds);
+    store32_be(stamp + 8, nanos);
+}
+
+static int start_initiation(wg_responder *r, uint8_t *output,
+                            size_t output_cap, size_t *output_len,
+                            wg_event *event_out)
+{
+    uint8_t chaining[32], hash[32], key[32], dh[32];
+    uint8_t ephemeral_private[32], ephemeral_public[32];
+    uint8_t sealed_static[48], sealed_timestamp[28], timestamp[12];
+    uint8_t random_bytes[36];
+    uint32_t local_index = 0;
+    int attempt;
+
+    *output_len = 0;
+    *event_out = WG_EVENT_DROP;
+    if (output_cap < WG_HANDSHAKE_INIT_LEN)
+        return WG_OK; /* cannot answer; drop like before */
+    if (r->pending_valid &&
+        monotonic_seconds() - r->pending_sent < 2)
+        return WG_OK; /* one attempt every two seconds is plenty */
+    if (!r->rng)
+        return WG_ERR_RNG;
+    for (attempt = 0; attempt < 8; attempt++) {
+        if (r->rng(r->rng_ctx, random_bytes, sizeof(random_bytes)) != 0) {
+            secure_zero(random_bytes, sizeof(random_bytes));
+            return WG_ERR_RNG;
+        }
+        memcpy(ephemeral_private, random_bytes, 32);
+        local_index = load32_le(random_bytes + 32);
+        if (local_index != 0 &&
+            local_index != r->previous.local_index &&
+            local_index != r->current.local_index &&
+            local_index != r->next.local_index &&
+            local_index != r->pending_index)
+            break;
+        local_index = 0;
+    }
+    secure_zero(random_bytes, sizeof(random_bytes));
+    if (local_index == 0) {
+        secure_zero(ephemeral_private, sizeof(ephemeral_private));
+        return WG_ERR_RNG;
+    }
+    wg_public_key(ephemeral_private, ephemeral_public);
+
+    wgint_blake2s(chaining, NULL, 0, (const uint8_t *)wg_construction,
+                  sizeof(wg_construction) - 1);
+    hash2(hash, chaining, 32, (const uint8_t *)wg_identifier,
+          sizeof(wg_identifier) - 1);
+    hash2(hash, hash, 32, r->expected_client_public, 32); /* pre-message */
+
+    kdf(1, chaining, ephemeral_public, 32, chaining, NULL, NULL);
+    hash2(hash, hash, 32, ephemeral_public, 32);          /* e */
+
+    if (wgint_x25519(dh, ephemeral_private, r->expected_client_public) != 0)
+        goto drop;
+    kdf(2, chaining, dh, 32, chaining, key, NULL);        /* es */
+    aead_with_counter(sealed_static, key, 0, hash, 32,
+                      r->static_public, 32);
+    hash2(hash, hash, 32, sealed_static, 48);
+
+    if (wgint_x25519(dh, r->static_private, r->expected_client_public) != 0)
+        goto drop;
+    kdf(2, chaining, dh, 32, chaining, key, NULL);        /* ss */
+    tai64n_now(timestamp);
+    aead_with_counter(sealed_timestamp, key, 0, hash, 32, timestamp, 12);
+    hash2(hash, hash, 32, sealed_timestamp, 28);
+
+    memset(output, 0, WG_HANDSHAKE_INIT_LEN);
+    store32_le(output, WG_MSG_INITIATION);
+    store32_le(output + 4, local_index);
+    memcpy(output + 8, ephemeral_public, 32);
+    memcpy(output + 40, sealed_static, 48);
+    memcpy(output + 88, sealed_timestamp, 28);
+    compute_mac1(output + 116, r->expected_client_public, output, 116);
+    /* mac2 stays zero: we never issue cookies. */
+
+    r->pending_valid = 1;
+    r->pending_index = local_index;
+    memcpy(r->pending_chaining, chaining, 32);
+    memcpy(r->pending_hash, hash, 32);
+    memcpy(r->pending_ephemeral_private, ephemeral_private, 32);
+    r->pending_sent = monotonic_seconds();
+
+    *output_len = WG_HANDSHAKE_INIT_LEN;
+    *event_out = WG_EVENT_HANDSHAKE;
+drop:
+    secure_zero(chaining, sizeof(chaining));
+    secure_zero(hash, sizeof(hash));
+    secure_zero(key, sizeof(key));
+    secure_zero(dh, sizeof(dh));
+    secure_zero(ephemeral_private, sizeof(ephemeral_private));
+    return WG_OK;
+}
+
+/* The client's answer to our initiation: derive the session and confirm
+ * it with an empty keepalive, which the caller sends from output. */
+static int process_response(wg_responder *r, const uint8_t *input,
+                            uint8_t *output, size_t output_cap,
+                            size_t *output_len, wg_event *event_out)
+{
+    const uint8_t *responder_ephemeral = input + 12;
+    uint8_t chaining[32], hash[32], key[32], dh[32], tau[32];
+    uint8_t empty[16], mac1[16], send_key[32], recv_key[32];
+    static const uint8_t zero_psk[32] = { 0 };
+    int result = WG_OK;
+
+    *output_len = 0;
+    *event_out = WG_EVENT_DROP;
+    if (!r->pending_valid)
+        return WG_OK;
+    if (load32_le(input + 8) != r->pending_index)
+        return WG_OK;
+    compute_mac1(mac1, r->static_public, input, 60);
+    if (!ct_equal(mac1, input + 60, 16))
+        return WG_OK;
+
+    memcpy(chaining, r->pending_chaining, 32);
+    memcpy(hash, r->pending_hash, 32);
+
+    kdf(1, chaining, responder_ephemeral, 32, chaining, NULL, NULL);
+    hash2(hash, hash, 32, responder_ephemeral, 32);       /* e */
+
+    if (wgint_x25519(dh, r->pending_ephemeral_private,
+                     responder_ephemeral) != 0)
+        goto drop;
+    kdf(1, chaining, dh, 32, chaining, NULL, NULL);       /* ee */
+
+    if (wgint_x25519(dh, r->static_private, responder_ephemeral) != 0)
+        goto drop;
+    kdf(1, chaining, dh, 32, chaining, NULL, NULL);       /* se */
+
+    kdf(3, chaining, zero_psk, 32, chaining, tau, key);   /* psk */
+    hash2(hash, hash, 32, tau, 32);
+    if (aead_open_with_counter(empty, key, 0, hash, 32,
+                               input + 44, 16) != 0)
+        goto drop;
+
+    /* First output keys initiator->responder traffic: that is us now. */
+    kdf(2, chaining, NULL, 0, send_key, recv_key, NULL);
+
+    session_clear(&r->previous);
+    r->previous = r->current;
+    session_clear(&r->current);
+    r->current.valid = 1;
+    r->current.local_index = r->pending_index;
+    r->current.remote_index = load32_le(input + 4);
+    memcpy(r->current.send_key, send_key, 32);
+    memcpy(r->current.recv_key, recv_key, 32);
+    r->pending_valid = 0;
+    secure_zero(r->pending_ephemeral_private, 32);
+    secure_zero(r->pending_chaining, 32);
+    secure_zero(r->pending_hash, 32);
+
+    /* Confirm the session so the client starts using it at once. */
+    result = wg_responder_encrypt_packet(r, NULL, 0, output, output_cap,
+                                         output_len);
+    if (result == WG_OK && *output_len > 0)
+        *event_out = WG_EVENT_HANDSHAKE;
+drop:
+    secure_zero(chaining, sizeof(chaining));
+    secure_zero(hash, sizeof(hash));
+    secure_zero(key, sizeof(key));
+    secure_zero(dh, sizeof(dh));
+    secure_zero(tau, sizeof(tau));
+    secure_zero(send_key, sizeof(send_key));
+    secure_zero(recv_key, sizeof(recv_key));
+    return result;
+}
+
 /* ---- transport data -------------------------------------------------- */
 
 static int process_transport(wg_responder *r, const uint8_t *input,
-                             size_t input_len, uint8_t *plaintext,
+                             size_t input_len, uint8_t *output,
+                             size_t output_cap, size_t *output_len,
+                             uint8_t *plaintext,
                              size_t plaintext_cap, size_t *plaintext_len,
                              wg_event *event_out)
 {
@@ -1143,8 +1359,12 @@ static int process_transport(wg_responder *r, const uint8_t *input,
                receiver_index == r->previous.local_index) {
         session = &r->previous;
     }
-    if (!session)
-        return WG_OK;
+    if (!session) {
+        /* Keys from a previous run of this app: start a handshake of our
+         * own instead of dropping packets until the client's rekey. */
+        return start_initiation(r, output, output_cap, output_len,
+                                event_out);
+    }
     if (plaintext_cap < payload_len)
         return WG_ERR_BUFFER;
     if (payload_len > 0 && !plaintext)
@@ -1196,10 +1416,17 @@ int wg_responder_process_datagram(wg_responder *r,
         return process_initiation(r, input, output, output_cap,
                                   output_len, event_out);
     }
+    if (type == WG_MSG_RESPONSE) {
+        if (input_len != WG_HANDSHAKE_RESP_LEN || !output)
+            return WG_OK;
+        return process_response(r, input, output, output_cap, output_len,
+                                event_out);
+    }
     if (type == WG_MSG_TRANSPORT) {
         if (input_len < WG_TRANSPORT_HDR_LEN + WG_TAG_LEN)
             return WG_OK;
-        return process_transport(r, input, input_len, plaintext,
+        return process_transport(r, input, input_len, output, output_cap,
+                                 output_len, plaintext,
                                  plaintext_cap, plaintext_len, event_out);
     }
     return WG_OK; /* unknown type: drop */
@@ -1212,7 +1439,9 @@ int wg_responder_encrypt_packet(wg_responder *r,
                                 size_t *output_len)
 {
     wg_session *session;
-    size_t total = WG_TRANSPORT_HDR_LEN + plaintext_len + WG_TAG_LEN;
+    /* Transport plaintext is padded to a multiple of 16 bytes. */
+    size_t padded_len = (plaintext_len + 15) & ~(size_t)15;
+    size_t total = WG_TRANSPORT_HDR_LEN + padded_len + WG_TAG_LEN;
 
     if (!r || !output || !output_len || (plaintext_len > 0 && !plaintext) ||
         plaintext_len > (size_t)-1 - WG_TRANSPORT_HDR_LEN - WG_TAG_LEN)
@@ -1230,9 +1459,20 @@ int wg_responder_encrypt_packet(wg_responder *r,
     store32_le(output, WG_MSG_TRANSPORT);
     store32_le(output + 4, session->remote_index);
     store64_le(output + 8, session->send_counter);
-    aead_with_counter(output + WG_TRANSPORT_HDR_LEN, session->send_key,
-                      session->send_counter, NULL, 0, plaintext,
-                      plaintext_len);
+    if (padded_len == plaintext_len) {
+        aead_with_counter(output + WG_TRANSPORT_HDR_LEN, session->send_key,
+                          session->send_counter, NULL, 0, plaintext,
+                          plaintext_len);
+    } else {
+        /* Encrypt in place over a zero-padded copy in the output buffer:
+         * stage the plaintext, zero the pad, then seal over itself. */
+        uint8_t *stage = output + WG_TRANSPORT_HDR_LEN;
+        if (plaintext_len > 0)
+            memcpy(stage, plaintext, plaintext_len);
+        memset(stage + plaintext_len, 0, padded_len - plaintext_len);
+        aead_with_counter(stage, session->send_key, session->send_counter,
+                          NULL, 0, stage, padded_len);
+    }
     session->send_counter++;
     *output_len = total;
     return WG_OK;

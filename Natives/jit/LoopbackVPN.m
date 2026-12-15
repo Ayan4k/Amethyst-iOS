@@ -155,6 +155,11 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
             }
             return;
         }
+        // Bursts (DDI download, RSD) overflow the default UDP buffers and
+        // drop packets; SideInstaller's responder raises them the same way.
+        int bufferSize = 4 << 20;
+        setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &bufferSize, sizeof(bufferSize));
+        setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &bufferSize, sizeof(bufferSize));
         self.socketFD = fd;
         self.responderRunning = YES;
         self.threadRunning = YES;
@@ -185,6 +190,20 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
         while (YES) {
             struct pollfd pfd = {.fd = self.socketFD, .events = POLLIN};
             int ready = poll(&pfd, 1, 1000);
+            if (ready < 0 && errno != EINTR) {
+                // iOS can take the socket while the app is backgrounded;
+                // bind a fresh one instead of polling a dead fd forever.
+                NSLog(@"[LoopbackVPN] socket failed (%s); rebinding", strerror(errno));
+                dispatch_sync(self.queue, ^{
+                    close(self.socketFD);
+                    self.socketFD = -1;
+                    self.threadRunning = NO;
+                    self.responderRunning = NO;
+                });
+                [NSThread sleepForTimeInterval:0.2];
+                [self start];
+                return;
+            }
             if (ready <= 0) continue;
             struct sockaddr_in source = {0};
             socklen_t sourceLength = sizeof(source);
@@ -235,8 +254,12 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
             _peerAddress = *source;
             _hasPeerAddress = YES;
             self.lastWireGuardHandshakeDate = NSDate.date;
-            NSLog(@"[LoopbackVPN] WireGuard handshake complete");
-            [self publishStatus:LoopbackVPNStatusWireGuardConnected];
+            // 148 bytes is our own initiation (the client held keys from
+            // a previous run); 92 is our response; 32 is the keepalive
+            // confirming our initiation.  "Connected" is only claimed
+            // once authenticated data actually decrypts, below.
+            NSLog(@"[LoopbackVPN] WireGuard handshake datagram (%zu bytes)",
+                outputLength);
             if (outputLength > 0) {
                 sendto(self.socketFD, output, outputLength, 0,
                     (struct sockaddr *)source, sizeof(*source));
@@ -247,6 +270,8 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
             _peerAddress = *source;
             _hasPeerAddress = YES;
             self->_lastPacketDate = NSDate.date;
+            self.lastWireGuardHandshakeDate = NSDate.date;
+            [self publishStatus:LoopbackVPNStatusWireGuardConnected];
             if (![self reflectPacket:packet length:&packetLength]) return;
             size_t replyLength = 0;
             if (wg_responder_encrypt_packet(&_responder, packet, packetLength,
@@ -260,16 +285,18 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
             _peerAddress = *source;
             _hasPeerAddress = YES;
             self->_lastPacketDate = NSDate.date;
+            self.lastWireGuardHandshakeDate = NSDate.date;
+            [self publishStatus:LoopbackVPNStatusWireGuardConnected];
             break;
         default:
             break;
     }
 }
 
-// Rewrite the packet so it is delivered back to this device as if it came
-// from 10.7.0.1, like SideStore/SideInstaller em_proxy. The IPv4 and
-// TCP/UDP checksums cover the same address words either way round, so they
-// stay valid.
+// Swap source and destination so the packet is delivered back to this
+// device as if it came from 10.7.0.1, like SideStore/SideInstaller
+// em_proxy. The IPv4 and TCP/UDP checksums cover the same address words
+// either way round, so they stay valid.
 - (BOOL)reflectPacket:(uint8_t *)packet length:(size_t *)lengthPtr {
     size_t length = *lengthPtr;
     if (length < 20 || (packet[0] >> 4) != 4) return NO;
@@ -284,29 +311,20 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
     uint32_t source = 0, destination = 0;
     memcpy(&source, packet + 12, 4);
     memcpy(&destination, packet + 16, 4);
-    // Only traffic addressed to the loopback peer is reflected. The
-    // device's own replies are also 10.7.0.10 -> 10.7.0.1 inside the
-    // tunnel, so both directions take this same path.
-    if (ntohl(destination) != 0x0A070001) {
-        static NSDate *lastDropLogDate;
-        if (!lastDropLogDate || [NSDate.date timeIntervalSinceDate:lastDropLogDate] > 10) {
-            lastDropLogDate = NSDate.date;
-            NSLog(@"[LoopbackVPN] dropping non-loopback packet %u.%u.%u.%u -> %u.%u.%u.%u",
-                packet[12], packet[13], packet[14], packet[15],
-                packet[16], packet[17], packet[18], packet[19]);
-        }
-        return NO;
-    }
     static BOOL loggedFirstPacket;
     if (!loggedFirstPacket) {
         loggedFirstPacket = YES;
-        NSLog(@"[LoopbackVPN] reflecting data packets (proto %u, %zu bytes, padded to %zu)",
+        NSLog(@"[LoopbackVPN] reflecting data packets (%u.%u.%u.%u -> %u.%u.%u.%u, proto %u, %zu bytes, padded to %zu)",
+            packet[12], packet[13], packet[14], packet[15],
+            packet[16], packet[17], packet[18], packet[19],
             packet[9], totalLength, length);
     }
-    uint32_t reflectedSource = htonl(0x0A070001);      // 10.7.0.1
-    uint32_t reflectedDestination = htonl(0x0A07000A); // 10.7.0.10
-    memcpy(packet + 12, &reflectedSource, 4);
-    memcpy(packet + 16, &reflectedDestination, 4);
+    // Swap, do not rewrite: swapping keeps the IPv4 and TCP/UDP checksums
+    // valid whatever the source was, exactly like em_proxy.  Rewriting to
+    // fixed addresses breaks both checksums if the source was anything
+    // other than 10.7.0.10, and the packet is then dropped by the stack.
+    memcpy(packet + 12, &destination, 4);
+    memcpy(packet + 16, &source, 4);
     *lengthPtr = totalLength;
     return YES;
 }
@@ -344,13 +362,11 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
     return @"[Interface]\n"
         "PrivateKey = 0qKaY7MXeq1wZgs6CODDxhvdfh5lb7gCZFwR9650BFU=\n"
         "Address = 10.7.0.10/24\n"
-        "MTU = 1280\n"
         "\n"
         "[Peer]\n"
         "PublicKey = lkuDmjJKvhML5MD9cwLv1iXbVxNtCeyifvf/7AzT+x8=\n"
         "Endpoint = 127.0.0.1:51820\n"
-        "AllowedIPs = 10.7.0.1/32\n"
-        "PersistentKeepalive = 25\n";
+        "AllowedIPs = 10.7.0.1/32\n";
 }
 
 - (NSURL *)writeWireGuardConfigurationFile:(NSError **)error {
