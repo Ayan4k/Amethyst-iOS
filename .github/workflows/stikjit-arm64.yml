@@ -19,8 +19,12 @@ permissions:
 
 jobs:
   build:
-    name: StikJIT build
-    runs-on: macos-26
+    name: StikJIT build (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, xcode-27]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 240
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
@@ -196,11 +200,11 @@ jobs:
       - name: Upload regular ipa
         uses: actions/upload-artifact@main
         with:
-          name: org.angelauramc.amethyst-ios.ipa
+          name: org.angelauramc.amethyst-ios-${{ matrix.runner }}.ipa
           path: artifacts/org.angelauramc.amethyst-*-ios.ipa
 
       - name: Upload regular tipa
         uses: actions/upload-artifact@main
         with:
-          name: org.angelauramc.amethyst-ios-trollstore.tipa
+          name: org.angelauramc.amethyst-ios-trollstore-${{ matrix.runner }}.tipa
           path: artifacts/org.angelauramc.amethyst-*-ios-trollstore.tipa
