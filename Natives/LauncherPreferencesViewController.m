@@ -7,6 +7,7 @@
 #import "LauncherPreferences.h"
 #import "LauncherPreferencesViewController.h"
 #import "LauncherPrefContCfgViewController.h"
+#import "LauncherPrefMouseCursorViewController.h"
 #import "LauncherPrefManageJREViewController.h"
 #import "UIKit+hook.h"
 
@@ -28,7 +29,7 @@
 }
 
 - (NSString *)imageName {
-    return @"MenuSettings";
+    return @"gearshape";
 }
 
 - (void)viewDidLoad
@@ -328,6 +329,13 @@
                 @"icon": @"cursorarrow.rays",
                 @"type": self.typeSwitch
             },
+            @{@"key": @"mouse_cursor",
+                @"hasDetail": @YES,
+                @"icon": @"cursorarrow",
+                @"type": self.typeChildPane,
+                @"canDismissWithSwipe": @YES,
+                @"class": LauncherPrefMouseCursorViewController.class
+            },
             @{@"key": @"gyroscope_enable",
                 @"hasDetail": @YES,
                 @"icon": @"gyroscope",
@@ -484,21 +492,23 @@
 }
 
 - (void)editCurseForgeKey {
+    // Optional by design: CurseForge works with no key through the public mirror.
+    // A key only makes it faster, so nothing here is required or nagged for.
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:localize(@"preference.title.curseforge_api_key", nil) message:localize(@"preference.description.curseforge_api_key", nil) preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
         field.secureTextEntry = YES; field.autocorrectionType = UITextAutocorrectionTypeNo;
         field.autocapitalizationType = UITextAutocapitalizationTypeNone;
         field.textContentType = @"";
-        field.placeholder = [CurseForgeAPI isConfigured] ? localize(@"content.curseforge.key_present", nil) : localize(@"content.curseforge.key_placeholder", nil);
+        field.placeholder = [CurseForgeAPI apiKey].length ? localize(@"content.curseforge.key_present", nil) : localize(@"content.curseforge.key_placeholder", nil);
     }];
     [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:localize(@"Save", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        NSString *key = alert.textFields.firstObject.text;
+        NSString *key = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if (!key.length) return;
         NSError *error;
         if (![CurseForgeAPI setAPIKey:key error:&error]) showDialog(localize(@"Error", nil), error.localizedDescription);
     }]];
-    if ([CurseForgeAPI isConfigured]) [alert addAction:[UIAlertAction actionWithTitle:localize(@"content.curseforge.remove_key", nil) style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+    if ([CurseForgeAPI apiKey].length) [alert addAction:[UIAlertAction actionWithTitle:localize(@"content.curseforge.remove_key", nil) style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         NSError *error;
         if (![CurseForgeAPI setAPIKey:@"" error:&error]) showDialog(localize(@"Error", nil), error.localizedDescription);
     }]];

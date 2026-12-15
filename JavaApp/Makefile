@@ -16,6 +16,7 @@ TARGETS := $(filter-out $(OUTPUTDIR)/lwjgl.jar,$(TARGETS:$(SOURCEDIR)/%=$(OUTPUT
 LWJGL_MANIFEST := ../Natives/resources/lwjgl_versions.txt
 LWJGL_VERSIONS := $(shell awk '/^[ \t]*\#/ {next} NF {print $$1}' $(LWJGL_MANIFEST))
 LWJGL_SDL_VERSIONS := $(shell awk '/^[ \t]*\#/ {next} {for (i = 3; i <= NF; i++) if ($$i == "sdl") print $$1}' $(LWJGL_MANIFEST))
+LWJGL2_VERSIONS := $(shell awk '/^[ \t]*\#/ {next} {for (i = 3; i <= NF; i++) if ($$i == "lwjgl2") print $$1}' $(LWJGL_MANIFEST))
 ifeq ($(LWJGL_VERSIONS),)
 $(error No LWJGL versions found in $(LWJGL_MANIFEST))
 endif
@@ -63,6 +64,15 @@ $(OUTPUTDIR)/launcher.jar: $(CLASSES) check_empty_classes
 	@set -e
 	@echo "Creating $@"
 	@$(BOOTJDK)/jar -cf $@ -C $(basename $@) .
+	@echo "Compiling DH connector coremod against Forge stubs"
+	@mkdir -p $(OUTPUTDIR)/tweaker-classes
+	@$(BOOTJDK)/javac -cp tweaker-stubs -d $(OUTPUTDIR)/tweaker-classes tweaker/net/kdt/pojavlaunch/DhConnectorCorePlugin.java
+	@cp $(OUTPUTDIR)/tweaker-classes/net/kdt/pojavlaunch/DhConnectorCorePlugin.class $(OUTPUTDIR)/tweaker-classes/net/kdt/pojavlaunch/DhConnectorCorePlugin.classdata
+	@$(BOOTJDK)/jar -uf $@ -C $(OUTPUTDIR)/tweaker-classes net/kdt/pojavlaunch/DhConnectorCorePlugin.classdata
+	@$(BOOTJDK)/jar -tf $@ | grep -Fx 'net/kdt/pojavlaunch/DhConnectorCorePlugin.classdata'
+	@if $(BOOTJDK)/jar -tf $@ | grep -Fxq 'net/kdt/pojavlaunch/DhConnectorCorePlugin.class'; then echo "Coremod must ship as .classdata, not .class (no launcher classloader may define it)"; exit 1; fi
+	@if $(BOOTJDK)/jar -tf $@ | grep -q '^net/minecraft/launchwrapper/'; then echo "LaunchWrapper stubs must not ship in launcher.jar"; exit 1; fi
+	@if $(BOOTJDK)/jar -tf $@ | grep -q '^net/minecraftforge/'; then echo "Forge stubs must not ship in launcher.jar"; exit 1; fi
 
 # one fat jar per bundled version: its lwjgl jars plus our classes from src/lwjgl
 define LWJGL_JAR_RULE
@@ -73,6 +83,11 @@ $$(OUTPUTDIR)/lwjgl-$(1).jar: $$(CLASSES) check_empty_classes
 	@cd $$(OUTPUTDIR)/lwjgl_lib_$(1) && find ../../libs/lwjgl-$(1) -name 'lwjgl*.jar' -exec $$(BOOTJDK)/jar -xf {} \;
 	@cd $$(OUTPUTDIR)/lwjgl_lib_$(1) && rm -f META-INF/MANIFEST.MF META-INF/*.SF META-INF/*.RSA META-INF/*.DSA
 	@cp -R $$(OUTPUTDIR)/lwjgl/. $$(OUTPUTDIR)/lwjgl_lib_$(1)/
+	@if echo " $(LWJGL2_VERSIONS) " | grep -q " $(1) "; then \
+		rm -rf $$(OUTPUTDIR)/gl32compat && mkdir -p $$(OUTPUTDIR)/gl32compat && \
+		$$(BOOTJDK)/javac -nowarn -cp $$(OUTPUTDIR)/lwjgl_lib_$(1) -d $$(OUTPUTDIR)/gl32compat $$(SOURCEDIR)/../gl32compat/org/lwjgl/opengl/GL32.java && \
+		cp -R $$(OUTPUTDIR)/gl32compat/. $$(OUTPUTDIR)/lwjgl_lib_$(1)/; \
+	fi
 	@$$(BOOTJDK)/jar -cf $$@ -C $$(OUTPUTDIR)/lwjgl_lib_$(1) .
 endef
 $(foreach version,$(LWJGL_VERSIONS),$(eval $(call LWJGL_JAR_RULE,$(version))))

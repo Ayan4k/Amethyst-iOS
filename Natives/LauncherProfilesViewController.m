@@ -37,7 +37,7 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
 }
 
 - (NSString *)imageName {
-    return @"MenuProfiles";
+    return @"person.crop.rectangle.stack";
 }
 
 - (void)viewDidLoad

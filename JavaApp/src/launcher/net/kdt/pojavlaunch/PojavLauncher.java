@@ -97,4 +97,5 @@ public class PojavLauncher {
 
         Tools.launchMinecraft(account, version);
     }
+
 }

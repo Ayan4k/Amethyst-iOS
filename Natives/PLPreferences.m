@@ -3,6 +3,7 @@
 #import "UIKit+hook.h"
 #import "config.h"
 #import "utils.h"
+#import "renderer_info.h"
 
 @interface PLPreferences()
 @end
@@ -18,7 +19,7 @@
             @"debug_logging": @(!CONFIG_RELEASE),
         }.mutableCopy,
         @"video": @{ // Video & Audio
-            @"renderer": @"auto",
+            @"renderer": @RENDERER_NAME_VK_ZINK,
             @"resolution": @(100),
             @"max_framerate": @YES,
             @"performance_hud": @NO,
@@ -47,6 +48,8 @@
             @"press_duration": @(400),
             @"button_scale": @(100),
             @"mouse_scale": @(100),
+            @"mouse_cursor": @"arrow",
+            @"mouse_cursor_color": @"white",
             @"mouse_speed": @(100),
             @"virtmouse_enable": @NO,
             @"gyroscope_enable": @NO,
@@ -80,11 +83,16 @@
         NSDictionary *general = @{
             @"game_directory": @"default",
             @"hidden_sidebar": @(realUIIdiom == UIUserInterfaceIdiomPhone),
-            @"appicon": @"AppIcon-Light"
+            @"appicon": @"AppIcon-Light",
+            @"jit_setup": @""
         };
         [defaults[@"general"] addEntriesFromDictionary:general];
 
         defaults[@"java"][@"manage_runtime"] = @""; // stub
+        defaults[@"jit"] = @{
+            @"method": @"external",
+            @"force_script": @NO
+        }.mutableCopy;
         defaults[@"debug"] = @{
             @"debug_always_attached_jit": @NO,
             @"debug_skip_wait_jit": @NO,

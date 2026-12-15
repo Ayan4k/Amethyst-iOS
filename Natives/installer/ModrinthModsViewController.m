@@ -186,6 +186,7 @@ static NSString *MRCategorySymbol(NSString *category) {
         });
     });
 }
+
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     return section == 0 ? 1 : MAX(1, self.categories.count);
@@ -506,7 +507,7 @@ static NSString *MRCategorySymbol(NSString *category) {
     if (self) { self.title = localize([@"content.title." stringByAppendingString:self.contentType], nil); self.provider = @"modrinth"; }
     return self;
 }
-- (NSString *)imageName { return @"magnifyingglass"; }
+- (NSString *)imageName { return @"puzzlepiece.extension"; }
 - (NSString *)contentType { return @"mod"; }
 
 - (void)viewDidLoad {
@@ -595,6 +596,7 @@ static NSString *MRCategorySymbol(NSString *category) {
     if (sender.selectedSegmentIndex == 1 && ![CurseForgeAPI isConfigured]) { sender.selectedSegmentIndex = 0; }
     if (self.isInstalledMode) { self.requestGeneration++; [self updateSearchPlaceholder]; [self refreshInstalled:YES]; return; }
     self.provider = sender.selectedSegmentIndex == 1 ? @"curseforge" : @"modrinth";
+    self.results = @[]; // the cached list belongs to the other source
     self.categoryCatalog = nil;
     self.filters[@"categories"] = @[];
     if ([self.provider isEqual:@"curseforge"] && [self.filters[@"index"] isEqual:@"follows"]) self.filters[@"index"] = @"relevance";
@@ -605,7 +607,8 @@ static NSString *MRCategorySymbol(NSString *category) {
 - (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar { [searchBar resignFirstResponder]; [self reloadSearch]; }
 - (void)clearResults {
     self.requestGeneration++;
-    self.results = @[];
+    // Keep the current list on screen while the new request runs: the mirror can
+    // take half a minute, and blanking the tab made that look like a failure.
     self.searchError = nil;
     self.reachedLastPage = NO;
     self.loading = YES;
@@ -614,7 +617,9 @@ static NSString *MRCategorySymbol(NSString *category) {
 - (void)reloadSearch {
     if (self.isInstalledMode) { [self refreshInstalled:NO]; return; }
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(reloadSearch) object:nil];
+    self.filters[@"name"] = self.searchBar.text ?: @"";
     [self clearResults];
+    [self loadCachedPage];
     [self loadPage:NO];
 }
 - (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
@@ -648,30 +653,117 @@ static NSString *MRCategorySymbol(NSString *category) {
             if (results) {
                 self.results = results;
                 self.reachedLastPage = lastPage;
+                [self saveCachedPage:results];
             }
             [self.tableView reloadData];
         });
     });
 }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
+#pragma mark Last page cache
+
+// The keyless CurseForge mirror answers a first page in 20-60s. Keeping the last
+// answer per filter set means the tab opens with a list instead of a spinner.
+- (NSString *)listCacheKey {
+    NSMutableDictionary *key = self.filters.mutableCopy ?: [NSMutableDictionary new];
+    key[@"provider"] = self.provider ?: @"";
+    key[@"contentType"] = self.contentType ?: @"";
+    NSMutableString *signature = [NSMutableString string];
+    for (NSString *name in [key.allKeys sortedArrayUsingSelector:@selector(compare:)]) [signature appendFormat:@"%@=%@;", name, key[name]];
+    NSData *data = [signature dataUsingEncoding:NSUTF8StringEncoding] ?: [NSData data];
+    NSUInteger hash = 5381;
+    const unsigned char *bytes = data.bytes;
+    for (NSUInteger i = 0; i < data.length; i++) hash = ((hash << 5) + hash) ^ bytes[i];
+    return [NSString stringWithFormat:@"%@-%lx", self.provider ?: @"list", (unsigned long)hash];
+}
+- (NSString *)listCachePath {
+    NSString *directory = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:@"modlist"];
+    [NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:nil];
+    return [directory stringByAppendingPathComponent:[self.listCacheKey stringByAppendingString:@".json"]];
+}
+- (void)loadCachedPage {
+    if (self.results.count) return;
+    NSData *data = [NSData dataWithContentsOfFile:self.listCachePath];
+    if (!data.length) return;
+    id cached = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![cached isKindOfClass:NSArray.class] || ![cached count]) return;
+    self.results = cached;
+    [self.tableView reloadData];
+}
+- (void)saveCachedPage:(NSArray *)results {
+    if (!results.count) return;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:results options:0 error:nil];
+    if (data.length) [data writeToFile:self.listCachePath atomically:YES];
+}
+- (void)cancelLoading {
+    // The request cannot be aborted from here (it runs on its own session), but the
+    // answer is dropped by generation, so this stops the wait immediately.
+    self.requestGeneration++;
+    self.loading = NO;
+    self.searchError = nil;
+    [self.tableView reloadData];
+}
+
+- (NSString *)contentDirectory {
+    PLProfiles *profiles = PLProfiles.current;
+    NSString *root = profiles.profilePath.stringByDeletingLastPathComponent ?: @"";
+    NSString *game = [profiles.selectedProfile[@"gameDir"] isKindOfClass:NSString.class] && [profiles.selectedProfile[@"gameDir"] length] ? profiles.selectedProfile[@"gameDir"] : @".";
+    return [[NSString stringWithFormat:@"%@/%@", root, game].stringByStandardizingPath stringByAppendingPathComponent:ContentFolder(self.contentType)];
+}
+- (UITableViewCell *)openFolderCell {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    cell.textLabel.text = localize(@"content.open_folder", nil);
+    cell.textLabel.textColor = self.view.tintColor;
+    cell.detailTextLabel.text = ContentFolder(self.contentType);
+    cell.imageView.image = [UIImage systemImageNamed:@"folder"];
+    cell.imageView.tintColor = self.view.tintColor;
+    cell.accessibilityIdentifier = @"content-open-folder";
+    return cell;
+}
+- (void)openContentFolder {
+    [self.searchBar resignFirstResponder];
+    NSString *directory = self.contentDirectory;
+    NSError *error;
+    if (![NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:&error]) {
+        NSLog(@"[Amethyst] Could not create %@ folder %@: %@", ContentFolder(self.contentType), directory, error);
+        [self showInstalledError:error];
+        return;
+    }
+    NSURLComponents *components = [NSURLComponents new];
+    components.scheme = @"shareddocuments";
+    components.path = directory;
+    NSURL *url = components.URL;
+    NSLog(@"[Amethyst] Opening %@ folder for profile %@: %@", ContentFolder(self.contentType), self.profileName, directory);
+    __weak typeof(self) weakSelf = self;
+    [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL success) {
+        if (success) return;
+        NSLog(@"[Amethyst] Could not open %@ folder in Files: %@", ContentFolder(weakSelf.contentType), directory);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:localize(@"Error", nil) message:[NSString stringWithFormat:localize(@"content.open_folder_failed", nil), directory] preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDefault handler:nil]];
+            if (!weakSelf.presentedViewController) [weakSelf presentViewController:alert animated:YES completion:nil];
+        });
+    }];
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.isInstalledMode ? 2 : 3; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (self.isInstalledMode) return section == 0 ? (self.installedOperation.busy ? 1 : 2) : MAX(1, self.visibleInstalledEntries.count);
-    if (section == 0) return [self.contentType isEqual:@"mod"] ? 5 : 4;
+    if (self.isInstalledMode) return section == 0 ? (self.installedOperation.busy ? 2 : 3) : MAX(1, self.visibleInstalledEntries.count);
+    if (section == 0) return 1;
+    if (section == 1) return [self.contentType isEqual:@"mod"] ? 5 : 4;
     return self.results.count + ((self.loading || self.searchError || !self.results.count || !self.reachedLastPage) ? 1 : 0);
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     if (self.isInstalledMode) return localize(section == 0 ? @"mods.installed.actions" : @"mods.installed.tab", nil);
-    return localize(section == 0 ? @"mods.filters" : [@"content.title." stringByAppendingString:self.contentType], nil);
+    if (section == 0) return localize(@"mods.installed.actions", nil);
+    return localize(section == 1 ? @"mods.filters" : [@"content.title." stringByAppendingString:self.contentType], nil);
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (self.isInstalledMode) return section == 0 ? self.profileName : nil;
-    if (section != 0) return nil;
-    return [NSString stringWithFormat:localize(@"mods.profile_footer", nil), self.profileName];
+    return section == 0 ? self.profileName : nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (self.isInstalledMode) return [self installedCell:tableView indexPath:indexPath];
-    if (indexPath.section == 0) {
+    if (indexPath.section == 0) return [self openFolderCell];
+    if (indexPath.section == 1) {
         NSInteger filterRow = [self filterRow:indexPath.row];
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
         cell.textLabel.text = localize(@[@"mods.filter.minecraft", @"mods.filter.loader", @"mods.filter.categories", @"mods.filter.sort", @"mods.filter.reset"][filterRow], nil);
@@ -695,9 +787,12 @@ static NSString *MRCategorySymbol(NSString *category) {
         NSString *key = self.loading ? @"mods.loading" : self.searchError ? @"mods.retry" : !self.results.count ? @"mods.empty" : @"mods.load_more";
         BOOL unconfigured = [self.provider isEqual:@"curseforge"] && ![CurseForgeAPI isConfigured];
         cell.textLabel.text = unconfigured ? localize(@"content.curseforge.pending", nil) : localize(key, nil);
-        cell.detailTextLabel.text = self.searchError.localizedDescription;
+        cell.detailTextLabel.text = self.loading
+            ? localize([self.provider isEqual:@"curseforge"] ? @"mods.loading_slow" : @"mods.loading_hint", nil)
+            : self.searchError.localizedDescription;
         if (unconfigured) { cell.selectionStyle = UITableViewCellSelectionStyleNone; return cell; }
-        cell.selectionStyle = self.loading || (!self.searchError && !self.results.count) ? UITableViewCellSelectionStyleNone : UITableViewCellSelectionStyleDefault;
+        if (self.loading) { cell.selectionStyle = UITableViewCellSelectionStyleDefault; return cell; }
+        cell.selectionStyle = (!self.searchError && !self.results.count) ? UITableViewCellSelectionStyleNone : UITableViewCellSelectionStyleDefault;
         return cell;
     }
     ModrinthModCell *cell = [tableView dequeueReusableCellWithIdentifier:@"mod"];
@@ -709,6 +804,8 @@ static NSString *MRCategorySymbol(NSString *category) {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (self.isInstalledMode) { [self selectInstalled:indexPath]; return; }
     if (indexPath.section == 0) {
+        [self openContentFolder];
+    } else if (indexPath.section == 1) {
         [self.searchBar resignFirstResponder];
         NSInteger filterRow = [self filterRow:indexPath.row];
         if (filterRow == 0) [self editMinecraftVersion];
@@ -722,16 +819,13 @@ static NSString *MRCategorySymbol(NSString *category) {
         vc.filters = [self.filters copy];
         [self.searchBar resignFirstResponder];
         [self.navigationController pushViewController:vc animated:YES];
-    } else if (!self.loading) {
+    } else if (self.loading) {
+        [self cancelLoading];
+    } else {
         [self loadPage:self.results.count > 0];
     }
 }
-- (NSString *)installedDirectory {
-    PLProfiles *profiles = PLProfiles.current;
-    NSString *root = profiles.profilePath.stringByDeletingLastPathComponent ?: @"";
-    NSString *game = [profiles.selectedProfile[@"gameDir"] isKindOfClass:NSString.class] && [profiles.selectedProfile[@"gameDir"] length] ? profiles.selectedProfile[@"gameDir"] : @".";
-    return [[NSString stringWithFormat:@"%@/%@", root, game].stringByStandardizingPath stringByAppendingPathComponent:@"mods"];
-}
+- (NSString *)installedDirectory { return self.contentDirectory; }
 - (NSArray *)visibleInstalledEntries {
     NSString *query = self.searchBar.text ?: @"";
     if (!query.length) return self.installedEntries ?: @[];
@@ -763,6 +857,7 @@ static NSString *MRCategorySymbol(NSString *category) {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     cell.textLabel.numberOfLines = 0; cell.detailTextLabel.numberOfLines = 0;
     if (indexPath.section == 0) {
+        if (indexPath.row == (self.installedOperation.busy ? 1 : 2)) return [self openFolderCell];
         if (self.installedOperation.busy) {
             cell.textLabel.text = localize(self.installedOperation.checking ? @"mods.installed.resolving" : @"mods.installed.downloading", nil);
             cell.detailTextLabel.text = self.installedOperation.installingVersion[@"version_number"];
@@ -831,6 +926,7 @@ static NSString *MRCategorySymbol(NSString *category) {
     });
 }
 - (void)selectInstalled:(NSIndexPath *)indexPath {
+    if (indexPath.section == 0 && indexPath.row == (self.installedOperation.busy ? 1 : 2)) { [self openContentFolder]; return; }
     if ([ModrinthModInstallation isInstalling] || self.installedLoading) return;
     if (indexPath.section == 0) { if (indexPath.row == 0) [self refreshInstalled:YES]; else [self runInstalledVersion:nil entry:nil enable:NO]; return; }
     NSArray *entries = self.visibleInstalledEntries;
@@ -914,7 +1010,7 @@ static NSString *MRCategorySymbol(NSString *category) {
 
 @implementation LauncherResourcePacksViewController
 - (NSString *)contentType { return @"resourcepack"; }
-- (NSString *)imageName { return @"photo.on.rectangle.angled"; }
+- (NSString *)imageName { return @"paintpalette"; }
 @end
 @implementation LauncherShaderPacksViewController
 - (NSString *)contentType { return @"shader"; }

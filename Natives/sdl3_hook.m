@@ -9,8 +9,11 @@
 #include <string.h>
 #include <os/lock.h>
 #include <objc/runtime.h>
+#include <pthread.h>
+#include <stdio.h>
 #include "jni.h"
 #include "renderer_info.h"
+#include "ctxbridges/osm_bridge.h"
 #include "ctxbridges/vk_bridge.h"
 
 #import "GameSurfaceView.h"
@@ -36,12 +39,302 @@ static BOOL gObserversInstalled = NO;
 // Forward declaration for window retry helper
 static void AMScheduleEmbedRetry(int attempt);
 
+//
+// Zink (libOSMesa) has no EGL and no view of its own: it renders into a CPU buffer that amethyst
+// blits into the GameSurfaceView layer. The GLFW path reaches that through the ctxbridges table,
+// this drives the same osmesa bridge for the SDL3 window system, and does nothing unless the
+// selected renderer really is zink, so the Vulkan and the older-game paths are untouched.
+//
+
+extern bool osm_init(void);
+extern osm_render_window_t *osm_init_context(osm_render_window_t *share);
+extern void osm_make_current(osm_render_window_t *bundle);
+extern bool osm_thread_has_current(osm_render_window_t *bundle);
+
+static void *sZinkLib = NULL;
+static bool sZinkUp = false;
+// the context that is current process wide, so any other thread can apply it before it draws
+static osm_render_window_t *sZinkContext = NULL;
+
+static const char *AMZinkThreadName(void) {
+    static char buf[128];
+    NSString *name = NSThread.currentThread.name;
+    if (name.length == 0) {
+        name = [NSString stringWithFormat:@"thread-%p", (void *)pthread_self()];
+    }
+    snprintf(buf, sizeof(buf), "%s", name.UTF8String);
+    return buf;
+}
+
+static bool AMGLComesFromZink(void) {
+    const char *v = getenv("AME_GL_FROM_ZINK");
+    return v != NULL && *v == '1';
+}
+
+static bool AMZinkSelected(void) {
+    // the renderer itself is zink, or the launcher asked for the OSMesa bridge because the game
+    // wants OpenGL and the app renderer is a Vulkan driver with no GL context of its own
+    return ame_renderer_from_name(getenv("AME_RENDERER")) == AME_RENDERER_ZINK || AMGLComesFromZink();
+}
+
+static void *AMZinkLibrary(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *name = getenv("AME_RENDERER");
+        if (name == NULL || *name == '\0') name = RENDERER_NAME_VK_ZINK;
+        // the GL bridge always comes from libOSMesa, whatever the app renders with
+        if (AMGLComesFromZink()) name = RENDERER_NAME_VK_ZINK;
+        NSString *path = [NSString stringWithFormat:@"@rpath/%s", name];
+        sZinkLib = dlopen(path.UTF8String, RTLD_NOW | RTLD_GLOBAL);
+        if (sZinkLib == NULL) {
+            NSLog(@"[ZinkBridge] could not load %@: %s", path, dlerror());
+        }
+    });
+    return sZinkLib;
+}
+
+// Mesa picks its driver from GALLIUM_DRIVER, the same value the GLFW path sets
+static bool AMZinkStart(void) {
+    if (sZinkUp) return true;
+    if (!AMZinkSelected()) {
+        NSLog(@"[ZinkBridge] renderer is %s, not zink", getenv("AME_RENDERER") ?: "(unset)");
+        return false;
+    }
+    if (AMZinkLibrary() == NULL) return false;
+    setenv("GALLIUM_DRIVER", "zink", 1);
+    if (!osm_init()) {
+        NSLog(@"[ZinkBridge] OSMesa did not initialise, no zink context will be made");
+        return false;
+    }
+    sZinkUp = true;
+    NSLog(@"[ZinkBridge] osmesa/zink bridge is up (GL served by zink for a Vulkan renderer: %s)",
+          AMGLComesFromZink() ? "yes" : "no");
+    return true;
+}
+
+// the osmesa bridge sizes its buffer from the surface view, which may not have been laid out yet
+static void AMZinkEnsureSize(void) {
+    if (windowWidth > 0 && windowHeight > 0) return;
+
+    UIView *host = [SurfaceViewController surface];
+    CGRect bounds = host.bounds;
+    CGFloat scale = host.window.screen.scale;
+    if (scale <= 0) scale = UIScreen.mainScreen.scale;
+    int w = (int)lround(bounds.size.width * scale);
+    int h = (int)lround(bounds.size.height * scale);
+    // a real size lands on the next swap, this only keeps the first make-current from being 0x0
+    if (w <= 0) w = 1;
+    if (h <= 0) h = 1;
+    windowWidth = w;
+    windowHeight = h;
+    NSLog(@"[ZinkBridge] window size was unset, using %dx%d until the surface view lays out", w, h);
+}
+
+JNIEXPORT jlong JNICALL
+Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkCreate(JNIEnv *env, jclass clazz, jlong share) {
+    (void)env;
+    (void)clazz;
+
+    if (!AMZinkStart()) return 0;
+
+    osm_render_window_t *context = osm_init_context((osm_render_window_t *)(intptr_t)share);
+    if (context == NULL) {
+        NSLog(@"[ZinkBridge] OSMesaCreateContext failed");
+        return 0;
+    }
+    NSLog(@"[ZinkBridge] zink context %p created", (void *)context);
+    return (jlong)(intptr_t)context;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkMakeCurrent(JNIEnv *env, jclass clazz, jlong context) {
+    (void)env;
+    (void)clazz;
+
+    if (!sZinkUp) return JNI_FALSE;
+    if (context != 0) AMZinkEnsureSize();
+    osm_make_current((osm_render_window_t *)(intptr_t)context);
+    sZinkContext = context != 0 ? (osm_render_window_t *)(intptr_t)context : NULL;
+    return JNI_TRUE;
+}
+
+// minecraft keeps "which context is current" in static fields, so the render thread never calls
+// SDL_GL_MakeCurrent itself; the bridge applies the context on whatever thread asks for it
+JNIEXPORT void JNICALL
+Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkEnsureCurrent(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+
+    if (!sZinkUp || sZinkContext == NULL) return;
+    if (osm_thread_has_current(sZinkContext)) return;
+    NSLog(@"[ZinkBridge] applying the zink context on %s", AMZinkThreadName());
+    osm_make_current(sZinkContext);
+}
+
+// unbinding is per thread in osmesa: minecraft clears the context on one thread while the render
+// thread keeps drawing on the same one, so this only drops the calling thread's hold on it
+JNIEXPORT void JNICALL
+Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkReleaseCurrent(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+
+    if (!sZinkUp) return;
+    osm_unbind_thread();
+}
+
+JNIEXPORT jboolean JNICALL
+Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkSwap(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+
+    if (!sZinkUp) return JNI_FALSE;
+    osm_swap_buffers();
+    return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkDestroy(JNIEnv *env, jclass clazz, jlong context) {
+    (void)env;
+    (void)clazz;
+
+    if (!sZinkUp || context == 0) return;
+    if (sZinkContext == (osm_render_window_t *)(intptr_t)context) sZinkContext = NULL;
+    osm_destroy_context((osm_render_window_t *)(intptr_t)context);
+}
+
+// libOSMesa exports only part of the GL entry points: the 4.5 direct state access family and several
+// 3.3-4.4 additions are compiled in but not exported as symbols, so dlsym cannot see them. Mesa's own
+// resolver reaches them, so a dlsym miss asks it before the lookup is called a failure.
+typedef void (*AMZinkGLProc)(void);
+typedef AMZinkGLProc (*AMZinkGetProcAddressFn)(const char *);
+
+static AMZinkGLProc AMZinkDispatcherResolve(const char *symbol) {
+    static AMZinkGetProcAddressFn getProcAddress = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        getProcAddress = (AMZinkGetProcAddressFn)dlsym(AMZinkLibrary(), "OSMesaGetProcAddress");
+        if (getProcAddress == NULL) {
+            NSLog(@"[SDL3 GL] libOSMesa does not export OSMesaGetProcAddress, there is no dispatcher fallback");
+        }
+    });
+    return getProcAddress != NULL ? getProcAddress(symbol) : NULL;
+}
+
+// SDL can only answer GL lookups for the EAGL context it made itself, zink answers from libOSMesa
+JNIEXPORT jlong JNICALL
+Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkProc(JNIEnv *env, jclass clazz, jlong name) {
+    (void)env;
+    (void)clazz;
+
+    if (name == 0 || !AMZinkStart()) return 0;
+    if (sZinkContext != NULL && !osm_thread_has_current(sZinkContext)) {
+        NSLog(@"[ZinkBridge] applying the zink context on %s", AMZinkThreadName());
+        osm_make_current(sZinkContext);
+    }
+    const char *symbolName = (const char *)(intptr_t)name;
+    void *address = dlsym(AMZinkLibrary(), symbolName);
+    if (address == NULL) {
+        AMZinkGLProc dispatched = AMZinkDispatcherResolve(symbolName);
+        if (dispatched != NULL) {
+            // one line for the first one and a tally every fifty keeps this readable at ~500 lookups
+            static NSUInteger fromDispatcher;
+            static NSObject *counterLock;
+            static dispatch_once_t counterOnce;
+            dispatch_once(&counterOnce, ^{ counterLock = [NSObject new]; });
+            @synchronized (counterLock) {
+                fromDispatcher++;
+                if (fromDispatcher == 1) {
+                    NSLog(@"[SDL3 GL] OSMesaGetProcAddress answered for %s (no libOSMesa export, dispatcher supplied it)", symbolName);
+                } else if (fromDispatcher % 50 == 0) {
+                    NSLog(@"[SDL3 GL] %lu entry points so far came from OSMesaGetProcAddress (last %s)",
+                          (unsigned long)fromDispatcher, symbolName);
+                }
+            }
+            return (jlong)(intptr_t)dispatched;
+        }
+        // a missing entry point is what the game reports as "no context is current or a function
+        // that is not available", so name the function once instead of leaving it to guesswork
+        static NSMutableSet<NSString *> *missing;
+        static dispatch_once_t missingOnce;
+        dispatch_once(&missingOnce, ^{ missing = [NSMutableSet set]; });
+        NSString *symbol = @(symbolName);
+        @synchronized (missing) {
+            if (![missing containsObject:symbol]) {
+                [missing addObject:symbol];
+                NSLog(@"[SDL3 GL] libOSMesa has no entry point for %@ and the dispatcher has none either", symbol);
+            }
+        }
+    }
+    return (jlong)(intptr_t)address;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkExtensionSupported(JNIEnv *env, jclass clazz, jlong name) {
+    (void)env;
+    (void)clazz;
+
+    if (name == 0 || !AMZinkStart()) return JNI_FALSE;
+
+    const char *(*getString)(unsigned int) =
+        (const char *(*)(unsigned int))dlsym(AMZinkLibrary(), "glGetString");
+    if (getString == NULL) return JNI_FALSE;
+    const char *list = getString(0x1F03 /* GL_EXTENSIONS */);
+    if (list == NULL) return JNI_FALSE;
+
+    const char *wanted = (const char *)(intptr_t)name;
+    size_t length = strlen(wanted);
+    const char *at = list;
+    while ((at = strstr(at, wanted)) != NULL) {
+        const char *end = at + length;
+        BOOL startsToken = (at == list) || (at[-1] == ' ');
+        BOOL endsToken = (*end == '\0') || (*end == ' ');
+        if (startsToken && endsToken) return JNI_TRUE;
+        at = end;
+    }
+    return JNI_FALSE;
+}
+
+// "4.1 Mesa 25.0.7 zink (Apple A18 GPU)" for the log line
+JNIEXPORT jstring JNICALL
+Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkInfo(JNIEnv *env, jclass clazz) {
+    (void)clazz;
+
+    if (!AMZinkStart()) return (*env)->NewStringUTF(env, "unavailable");
+
+    const char *(*getString)(unsigned int) =
+        (const char *(*)(unsigned int))dlsym(AMZinkLibrary(), "glGetString");
+    const char *version = getString ? getString(0x1F02 /* GL_VERSION */) : NULL;
+    const char *renderer = getString ? getString(0x1F01 /* GL_RENDERER */) : NULL;
+    NSString *info = [NSString stringWithFormat:@"%s / %s",
+                      version ?: "no GL_VERSION", renderer ?: "no GL_RENDERER"];
+    return (*env)->NewStringUTF(env, info.UTF8String);
+}
+
 static BOOL AMIsSDLView(UIView *view) {
     if (view == nil) return NO;
 
     NSString *name = NSStringFromClass(view.class);
-    return [name containsString:@"SDL_uikitmetalview"] ||
-           [name containsString:@"SDL_uikitopenglview"];
+    if ([name containsString:@"SDL_uikitmetalview"] ||
+        [name containsString:@"SDL_uikitopenglview"]) {
+        return YES;
+    }
+
+    // zink presents through the GameSurfaceView layer, so SDL only owns a plain view for its window
+    if (AMZinkSelected() && [name isEqualToString:@"SDL_uikitview"]) {
+        return YES;
+    }
+
+    return NO;
+}
+
+// zink blits into the layer underneath, the SDL view only has to stay out of the way of it
+static void AMClearSDLViewForZink(UIView *view) {
+    if (view == nil || !AMZinkSelected()) return;
+
+    view.backgroundColor = UIColor.clearColor;
+    view.opaque = NO;
+    view.layer.opaque = NO;
+    view.layer.backgroundColor = UIColor.clearColor.CGColor;
 }
 
 static UIView *AMFindSDLView(UIView *root) {
@@ -59,8 +352,20 @@ static UIView *AMFindSDLView(UIView *root) {
     return nil;
 }
 
+static BOOL AMViewHasMetalLayer(UIView *view) {
+    return view != nil && [view.layer isKindOfClass:NSClassFromString(@"CAMetalLayer")];
+}
+
+// games on a Vulkan driver have no GL context behind them, so a leftover GL window is only in the way
+static BOOL AMRendererIsVulkanNative(void) {
+    return ame_renderer_is_vulkan_native(ame_renderer_from_name(getenv("AME_RENDERER")));
+}
+
 static UIWindow *AMFindSDLWindow(void) {
     NSSet<UIScene *> *scenes = UIApplication.sharedApplication.connectedScenes;
+    UIWindow *fallback = nil;
+    // a Vulkan run wants the window SDL made for the surface, not the plain one the GL attempt left behind
+    BOOL wantMetal = AMRendererIsVulkanNative();
 
     for (UIScene *scene in scenes) {
         if (![scene isKindOfClass:UIWindowScene.class])
@@ -71,13 +376,13 @@ static UIWindow *AMFindSDLWindow(void) {
         for (UIWindow *window in windowScene.windows) {
             UIView *sdlView = AMFindSDLView(window.rootViewController.view);
 
-            if (sdlView != nil) {
-                return window;
-            }
+            if (sdlView == nil) continue;
+            if (!wantMetal || AMViewHasMetalLayer(sdlView)) return window;
+            if (fallback == nil) fallback = window;
         }
     }
 
-    return nil;
+    return fallback;
 }
 
 static void AMRunSyncOnMain(void (^block)(void)) {
@@ -172,7 +477,7 @@ void AmethystSDL3ApplyResolutionScale(void) {
 
 static void AMLogSDLViewGeometry(const char *when) {
     UIView *view = gSDLView;
-    if (view == nil || !AMTraceOn()) return;
+    if (view == nil) return;
 
     CGSize drawable = CGSizeZero;
     @try {
@@ -181,10 +486,11 @@ static void AMLogSDLViewGeometry(const char *when) {
     } @catch (NSException *exception) {
     }
 
-    NSLog(@"[SDL3 EMBED] %s: bounds=%.1fx%.1f contentsScale=%.2f drawableSize=%.0fx%.0f",
+    NSLog(@"[SDL3 EMBED] %s: bounds=%.1fx%.1f contentsScale=%.2f layer=%@ drawableSize=%.0fx%.0f",
           when,
           view.bounds.size.width, view.bounds.size.height,
           view.layer.contentsScale,
+          NSStringFromClass([view.layer class]),
           drawable.width, drawable.height);
 }
 
@@ -210,6 +516,21 @@ static void AMEmbedSDLViewOnMain(void) {
         return;
     }
 
+    /*
+     * Embed once. When the game tried OpenGL before picking Vulkan there can be a second SDL
+     * window, and re-parenting views between them is what left the metal layer without a drawable.
+     * A metal view may replace a non-metal one exactly once; anything else is ignored.
+     */
+    if (gSDLInstalled && gSDLView != nil && sdlView != gSDLView) {
+        BOOL embeddedIsMetal = AMViewHasMetalLayer(gSDLView);
+        BOOL candidateIsMetal = AMViewHasMetalLayer(sdlView);
+        if (embeddedIsMetal || !candidateIsMetal) {
+            NSLog(@"[SDL3 EMBED] keeping embedded SDL view %p, ignoring second SDL view %p", gSDLView, sdlView);
+            return;
+        }
+        NSLog(@"[SDL3 EMBED] replacing non-metal SDL view %p with metal view %p", gSDLView, sdlView);
+    }
+
     gSDLWindow = window;
     gSDLView = sdlView;
 
@@ -233,6 +554,7 @@ static void AMEmbedSDLViewOnMain(void) {
         sdlView.hidden = NO;
         sdlView.userInteractionEnabled = NO; // Interaction stays off so touchView handles inputs
         AMApplyPixelFilter(sdlView);
+        AMClearSDLViewForZink(sdlView);
         AmethystSDL3ApplyResolutionScale();
         gSDLInstalled = YES;
 
@@ -278,11 +600,13 @@ static void AMEmbedSDLViewOnMain(void) {
     window.userInteractionEnabled = NO;
 
     AMApplyPixelFilter(sdlView);
+    AMClearSDLViewForZink(sdlView);
     AmethystSDL3ApplyResolutionScale();
     gSDLInstalled = YES;
 
     NSLog(@"[SDL3 EMBED] SUCCESS: %@ embedded into GameSurfaceView",
           NSStringFromClass(sdlView.class));
+    AMLogSDLViewGeometry("right after embed");
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         AMLogSDLViewGeometry("1s after embed");
@@ -445,6 +769,32 @@ static void AMSDL3SetMainReady(void) {
     });
 }
 
+// Controlify is the only thing that loads the private SDL copy. dlopen'ing it when the mod is not
+// installed puts a second copy of SDL3 (and of every SDL Objective-C class) in the process for
+// nothing, which is what objc warns about as "implemented in both libSDL3.dylib and
+// libSDL3_controlify.dylib". only prepare it when a controlify jar is actually installed.
+static BOOL AMControlifyInstalled(void) {
+    NSString *gameDir = @(getenv("GAME_DIR"));
+    if (gameDir.length == 0) return NO;
+
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSMutableArray<NSString *> *dirs = [NSMutableArray array];
+    [dirs addObject:[gameDir stringByAppendingPathComponent:@"mods"]];
+    NSString *versionsDir = [gameDir stringByAppendingPathComponent:@"versions"];
+    for (NSString *version in [fm contentsOfDirectoryAtPath:versionsDir error:nil]) {
+        NSString *versionDir = [versionsDir stringByAppendingPathComponent:version];
+        [dirs addObject:versionDir];
+        [dirs addObject:[versionDir stringByAppendingPathComponent:@"mods"]];
+    }
+
+    for (NSString *dir in dirs) {
+        for (NSString *file in [fm contentsOfDirectoryAtPath:dir error:nil]) {
+            if ([file.lowercaseString containsString:@"controlify"]) return YES;
+        }
+    }
+    return NO;
+}
+
 static void AMSDL3SetMainReadyForControlify(void) {
     AMRunSyncOnMain(^{
         NSString *controlifyPath = [NSString stringWithFormat:@"@executable_path/Frameworks/%@/libSDL3_controlify.dylib", AMLWJGLNativeSubfolder()];
@@ -473,7 +823,11 @@ void AmethystSDL3Prepare(void) {
         sAppBackground = UIApplication.sharedApplication.applicationState == UIApplicationStateBackground;
     });
     AMSDL3SetMainReady();
-    AMSDL3SetMainReadyForControlify();
+    if (AMControlifyInstalled()) {
+        AMSDL3SetMainReadyForControlify();
+    } else {
+        AMTrace(@"[SDL3] Controlify is not installed, the private SDL copy stays unloaded");
+    }
 
     
     // SDL turns the phone's accelerometer into a fake joystick by default, which controller mods

@@ -5,6 +5,7 @@
 
 @interface LauncherMenuCustomItem : NSObject
 @property(nonatomic) NSString *title, *imageName;
+@property(nonatomic) UIColor *imageColor;
 @property(nonatomic, copy) void (^action)(void);
 @property(nonatomic) NSArray<UIViewController *> *vcArray;
 @end

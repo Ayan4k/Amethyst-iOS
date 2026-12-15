@@ -6,6 +6,9 @@
 
 @interface ModpackAPI : NSObject
 @property(nonatomic) NSString *baseURL;
+// Per-request limit. A list request that is allowed to run long sets this high
+// instead of the 30s default that used to cut CurseForge off mid-answer.
+@property(nonatomic) NSTimeInterval requestTimeout;
 @property(nonatomic) NSError *lastError;
 @property(nonatomic) BOOL reachedLastPage;
 

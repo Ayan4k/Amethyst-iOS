@@ -145,6 +145,86 @@ def enable_availability(root):
     return APPLIED
 
 
+def build_marker(root):
+    old = 'inline const Version CoreVersion = {26, 8, 0, "-dev", VersionType::Development};'
+    new = 'inline const Version CoreVersion = {26, 8, 0, "-dev-ame2", VersionType::Development};'
+    target = root / "MobileGL/Config.h"
+    return replace_once(target, old, new, "-dev-ame2", "build_marker")
+
+
+def max_texture_size_entry(root):
+    old = """    void GetIntegerv(GLenum pname, GLint* params) {
+        MGLOG_D("glGetIntegerv, pname: %s", MG_Util::ConvertGLEnumToString(pname).c_str());"""
+    new = """    void GetIntegerv(GLenum pname, GLint* params) {
+        // Amethyst: log the queries this driver actually serves (bounded, so a frame loop cannot
+        // flood the log), then answer GL_MAX_TEXTURE_SIZE before any early return can leave the
+        // caller's buffer untouched.
+        {
+            static int ameLoggedCalls = 0;
+            if (pname == GL_MAX_TEXTURE_SIZE || ameLoggedCalls < 200) {
+                if (pname != GL_MAX_TEXTURE_SIZE) {
+                    ++ameLoggedCalls;
+                }
+                MGLOG_W("[Amethyst] glGetIntegerv pname 0x%X", static_cast<unsigned>(pname));
+            }
+        }
+        if (pname == GL_MAX_TEXTURE_SIZE && params != nullptr) {
+            const Int backendMaxTextureSize = MG_Backend::pActiveBackendObject
+                                                  ? MG_Backend::pActiveBackendObject->GetDynamicParameters().MaxTextureSize
+                                                  : -1;
+            MGLOG_W("[Amethyst] glGetIntegerv(GL_MAX_TEXTURE_SIZE): backend reported %d, answering %d",
+                    backendMaxTextureSize, 16384);
+            *params = 16384;
+            return;
+        }
+        MGLOG_D("glGetIntegerv, pname: %s", MG_Util::ConvertGLEnumToString(pname).c_str());"""
+    target = root / "MobileGL/MG_Impl/GLImpl/Getter/GL_Getter.cpp"
+    return replace_once(target, old, new, "answering %d", "max_texture_size_entry")
+
+
+def max_texture_size_caps(root):
+    old = """        m_dynamicParameters.MaxTextureSize = m_vulkanCaps.MaxTextureSize;"""
+    new = """        // Amethyst: a backend that reports nothing or a negative limit here rejects every
+        // texture the game creates, so keep the stored limit usable.
+        m_dynamicParameters.MaxTextureSize = m_vulkanCaps.MaxTextureSize > 0 ? m_vulkanCaps.MaxTextureSize : 16384;"""
+    target = root / "MobileGL/MG_Backend/DirectVulkan/BackendObject_DirectVulkan.cpp"
+    return replace_once(target, old, new, "keep the stored limit usable", "max_texture_size_caps")
+
+
+def max_texture_size(root):
+    old = """        case GL_MAX_TEXTURE_SIZE:
+            *params = dynamicParameters.MaxTextureSize;
+            break;"""
+    new = """        case GL_MAX_TEXTURE_SIZE: {
+            // Amethyst: Minecraft sizes its texture atlas straight from this number, so a
+            // backend that answers nothing or a negative value (a Vulkan "unlimited" limit
+            // narrowed to a signed int) kills the game before the first frame with
+            // StitcherException "Unable to fit". Answer a workable size instead and say so.
+            const Int backendMaxTextureSize = dynamicParameters.MaxTextureSize;
+            if (backendMaxTextureSize <= 0) {
+                MGLOG_W("[Amethyst] glGetIntegerv(GL_MAX_TEXTURE_SIZE): backend reported %d, answering %d",
+                        backendMaxTextureSize, 16384);
+                *params = 16384;
+            } else {
+                MGLOG_I("[Amethyst] glGetIntegerv(GL_MAX_TEXTURE_SIZE): backend reported %d",
+                        backendMaxTextureSize);
+                *params = backendMaxTextureSize;
+            }
+            break;
+        }"""
+    target = root / "MobileGL/MG_Impl/GLImpl/Getter/GL_Getter.cpp"
+    return replace_once(target, old, new, "backendMaxTextureSize", "max_texture_size")
+
+
+def getter_invalid_enum_log(root):
+    old = """            MGLOG_D("glGetIntegerv: Invalid enum %s (0x%X)", MG_Util::ConvertGLEnumToString(pname).c_str(), pname);"""
+    new = """            // Amethyst: at debug this was invisible, and an unhandled pname is exactly what a
+            // game sees as a query that quietly answers nothing.
+            MGLOG_I("glGetIntegerv: Invalid enum %s (0x%X)", MG_Util::ConvertGLEnumToString(pname).c_str(), pname);"""
+    target = root / "MobileGL/MG_Impl/GLImpl/Getter/GL_Getter.cpp"
+    return replace_once(target, old, new, "is exactly what a", "getter_invalid_enum_log", required=False)
+
+
 def glslang(root):
     target = root / "3rdparty/glslang/SPIRV/GlslangToSpv.cpp"
     old = """// Convert a glslang AST swizzle node to a swizzle vector for building SPIR-V.
@@ -197,6 +277,11 @@ STEPS = [
     ("ios_resolution", ios_resolution, True),
     ("hash_shim", hash_shim, True),
     ("enable_availability", enable_availability, True),
+    ("build_marker", build_marker, True),
+    ("max_texture_size_entry", max_texture_size_entry, True),
+    ("max_texture_size_caps", max_texture_size_caps, True),
+    ("max_texture_size", max_texture_size, True),
+    ("getter_invalid_enum_log", getter_invalid_enum_log, False),
     ("glslang", glslang, False),
     ("log_to_stderr", log_to_stderr, False),
 ]
