@@ -186,6 +186,7 @@ public class SDLEvents {
       while (JNI.invokePZ(event, address)) {
          if (event == 0L || SDL3Bridge.polledEvent(event)) return true;
       }
+      SDL3Bridge.endPoll();
       return false;
    }
 
