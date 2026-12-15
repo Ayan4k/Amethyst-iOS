@@ -30,6 +30,13 @@ class ForgeHeadlessInstallerTests(unittest.TestCase):
         guard = launcher.index("if (headlessJar) {\n        // The installer has no window")
         setup = launcher.index("[MinecraftOptionUtils setupOptionsAtGameDir")
         self.assertLess(guard, setup)
+        # Game javaagents (PatchJNA, Arc DNS injector) are not needed for
+        # installation and crash the installer on Java 25, so the headless
+        # path must skip them; they stay on the game launch path.
+        self.assertIn("skipping game javaagents for headless install", launcher)
+        agents = launcher.index("skipping game javaagents for headless install")
+        self.assertLess(agents, launcher.index("patchjna_agent.jar"))
+        self.assertLess(agents, launcher.index("arc_dns_injector.jar"))
 
     def test_installer_java_comes_from_target_minecraft_version(self):
         forge = read("Natives/installer/ForgeInstallViewController.m")

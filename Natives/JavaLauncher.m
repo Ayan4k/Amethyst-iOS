@@ -634,9 +634,16 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
         // Sodium refuses to start when the game asks for a newer LWJGL than the bundled one (#48)
         margv[++margc] = "-Dsodium.checks.issue2561=false";
     }
-    margv[++margc] = [NSString stringWithFormat:@"-javaagent:%@/patchjna_agent.jar=", librariesPath].UTF8String;
-    if(getPrefBool(@"general.cosmetica")) {
-        margv[++margc] = [NSString stringWithFormat:@"-javaagent:%@/arc_dns_injector.jar=23.95.137.176", librariesPath].UTF8String;
+    if (headlessJar) {
+        // Game agents are not needed to install Forge/NeoForge, and the DNS
+        // injector is incompatible with newer Java (it crashes the installer
+        // on Java 25). Keep the installer JVM clean.
+        NSLog(@"[ForgeInstaller] skipping game javaagents for headless install");
+    } else {
+        margv[++margc] = [NSString stringWithFormat:@"-javaagent:%@/patchjna_agent.jar=", librariesPath].UTF8String;
+        if(getPrefBool(@"general.cosmetica")) {
+            margv[++margc] = [NSString stringWithFormat:@"-javaagent:%@/arc_dns_injector.jar=23.95.137.176", librariesPath].UTF8String;
+        }
     }
 
     // Workaround random stack guard allocation crashes
