@@ -197,9 +197,9 @@
 
 // The Amethyst release this build belongs to. Bump this in the same commit
 // that prepares a new release, or that release will announce itself as an
-// update to its own users. CFBundleShortVersionString is the upstream 1.2.0
-// versioning and does not match the release tags, so it cannot be used here.
-#define AMETHYST_CURRENT_RELEASE @"4.0"
+// update to its own users. Keep this in step with CFBundleShortVersionString
+// in Natives/Info.plist and VERSION in the Makefile.
+#define AMETHYST_CURRENT_RELEASE @"5.0"
 
 static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
     NSArray<NSString *> *aParts = [a componentsSeparatedByString:@"."];
