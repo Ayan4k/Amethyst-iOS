@@ -93,7 +93,7 @@
 
         defaults[@"java"][@"manage_runtime"] = @""; // stub
         defaults[@"jit"] = @{
-            @"method": @"external",
+            @"method": @"builtin",
             @"force_script": @NO
         }.mutableCopy;
         defaults[@"debug"] = @{
@@ -195,6 +195,15 @@
             id value = defaults[section][key];
             NSDebugLog(@"[PLPreferences] Set default vaule: %@: %@", key, value);
             pref[section][key] = value;
+        }
+    }
+    if (global) {
+        // External/wait JIT methods were removed; migrate any saved
+        // selection to Built-in StikJIT, the only remaining method.
+        NSMutableDictionary *jit = [pref[@"jit"] mutableCopy] ?: [NSMutableDictionary new];
+        if (![jit[@"method"] isEqual:@"builtin"]) {
+            jit[@"method"] = @"builtin";
+            pref[@"jit"] = jit;
         }
     }
     return pref;

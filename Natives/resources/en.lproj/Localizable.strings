@@ -524,13 +524,9 @@
 
 /* Built-in StikJIT */
 "preference.title.jit_setup" = "JIT setup";
-"jit.method.title" = "JIT method";
 "jit.settings.autosave" = "Changes are saved automatically. Use Back to return to Settings.";
-"jit.method.external" = "External JIT tool";
 "jit.method.builtin" = "Built-in StikJIT";
-"jit.method.wait" = "Wait for debugger";
-"jit.method.detail" = "Built-in StikJIT enables JIT when you start a game or JAR. External JIT opens StikDebug, SideStore, or TrollStore. Wait for debugger leaves activation to your own tool. A failed attempt keeps the selected method.";
-"jit.setup.instructions" = "Requires iOS 17.4 or later, Developer Mode, and a debuggable sideloaded installation. Keep Amethyst's app extension when installing with SideStore. On iOS 27 or later, use Pair this device; otherwise import this device's remote pairing file. Connect LocalDevVPN, and select Built-in StikJIT above. Use Wi-Fi when possible; cellular data may need to be turned off while enabling JIT. Prepare JIT checks connectivity and downloads/mounts the Developer Disk Image; the first download can take several minutes. Game launch also prepares automatically. Pairing data is stored in this device's Keychain.";
+"jit.setup.instructions" = "Requires iOS 17.4 or later, Developer Mode, and a debuggable sideloaded installation. Keep Amethyst's app extension when installing with SideStore. On iOS 27 or later, use Pair this device; otherwise import this device's remote pairing file. Connect LocalDevVPN. Use Wi-Fi when possible; cellular data may need to be turned off while enabling JIT. Prepare JIT checks connectivity and downloads/mounts the Developer Disk Image; the first download can take several minutes. Game launch also prepares automatically. Pairing data is stored in this device's Keychain.";
 "jit.status.title" = "Status";
 "jit.status.idle" = "Not prepared";
 "jit.status.imported" = "Pairing file imported. Connect LocalDevVPN to prepare.";

@@ -491,7 +491,6 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
 - (void)invokeAfterJITEnabled:(void(^)(void))handler {
     localVersionList = remoteVersionList = nil;
-    BOOL hasTrollStoreJIT = getEntitlementValue(@"jb.pmap_cs.custom_trust");
 
     if (isJITEnabled(false)) {
         [ALTServerManager.sharedManager stopDiscovering];
@@ -499,71 +498,15 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         return;
     }
 
-    NSString *method = getPrefObject(@"jit.method");
-    if ([method isEqualToString:@"builtin"]) {
-        [self invokeBuiltinJIT:handler];
-        return;
-    }
-
-    BOOL waitOnly = [method isEqualToString:@"wait"];
-    if (!waitOnly && hasTrollStoreJIT) {
-        NSURL *jitURL = [NSURL URLWithString:[NSString stringWithFormat:@"apple-magnifier://enable-jit?bundle-id=%@", NSBundle.mainBundle.bundleIdentifier]];
-        [UIApplication.sharedApplication openURL:jitURL options:@{} completionHandler:nil];
-        // Do not return, wait for TrollStore to enable JIT and jump back
-    } else if (getPrefBool(@"debug.debug_skip_wait_jit")) {
+    if (getPrefBool(@"debug.debug_skip_wait_jit")) {
         NSLog(@"Debug option skipped waiting for JIT. Java might not work.");
         handler();
         return;
-    } else if (!waitOnly) {
-        if (@available(iOS 17.4, *)) {
-            NSURLComponents *request = [NSURLComponents new];
-            request.scheme = [UIApplication.sharedApplication canOpenURL:[NSURL URLWithString:@"stikdebug://"]] ? @"stikdebug" : @"stikjit";
-            request.host = @"enable-jit";
-            NSMutableArray *query = [@[
-                [NSURLQueryItem queryItemWithName:@"bundle-id" value:NSBundle.mainBundle.bundleIdentifier],
-                [NSURLQueryItem queryItemWithName:@"pid" value:@(getpid()).stringValue]
-            ] mutableCopy];
-            if (DeviceHasJITFlags(JIT_FLAG_FORCE_MIRRORED | JIT_FLAG_HAS_TXM)) {
-                NSData *scriptData = [NSData dataWithContentsOfFile:[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"UniversalJIT26.js"]];
-                [query addObject:[NSURLQueryItem queryItemWithName:@"script-data" value:[scriptData base64EncodedStringWithOptions:0]]];
-            }
-            request.queryItems = query;
-            [UIApplication.sharedApplication openURL:request.URL options:@{} completionHandler:nil];
-        } else {
-            // Compatibility with the existing SideStore activation flow.
-            [UIApplication.sharedApplication openURL:[NSURL URLWithString:[NSString stringWithFormat:@"sidestore://sidejit-enable?pid=%d", getpid()]] options:@{} completionHandler:nil];
-        }
     }
 
-    self.progressText.text = localize(@"launcher.wait_jit.title", nil);
-
-    UIAlertController* alert = [UIAlertController alertControllerWithTitle:localize(@"launcher.wait_jit.title", nil)
-        message:hasTrollStoreJIT ? localize(@"launcher.wait_jit_trollstore.message", nil) : localize(@"launcher.wait_jit.message", nil)
-        preferredStyle:UIAlertControllerStyleAlert];
-    __block NSTimer *timer;
-    UIAlertAction *cancel = [UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
-        [timer invalidate];
-        timer = nil;
-        [self setInteractionEnabled:YES forDownloading:YES];
-    }];
-    [alert addAction:cancel];
-    [self presentViewController:alert animated:YES completion:nil];
-
-    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:600];
-    timer = [NSTimer scheduledTimerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *poll) {
-        if (isJITEnabled(false)) {
-            [poll invalidate];
-            timer = nil;
-            [alert dismissViewControllerAnimated:YES completion:handler];
-        } else if (deadline.timeIntervalSinceNow <= 0) {
-            [poll invalidate];
-            timer = nil;
-            [alert dismissViewControllerAnimated:YES completion:^{
-                [self setInteractionEnabled:YES forDownloading:YES];
-                showDialog(localize(@"Error", nil), localize(@"jit.error.timeout", nil));
-            }];
-        }
-    }];
+    // Built-in StikJIT is the only JIT method. Any previously saved
+    // external/wait selection is migrated to builtin in PLPreferences.
+    [self invokeBuiltinJIT:handler];
 }
 
 - (void)invokeBuiltinJIT:(void(^)(void))handler {
