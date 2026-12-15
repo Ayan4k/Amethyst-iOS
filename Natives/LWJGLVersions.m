@@ -24,6 +24,28 @@ static NSComparisonResult compareVersions(NSString *a, NSString *b) {
     return NSOrderedSame;
 }
 
+// Minecraft 1.21+ (and the 26.x line) calls modern LWJGL 3 signatures such as
+// GL32.glBindBufferRange(int,int,int,long,long) and glFenceSync returning long.
+// The bundled 3.3.3 carries the gl32compat shim for LWJGL 2-era games, which
+// replaces GL32 wholesale and deletes those signatures, so modern games must
+// not land on it even when Mojang declares LWJGL 3.3.3 for them (1.21.11 does).
+// versionId is the inherited vanilla id when there is one; loader ids such as
+// fabric-loader-0.19.3-1.21.11 still parse because the last version token wins.
+static BOOL minecraftVersionIsModern(NSString *versionId) {
+    if (![versionId isKindOfClass:NSString.class]) return NO;
+    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"(?<![\\d.])(\\d+)\\.(\\d+)(?:\\.(\\d+))?" options:0 error:nil];
+    __block int foundMajor = 0, foundMinor = 0;
+    __block BOOL found = NO;
+    [re enumerateMatchesInString:versionId options:0 range:NSMakeRange(0, versionId.length)
+                      usingBlock:^(NSTextCheckingResult *m, NSMatchingFlags f, BOOL *stop) {
+        foundMajor = [versionId substringWithRange:[m rangeAtIndex:1]].intValue;
+        foundMinor = [versionId substringWithRange:[m rangeAtIndex:2]].intValue;
+        found = YES;
+    }];
+    if (!found) return NO;
+    return foundMajor >= 26 || (foundMajor == 1 && foundMinor >= 21);
+}
+
 @implementation AMLWJGLVersion
 - (NSString *)folder {
     return [@"lwjgl-" stringByAppendingString:self.version];
@@ -82,8 +104,10 @@ static NSComparisonResult compareVersions(NSString *a, NSString *b) {
         int idMajor = 0, idMinor = 0, idPatch = 0;
         if ([versionId isKindOfClass:NSString.class]) parseVersion(versionId, &idMajor, &idMinor, &idPatch);
         BOOL wantsSDL = idMajor >= 26;
+        BOOL modern = minecraftVersionIsModern(versionId);
         for (AMLWJGLVersion *entry in table.reverseObjectEnumerator) {
-            if (wantsSDL ? entry.hasSDL : entry.hasLWJGL2) {
+            // modern games get the clean build, never the gl32compat shim
+            if (wantsSDL ? entry.hasSDL : (modern ? !entry.hasLWJGL2 : entry.hasLWJGL2)) {
                 result.version = entry;
                 break;
             }
@@ -111,12 +135,18 @@ static NSComparisonResult compareVersions(NSString *a, NSString *b) {
         return result;
     }
 
-    // oldest bundled version that is not older than the request
+    // oldest bundled version that is not older than the request; modern games
+    // skip the gl32compat-shimmed build (see minecraftVersionIsModern)
+    BOOL modern = minecraftVersionIsModern(versionId);
     for (AMLWJGLVersion *entry in table) {
+        if (modern && entry.hasLWJGL2) continue;
         if (compareVersions(entry.version, requiredVersion) != NSOrderedAscending) {
             result.version = entry;
             break;
         }
+    }
+    if (modern && result.version) {
+        NSLog(@"[LWJGL] modern game %@ wants LWJGL %@, using clean %@ (shimmed build skipped)", versionId, requiredVersion, result.version.version);
     }
     if (result.version) {
         int bMajor, bMinor, bPatch;

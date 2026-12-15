@@ -2,7 +2,10 @@
 
 #include "jni.h"
 #include <dlfcn.h>
+#include <mach-o/dyld.h>
+#include "external/fishhook/fishhook.h"
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <dirent.h>
@@ -40,6 +43,7 @@ void* SecTaskCreateFromSelf(CFAllocatorRef allocator);
 
 BOOL getEntitlementValue(NSString *key) {
     void *secTask = SecTaskCreateFromSelf(NULL);
+    if (!secTask) return NO;
     CFTypeRef value = SecTaskCopyValueForEntitlement(secTask, key, nil);
     CFRelease(secTask);
     if (value == nil) {

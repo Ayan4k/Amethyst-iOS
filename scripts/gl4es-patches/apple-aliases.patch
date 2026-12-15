@@ -1,0 +1,47 @@
+diff --git a/src/gl/attributes.h b/src/gl/attributes.h
+index cad4da9..20543de 100755
+--- a/src/gl/attributes.h
++++ b/src/gl/attributes.h
+@@ -12,9 +12,15 @@
+ #endif // EXPORT
+ 
+ #ifndef AliasExport
+- #if defined(__EMSCRIPTEN__) || defined(__APPLE__)
++ #if defined(__EMSCRIPTEN__)
++  #define AliasExport(name)
++ #elif defined(__APPLE__) && defined(__aarch64__)
++  // Darwin's clang rejects __attribute__((alias)), so each plain GL entry point becomes a
++  // single tail branch to its gl4es_ implementation. naked keeps the compiler from emitting a
++  // prologue, which would otherwise leave the stack unbalanced when the branch replaces the return.
++  #define AliasExport(name) __attribute__((naked)) { __asm__ volatile("b _" name); }
++ #elif defined(__APPLE__)
+   #define AliasExport(name)
+-//   EXPORT { __asm__("add sp, sp, #0x10 \n b _" name " \n ret"); }
+  #else
+   #define AliasExport(name)   __attribute__((alias(name))) EXPORT
+  #endif
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 340a313..c46cf20 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -207,9 +207,18 @@ else()
+         target_link_libraries(GL rt)
+     endif()
+     if(${CMAKE_SYSTEM_NAME} MATCHES "iOS")
++        # Amethyst: gl4es resolves its EGL and GLES entry points through these two frameworks at run
++        # time, and the app ships both of them in Frameworks/, so link them exactly like the shipped
++        # dylib does. MetalANGLE is Pojav's own app dependency and is not part of this bundle.
++        if(DEFINED ENV{GITHUB_WORKSPACE})
++            set(GL4ES_AMETHYST_FRAMEWORKS "$ENV{GITHUB_WORKSPACE}/Natives/resources/Frameworks")
++        else()
++            set(GL4ES_AMETHYST_FRAMEWORKS "${CMAKE_SOURCE_DIR}/../Natives/resources/Frameworks")
++        endif()
+         target_link_libraries(GL
+-            "-F../../external"
+-            "-framework MetalANGLE"
++            "-F${GL4ES_AMETHYST_FRAMEWORKS}"
++            "-framework libEGL"
++            "-framework libGLESv2"
+         )
+     endif()
+     

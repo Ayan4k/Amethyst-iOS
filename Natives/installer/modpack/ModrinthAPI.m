@@ -4,6 +4,12 @@
 #import "ModrinthSearchFilters.h"
 #import "PLProfiles.h"
 
+// JSON null arrives as NSNull, which answers no numeric selector at all.
+static unsigned long long MRUnsigned(id value) {
+    if ([value isKindOfClass:NSNumber.class]) return [value unsignedLongLongValue];
+    if ([value isKindOfClass:NSString.class]) return [(NSString *)value longLongValue] > 0 ? (unsigned long long)[(NSString *)value longLongValue] : 0;
+    return 0;
+}
 @implementation ModrinthAPI
 
 - (instancetype)init {
@@ -56,7 +62,7 @@
             @"author": [hit[@"author"] isKindOfClass:NSString.class] ? hit[@"author"] : @""
         }.mutableCopy];
     }
-    self.reachedLastPage = result.count >= [response[@"total_hits"] unsignedLongValue];
+    self.reachedLastPage = result.count >= MRUnsigned(response[@"total_hits"]);
     return result;
 }
 
@@ -147,7 +153,7 @@
         NSString *url = [indexFile[@"downloads"] firstObject];
         NSString *sha = indexFile[@"hashes"][@"sha1"];
         NSString *path = [destPath stringByAppendingPathComponent:indexFile[@"path"]];
-        NSUInteger size = [indexFile[@"fileSize"] unsignedLongLongValue];
+        NSUInteger size = MRUnsigned(indexFile[@"fileSize"]);
         NSURLSessionDownloadTask *task = [downloader createDownloadTask:url size:size sha:sha altName:nil toPath:path];
         if (task) {
             [downloader.fileList addObject:indexFile[@"path"]];

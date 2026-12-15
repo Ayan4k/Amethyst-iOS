@@ -13,6 +13,8 @@ final class SDL3GL {
     private static volatile Method getProvider;
     private static volatile boolean broken;
     private static final ConcurrentHashMap<String, Boolean> seen = new ConcurrentHashMap<>();
+    // the provider can answer by asking SDL, which asks us again, so only the outer call may look up
+    private static final ThreadLocal<Boolean> looking = new ThreadLocal<>();
 
     // the function provider of the gl library LWJGL loaded (libMobileGL), null if it isn't there
     static FunctionProvider provider() {
@@ -39,6 +41,11 @@ final class SDL3GL {
         if (namePtr == 0L || broken || SDL3Config.GL_SDL_PROC) {
             return 0L;
         }
+        if (looking.get() != null) {
+            // re-entered from the provider itself, let SDL answer this one instead of recursing
+            return 0L;
+        }
+        looking.set(Boolean.TRUE);
         try {
             FunctionProvider provider = provider();
             if (provider == null) {
@@ -54,6 +61,8 @@ final class SDL3GL {
             broken = true;
             SDL3Bridge.warn("gl lookups through LWJGL are off: " + t);
             return 0L;
+        } finally {
+            looking.remove();
         }
     }
 

@@ -4,10 +4,27 @@
 #import <Security/Security.h>
 
 static NSString *CFString(id value) { return [value isKindOfClass:NSString.class] ? value : @""; }
-static NSString *CFIdentifier(id value) { return [value isKindOfClass:NSNumber.class] ? [value stringValue] : CFString(value); }
+// Bundled default key (publicly published, per owner) so CurseForge uses
+// the official API instead of the slow MCIM mirror out of the box. A
+// user-supplied key in Settings overrides it. Never log either key.
+static NSString *CFBundledKey(void) { return @"$2a$10$bL4bIL5pUWqfcO7KQtnMReakwtfHbNKh6v1uTpKlzhwoueEJQnPnm"; }
 static NSString *CFKey(void) {
-    return [CurseForgeAPI apiKey];
+    NSString *user = [CurseForgeAPI apiKey];
+    return user.length ? user : CFBundledKey();
 }
+// JSON null arrives as NSNull, and NSNull answers no selector at all: -[NSNull boolValue]
+// is a crash, not a NO. Every scalar read from an API response goes through these.
+static BOOL CFBool(id value) {
+    if ([value isKindOfClass:NSNumber.class]) return [value boolValue];
+    if ([value isKindOfClass:NSString.class]) return [(NSString *)value boolValue];
+    return NO;
+}
+static NSUInteger CFUnsigned(id value) {
+    if ([value isKindOfClass:NSNumber.class]) return [value unsignedIntegerValue];
+    if ([value isKindOfClass:NSString.class]) return [(NSString *)value integerValue] > 0 ? (NSUInteger)[(NSString *)value integerValue] : 0;
+    return 0;
+}
+static NSString *CFIdentifier(id value) { return [value isKindOfClass:NSNumber.class] ? [value stringValue] : CFString(value); }
 
 // MCIM exposes a keyless CurseForge-compatible API and file proxy.
 // Keep the original path, query, and fragment while changing only the host.
@@ -16,11 +33,28 @@ static NSString *CFMirrorDownloadURL(NSString *value) {
     NSURLComponents *components = [NSURLComponents componentsWithString:value];
     NSString *host = components.host.lowercaseString;
     NSSet *cdnHosts = [NSSet setWithArray:@[@"edge.forgecdn.net", @"mediafilez.forgecdn.net", @"media.forgecdn.net"]];
-    if ([cdnHosts containsObject:host]) {
+    if (!CFKey().length && [cdnHosts containsObject:host]) {
         components.host = @"mod.mcimirror.top";
         return components.URL.absoluteString ?: value;
     }
     return value;
+}
+// CurseForge withholds downloadUrl when the author turned off third-party distribution,
+// but the file itself still sits on the Forge CDN at a path built from the file id and the
+// file name: files/<id / 1000>/<id % 1000>/<fileName>. The file only lives on one host, so
+// the rest are kept as fallbacks rather than assumed dead.
+static NSArray<NSString *> *CFCDNURLs(NSNumber *fileID, NSString *fileName) {
+    if (![fileID isKindOfClass:NSNumber.class] || !fileName.length) return @[];
+    long long identifier = fileID.longLongValue;
+    if (identifier <= 0) return @[];
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"];
+    NSString *encoded = [fileName stringByAddingPercentEncodingWithAllowedCharacters:allowed] ?: fileName;
+    NSString *path = [NSString stringWithFormat:@"files/%lld/%lld/%@", identifier / 1000, identifier % 1000, encoded];
+    NSMutableArray *urls = [NSMutableArray new];
+    for (NSString *host in @[@"mediafilez.forgecdn.net", @"media.forgecdn.net", @"edge.forgecdn.net"]) {
+        [urls addObject:[NSString stringWithFormat:@"https://%@/%@", host, path]];
+    }
+    return urls;
 }
 static NSNumber *CFLoader(NSDictionary *filters) {
     if (![[ModrinthSearchFilters contentTypeForFilters:filters] isEqual:@"mod"]) return nil;
@@ -32,6 +66,8 @@ static NSNumber *CFLoader(NSDictionary *filters) {
     return @{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
         (__bridge id)kSecAttrService: @"Amethyst.CurseForge", (__bridge id)kSecAttrAccount: @"api-key"};
 }
+// The user-supplied key only (Settings UI); empty means the bundled
+// default key is used for transport.
 + (NSString *)apiKey {
     NSMutableDictionary *query = [self.keyQuery mutableCopy];
     query[(__bridge id)kSecReturnData] = @YES;
@@ -65,27 +101,30 @@ static NSNumber *CFLoader(NSDictionary *filters) {
     return YES;
 }
 - (instancetype)init {
-    // Prefer the keyless MCIM endpoint when the user has not supplied an official key.
+    // Official CurseForge API by default via the bundled key; the MCIM
+    // mirror remains only as a no-key fallback path.
     NSString *baseURL = CFKey().length
         ? @"https://api.curseforge.com/v1"
         : @"https://mod.mcimirror.top/curseforge/v1";
     return [super initWithURL:baseURL];
 }
 
-// CurseForge is available even without a user-supplied API key: the default
-// transport is the MCIM compatibility mirror.
 + (BOOL)isConfigured { return YES; }
-
-- (NSDictionary *)requestHeaders {
-    NSString *key = CFKey();
-    return key.length ? @{@"x-api-key": key} : @{};
-}
 
 - (BOOL)checkConfiguration {
     return YES;
 }
+- (NSDictionary *)requestHeaders {
+    NSString *key = CFKey();
+    return key.length ? @{@"x-api-key": key} : @{};
+}
 - (id)getEndpoint:(NSString *)endpoint params:(NSDictionary *)params {
-    return [self checkConfiguration] ? [super getEndpoint:endpoint params:params] : nil;
+    if (![self checkConfiguration]) return nil;
+    // List and detail requests are allowed to run until they answer: the keyless
+    // mirror can take 20-60s and used to be cut off at 30s. Categories stay short
+    // so a dead mirror still fails visibly instead of hanging.
+    self.requestTimeout = [endpoint hasPrefix:@"mods"] ? 120 : 20;
+    return [super getEndpoint:endpoint params:params];
 }
 - (id)postEndpoint:(NSString *)endpoint params:(NSDictionary *)params {
     return [self checkConfiguration] ? [super postEndpoint:endpoint params:params] : nil;
@@ -100,7 +139,9 @@ static NSNumber *CFLoader(NSDictionary *filters) {
     // Discover section IDs instead of embedding IDs that may change on CurseForge.
     static NSDictionary *classIDs;
     @synchronized (CurseForgeAPI.class) { if (classIDs[type]) return classIDs[type]; }
-    NSArray *classes = [self listFromResponse:[self getEndpoint:@"categories" params:@{@"gameId": @432, @"classesOnly": @YES}]];
+    // The mirror rejects a boolean query value that is not the literal "true"/"false"
+    // (AFNetworking serialises @YES as "1" and the request comes back 400).
+    NSArray *classes = [self listFromResponse:[self getEndpoint:@"categories" params:@{@"gameId": @432, @"classesOnly": @"true"}]];
     if (!classes) return nil;
     NSMutableDictionary *ids = [NSMutableDictionary new];
     NSDictionary *types = @{@"mc-mods": @"mod", @"mods": @"mod", @"texture-packs": @"resourcepack", @"resource-packs": @"resourcepack", @"shaders": @"shader", @"modpacks": @"modpack"};
@@ -120,7 +161,7 @@ static NSNumber *CFLoader(NSDictionary *filters) {
     if (!categories) return nil;
     NSMutableArray *records = [NSMutableArray new];
     for (id item in categories) {
-        if (![item isKindOfClass:NSDictionary.class] || ![item[@"id"] isKindOfClass:NSNumber.class] || [item[@"isClass"] boolValue]) continue;
+        if (![item isKindOfClass:NSDictionary.class] || ![item[@"id"] isKindOfClass:NSNumber.class] || CFBool(item[@"isClass"])) continue;
         if (![item[@"classId"] isEqual:classID]) continue;
         [records addObject:@{@"id": CFIdentifier(item[@"id"]), @"name": CFString(item[@"name"]), @"slug": CFString(item[@"slug"])}];
     }
@@ -128,7 +169,11 @@ static NSNumber *CFLoader(NSDictionary *filters) {
 }
 + (NSDictionary *)searchParameters:(NSDictionary *)filters classID:(NSNumber *)classID offset:(NSUInteger)offset {
     NSNumber *sort = @{@"relevance": @2, @"downloads": @6, @"newest": @11, @"updated": @3}[filters[@"index"]] ?: @2;
-    NSMutableDictionary *params = [@{@"gameId": @432, @"classId": classID, @"searchFilter": CFString(filters[@"name"]), @"index": @(offset), @"pageSize": @50, @"sortField": sort, @"sortOrder": @"desc"} mutableCopy];
+    // pageSize 20 instead of 50 and no empty searchFilter: measured against the
+    // mirror, that is 20s instead of 56s for the same first page.
+    NSMutableDictionary *params = [@{@"gameId": @432, @"classId": classID, @"index": @(offset), @"pageSize": @20, @"sortField": sort, @"sortOrder": @"desc"} mutableCopy];
+    NSString *searchFilter = CFString(filters[@"name"]);
+    if (searchFilter.length) params[@"searchFilter"] = searchFilter;
     NSString *game = CFString(filters[@"mcVersion"]);
     if (game.length) params[@"gameVersion"] = game;
     NSNumber *loader = CFLoader(filters);
@@ -157,7 +202,7 @@ static NSNumber *CFLoader(NSDictionary *filters) {
         [result addObject:@{@"id": CFIdentifier(item[@"id"]), @"provider": @"curseforge", @"contentType": [ModrinthSearchFilters contentTypeForFilters:filters], @"title": CFString(item[@"name"]), @"description": CFString(item[@"summary"]), @"author": [authors componentsJoinedByString:@", "], @"imageUrl": CFString(logo[@"thumbnailUrl"]), @"websiteUrl": CFString(links[@"websiteUrl"])}];
     }
     NSDictionary *pagination = [response[@"pagination"] isKindOfClass:NSDictionary.class] ? response[@"pagination"] : @{};
-    self.reachedLastPage = !hits.count || previous.count + hits.count >= MIN(10000, [pagination[@"totalCount"] unsignedIntegerValue]);
+    self.reachedLastPage = !hits.count || previous.count + hits.count >= MIN(10000, CFUnsigned(pagination[@"totalCount"]));
     return result;
 }
 + (NSDictionary *)versionFromFile:(NSDictionary *)file {
@@ -171,8 +216,19 @@ static NSNumber *CFLoader(NSDictionary *filters) {
         if ([@[@"forge", @"fabric", @"quilt", @"neoforge", @"liteloader"] containsObject:[game lowercaseString]]) [loaders addObject:[game lowercaseString]];
         else [versions addObject:game];
     }
-    NSDictionary *download = @{@"filename": CFString(file[@"fileName"]), @"url": CFMirrorDownloadURL(CFString(file[@"downloadUrl"])), @"size": [file[@"fileLength"] isKindOfClass:NSNumber.class] ? file[@"fileLength"] : @0, @"hashes": @{@"sha1": sha1}, @"primary": @YES};
-    BOOL available = [file[@"isAvailable"] boolValue] && ![file[@"isServerPack"] boolValue] && ![file[@"isEarlyAccessContent"] boolValue] && CFString(file[@"downloadUrl"]).length;
+    // An empty downloadUrl means the author turned off third-party distribution, not that
+    // the file is gone: the CDN path is derivable from the id and the file name, so keep it
+    // downloadable and let the installer walk the candidate hosts.
+    NSString *downloadURL = CFString(file[@"downloadUrl"]);
+    NSMutableArray<NSString *> *urls = [NSMutableArray new];
+    if (downloadURL.length) [urls addObject:CFMirrorDownloadURL(downloadURL)];
+    for (NSString *candidate in CFCDNURLs(file[@"id"], CFString(file[@"fileName"]))) {
+        if (![urls containsObject:candidate]) [urls addObject:candidate];
+    }
+    NSDictionary *download = @{@"filename": CFString(file[@"fileName"]), @"url": (urls.firstObject ?: @""), @"urls": urls, @"size": [file[@"fileLength"] isKindOfClass:NSNumber.class] ? file[@"fileLength"] : @0, @"hashes": @{@"sha1": sha1}, @"primary": @YES};
+    // isEarlyAccessContent is null for ordinary files on the mirror, which is what crashed
+    // the versions screen: [NSNull boolValue] is an unrecognized selector.
+    BOOL available = CFBool(file[@"isAvailable"]) && !CFBool(file[@"isServerPack"]) && !CFBool(file[@"isEarlyAccessContent"]) && urls.count > 0;
     NSMutableArray *dependencies = [NSMutableArray new];
     for (id dep in [file[@"dependencies"] isKindOfClass:NSArray.class] ? file[@"dependencies"] : @[]) {
         if (![dep isKindOfClass:NSDictionary.class]) continue;
@@ -193,7 +249,7 @@ static NSNumber *CFLoader(NSDictionary *filters) {
         if (!files) return nil;
         for (id file in files) { NSDictionary *version = [self.class versionFromFile:file]; if (version) [versions addObject:version]; }
         NSDictionary *pagination = [response[@"pagination"] isKindOfClass:NSDictionary.class] ? response[@"pagination"] : @{};
-        if (!files.count || offset + files.count >= [pagination[@"totalCount"] unsignedIntegerValue]) break;
+        if (!files.count || offset + files.count >= CFUnsigned(pagination[@"totalCount"])) break;
     }
     return [[ModrinthSearchFilters versions:versions matchingFilters:filters] sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"date_published" ascending:NO]]];
 }

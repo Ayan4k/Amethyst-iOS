@@ -20,6 +20,7 @@
 #import "SurfaceViewController.h"
 #import "sdl3_hook.h"
 #import "TrackedTextField.h"
+#import "VirtualMouseCursor.h"
 #import "UIKit+hook.h"
 #import "ios_uikit_bridge.h"
 #import "ctxbridges/vk_bridge.h"
@@ -193,11 +194,13 @@ static __weak SurfaceViewController *touchOwner;
 
     // Virtual mouse
     virtualMouseEnabled = getPrefBool(@"control.virtmouse_enable");
-    virtualMouseFrame = CGRectMake(self.view.frame.size.width / 2, self.view.frame.size.height / 2, 18, 27);
+    CGSize cursorSize = [VirtualMouseCursor currentCursorSize];
+    virtualMouseFrame = CGRectMake(self.view.frame.size.width / 2, self.view.frame.size.height / 2, cursorSize.width, cursorSize.height);
     self.mousePointerView = [[UIImageView alloc] initWithFrame:virtualMouseFrame];
     self.mousePointerView.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleRightMargin |UIViewAutoresizingFlexibleBottomMargin;
     self.mousePointerView.hidden = !virtualMouseEnabled;
-    self.mousePointerView.image = [UIImage imageNamed:@"MousePointer"];
+    [VirtualMouseCursor applyCurrentCursorToImageView:self.mousePointerView];
+    NSLog(@"[Amethyst] Virtual mouse cursor: shape=%@ color=%@ size=%.0fx%.0f", [VirtualMouseCursor currentShape], [VirtualMouseCursor currentColorName], cursorSize.width, cursorSize.height);
     self.mousePointerView.userInteractionEnabled = NO;
     [self.touchView addSubview:self.mousePointerView];
 
@@ -340,10 +343,11 @@ static __weak SurfaceViewController *touchOwner;
     virtualMouseEnabled = getPrefBool(@"control.virtmouse_enable");
     self.mousePointerView.hidden = directTouch || isGrabbing || !virtualMouseEnabled;
 
-    // Update virtual mouse scale
-    CGFloat mouseScale = getPrefFloat(@"control.mouse_scale") / 100.0;
-    virtualMouseFrame = CGRectMake(self.view.frame.size.width / 2, self.view.frame.size.height / 2, 18.0 * mouseScale, 27 * mouseScale);
+    // Update virtual mouse appearance (shape, color, custom image, scale)
+    CGSize cursorSize = [VirtualMouseCursor currentCursorSize];
+    virtualMouseFrame = CGRectMake(self.view.frame.size.width / 2, self.view.frame.size.height / 2, cursorSize.width, cursorSize.height);
     self.mousePointerView.frame = virtualMouseFrame;
+    [VirtualMouseCursor applyCurrentCursorToImageView:self.mousePointerView];
 
     self.shouldHideControlsFromRecording = getPrefFloat(@"control.recording_hide");
     [self.ctrlView hideViewFromCapture:self.shouldHideControlsFromRecording];
@@ -583,7 +587,7 @@ static __weak SurfaceViewController *touchOwner;
         [self updateSavedResolution];
         [GyroInput updateOrientation];
     } completion:^(id<UIViewControllerTransitionCoordinatorContext>  _Nonnull context) {
-        virtualMouseFrame = self.mousePointerView.frame;
+        virtualMouseFrame = CGRectMake(self.mousePointerView.center.x - self.mousePointerView.bounds.size.width / 2, self.mousePointerView.center.y - self.mousePointerView.bounds.size.height / 2, self.mousePointerView.bounds.size.width, self.mousePointerView.bounds.size.height);
     }];
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
 }

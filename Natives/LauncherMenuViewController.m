@@ -8,6 +8,7 @@
 #import "LauncherNewsViewController.h"
 #import "LauncherPreferences.h"
 #import "LauncherPreferencesViewController.h"
+#import "LauncherSetupViewController.h"
 #import "LauncherProfilesViewController.h"
 #import "installer/ModrinthModsViewController.h"
 #import "PLProfiles.h"
@@ -22,10 +23,11 @@
 
 @implementation LauncherMenuCustomItem
 
-+ (LauncherMenuCustomItem *)title:(NSString *)title imageName:(NSString *)imageName action:(id)action {
++ (LauncherMenuCustomItem *)title:(NSString *)title imageName:(NSString *)imageName imageColor:(UIColor *)imageColor action:(id)action {
     LauncherMenuCustomItem *item = [[LauncherMenuCustomItem alloc] init];
     item.title = title;
     item.imageName = imageName;
+    item.imageColor = imageColor;
     item.action = action;
     return item;
 }
@@ -34,7 +36,20 @@
     id vc = [class new];
     LauncherMenuCustomItem *item = [[LauncherMenuCustomItem alloc] init];
     item.title = [vc title];
-    item.imageName = [vc imageName];
+    // Sidebar icons: one clear SF Symbol per destination, each with its own
+    // color; size and style are unified where the cells are drawn.
+    NSDictionary *icons = @{
+        NSStringFromClass(LauncherSetupViewController.class): @[@"wrench.and.screwdriver", UIColor.systemOrangeColor],
+        NSStringFromClass(LauncherNewsViewController.class): @[@"newspaper", UIColor.systemRedColor],
+        NSStringFromClass(LauncherProfilesViewController.class): @[@"person.crop.rectangle.stack", UIColor.systemBlueColor],
+        NSStringFromClass(LauncherPreferencesViewController.class): @[@"gearshape", UIColor.systemGrayColor],
+        NSStringFromClass(ModrinthModsViewController.class): @[@"puzzlepiece.extension", UIColor.systemPurpleColor],
+        NSStringFromClass(LauncherResourcePacksViewController.class): @[@"paintpalette", UIColor.systemPinkColor],
+        NSStringFromClass(LauncherShaderPacksViewController.class): @[@"sun.max", UIColor.systemYellowColor],
+    };
+    NSArray *icon = icons[NSStringFromClass(class)];
+    item.imageName = icon[0] ?: [vc imageName];
+    item.imageColor = icon[1];
     // View controllers are put into an array to keep its state
     item.vcArray = @[vc];
     return item;
@@ -63,6 +78,7 @@
     [titleView sizeToFit];
     
     self.options = @[
+        [LauncherMenuCustomItem vcClass:LauncherSetupViewController.class],
         [LauncherMenuCustomItem vcClass:LauncherNewsViewController.class],
         [LauncherMenuCustomItem vcClass:LauncherProfilesViewController.class],
         [LauncherMenuCustomItem vcClass:LauncherPreferencesViewController.class],
@@ -73,21 +89,21 @@
     if (realUIIdiom != UIUserInterfaceIdiomTV) {
         [self.options addObject:(id)[LauncherMenuCustomItem
                                      title:localize(@"launcher.menu.custom_controls", nil)
-                                     imageName:@"MenuCustomControls" action:^{
+                                     imageName:@"gamecontroller" imageColor:[UIColor colorWithRed:0.19 green:0.69 blue:0.78 alpha:1] action:^{
             [contentNavigationController performSelector:@selector(enterCustomControls)];
         }]];
     }
     [self.options addObject:
      (id)[LauncherMenuCustomItem
           title:localize(@"launcher.menu.execute_jar", nil)
-          imageName:@"MenuInstallJar" action:^{
+          imageName:@"terminal" imageColor:[UIColor colorWithRed:0.35 green:0.34 blue:0.84 alpha:1] action:^{
         [contentNavigationController performSelector:@selector(enterModInstaller)];
     }]];
     
     [self.options addObject:
      (id)[LauncherMenuCustomItem
           title:localize(@"login.menu.sendlogs", nil)
-          imageName:@"square.and.arrow.up" action:^{
+          imageName:@"paperplane" imageColor:[UIColor colorWithRed:0.20 green:0.68 blue:0.90 alpha:1] action:^{
         NSString *latestlogPath = [NSString stringWithFormat:@"file://%s/latestlog.old.txt", getenv("AME_HOME")];
         NSLog(@"Path is %@", latestlogPath);
         UIActivityViewController *activityVC;
@@ -113,7 +129,7 @@
     if([date isEqualToString:@"06-29"] || [date isEqualToString:@"06-30"] || [date isEqualToString:@"07-01"]) {
         [self.options addObject:(id)[LauncherMenuCustomItem
                                      title:@"Technoblade never dies!"
-                                     imageName:@"" action:^{
+                                     imageName:@"" imageColor:nil action:^{
             openLink(self, [NSURL URLWithString:@"https://youtu.be/DPMluEVUqS0"]);
         }]];
     }
@@ -135,10 +151,11 @@
     
     [self updateAccountInfo];
     
-    NSIndexPath *indexPath = [NSIndexPath indexPathForRow:1 inSection:0];
+    // Setup is first in the sidebar; Profiles (the initial screen) moved to row 2.
+    NSIndexPath *indexPath = [NSIndexPath indexPathForRow:2 inSection:0];
     [self.tableView selectRowAtIndexPath:indexPath animated:YES scrollPosition:UITableViewScrollPositionNone];
     [self tableView:self.tableView didSelectRowAtIndexPath:indexPath];
-    self.lastSelectedIndex = 1;
+    self.lastSelectedIndex = 2;
     
     if (getEntitlementValue(@"get-task-allow")) {
         [self displayProgress:localize(@"login.jit.checking", nil)];
@@ -147,6 +164,8 @@
             [self displayProgress:nil];
         } else if (@available(iOS 17.0, *)) {
             // enabling JIT for 17.0+ is done when we actually launch the game
+            [self displayProgress:localize(@"login.jit.on_launch", nil)];
+            [self displayProgress:nil];
         } else {
             [self enableJITWithAltKit];
         }
@@ -162,6 +181,83 @@
         [alert addAction:okAction];
         [self presentViewController:alert animated:YES completion:nil];
     }
+
+    // update check on app open, delayed so the first screen settles first
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self checkForAmethystUpdate];
+    });
+}
+
+// The Amethyst release this build belongs to. Bump this in the same commit
+// that prepares a new release, or that release will announce itself as an
+// update to its own users. CFBundleShortVersionString is the upstream 1.2.0
+// versioning and does not match the release tags, so it cannot be used here.
+#define AMETHYST_CURRENT_RELEASE @"4.0"
+
+static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
+    NSArray<NSString *> *aParts = [a componentsSeparatedByString:@"."];
+    NSArray<NSString *> *bParts = [b componentsSeparatedByString:@"."];
+    NSUInteger count = MAX(aParts.count, bParts.count);
+    for (NSUInteger i = 0; i < count; i++) {
+        int aValue = i < aParts.count ? aParts[i].intValue : 0;
+        int bValue = i < bParts.count ? bParts[i].intValue : 0;
+        if (aValue != bValue) return aValue < bValue ? NSOrderedAscending : NSOrderedDescending;
+    }
+    return NSOrderedSame;
+}
+
+// Asks GitHub for the latest Amethyst release once per app open and offers it
+// when it is newer than this build. Silent on any failure (no network, bad
+// JSON, rate limit): an update check must never block or nag. The same new
+// version is announced at most once a day.
+- (void)checkForAmethystUpdate {
+    NSURL *url = [NSURL URLWithString:@"https://api.github.com/repos/Ayan4k/Amethyst-iOS/releases/latest"];
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
+                                                           cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                       timeoutInterval:15];
+    [request setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
+    [[NSURLSession.sharedSession dataTaskWithRequest:request
+                                   completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        if (error || !data) {
+            NSLog(@"[UpdateCheck] check failed silently: %@", error.localizedDescription);
+            return;
+        }
+        NSDictionary *release = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if (![release isKindOfClass:NSDictionary.class]) return;
+        NSString *tag = release[@"tag_name"];
+        NSString *page = release[@"html_url"];
+        if (![tag isKindOfClass:NSString.class] || tag.length == 0) return;
+        NSString *latest = [tag hasPrefix:@"v"] ? [tag substringFromIndex:1] : tag;
+        NSLog(@"[UpdateCheck] current %@, latest %@", AMETHYST_CURRENT_RELEASE, latest);
+        if (AMCompareReleaseVersions(latest, AMETHYST_CURRENT_RELEASE) != NSOrderedDescending) return;
+
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        NSString *lastTag = [defaults stringForKey:@"amethyst.updateCheck.lastTag"];
+        NSDate *lastDate = [defaults objectForKey:@"amethyst.updateCheck.lastDate"];
+        if ([lastTag isEqualToString:latest] && lastDate &&
+            [NSDate.date timeIntervalSinceDate:lastDate] < 24 * 60 * 60) {
+            NSLog(@"[UpdateCheck] %@ already announced today, staying quiet", latest);
+            return;
+        }
+        [defaults setObject:latest forKey:@"amethyst.updateCheck.lastTag"];
+        [defaults setObject:NSDate.date forKey:@"amethyst.updateCheck.lastDate"];
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIViewController *top = self;
+            while (top.presentedViewController) top = top.presentedViewController;
+            if (!top.view.window) return;
+            NSString *message = [NSString stringWithFormat:@"Amethyst %@ is available. You are on %@.", latest, AMETHYST_CURRENT_RELEASE];
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Update available"
+                                                                             message:message
+                                                                      preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"Download" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                NSURL *pageURL = [NSURL URLWithString:page ?: @"https://github.com/Ayan4k/Amethyst-iOS/releases"];
+                if (pageURL) [UIApplication.sharedApplication openURL:pageURL options:@{} completionHandler:nil];
+            }]];
+            [alert addAction:[UIAlertAction actionWithTitle:@"Later" style:UIAlertActionStyleCancel handler:nil]];
+            [top presentViewController:alert animated:YES completion:nil];
+        });
+    }] resume];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -206,23 +302,36 @@
 
     cell.textLabel.text = [self.options[indexPath.row] title];
     
-    UIImage *origImage = [UIImage systemImageNamed:[self.options[indexPath.row]
-        performSelector:@selector(imageName)]];
+    LauncherMenuCustomItem *item = self.options[indexPath.row];
+    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightSemibold scale:UIImageSymbolScaleMedium];
+    UIImage *origImage = [UIImage systemImageNamed:item.imageName withConfiguration:config];
+    if (!origImage) {
+        NSDictionary *fallbacks = @{
+            @"puzzlepiece.extension": @"puzzlepiece",
+            @"person.crop.rectangle.stack": @"person.crop.rectangle",
+            @"paintpalette": @"photo.on.rectangle.angled",
+            @"newspaper": @"doc.text",
+            @"gearshape": @"gear",
+            @"wrench.and.screwdriver": @"wrench",
+            @"paperplane": @"square.and.arrow.up",
+        };
+        NSString *fallback = fallbacks[item.imageName];
+        if (fallback) origImage = [UIImage systemImageNamed:fallback withConfiguration:config];
+    }
+    cell.imageView.tintColor = item.imageColor;
+    cell.imageView.contentMode = UIViewContentModeCenter;
     if (origImage) {
+        // One canvas and glyph size for every sidebar icon; only the symbol
+        // and its color differ per destination.
         UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(40, 40)];
         UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext*_Nonnull myContext) {
-            CGFloat scaleFactor = 40/origImage.size.height;
-            [origImage drawInRect:CGRectMake(20 - origImage.size.width*scaleFactor/2, 0, origImage.size.width*scaleFactor, 40)];
+            [origImage drawInRect:CGRectMake((40 - origImage.size.width) / 2, (40 - origImage.size.height) / 2, origImage.size.width, origImage.size.height)];
         }];
         cell.imageView.image = [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-    }
-    
-    if (cell.imageView.image == nil) {
+    } else {
         cell.imageView.layer.magnificationFilter = kCAFilterNearest;
         cell.imageView.layer.minificationFilter = kCAFilterNearest;
-        cell.imageView.image = [UIImage imageNamed:[self.options[indexPath.row]
-            performSelector:@selector(imageName)]];
-        cell.imageView.image = [cell.imageView.image _imageWithSize:CGSizeMake(40, 40)];
+        cell.imageView.image = [[UIImage imageNamed:item.imageName] _imageWithSize:CGSizeMake(40, 40)];
     }
     return cell;
 }

@@ -109,6 +109,7 @@ add_executable(AngelAuraAmethyst
   KosmicKrispConfig.m
   sdl3_hook.m
   sdl3_gl_layer.m
+  jit/BuiltinJIT.m
   external/fishhook/fishhook.c
   UIKit+hook.m
 
@@ -168,6 +169,10 @@ add_executable(AngelAuraAmethyst
   LauncherPrefContCfgViewController.m
   LauncherPrefGameDirViewController.m
   LauncherPrefManageJREViewController.m
+  LauncherPrefMouseCursorViewController.m
+  LauncherPrefJITViewController.m
+  LauncherPrefMemoryLimitViewController.m
+  LauncherSetupViewController.m
   LauncherProfileEditorViewController.m
   LauncherProfilesViewController.m
   LauncherSplitViewController.m
@@ -189,6 +194,7 @@ add_executable(AngelAuraAmethyst
   SurfaceViewController+LogView.m
   SurfaceViewController+Navigation.m
   TrackedTextField.m
+  VirtualMouseCursor.m
   egl_bridge.m
   ZinkConfig.m
   input_bridge_v3.m
@@ -204,6 +210,8 @@ target_link_libraries(AngelAuraAmethyst
   PUBLIC AFNetworking
   lzma
   "-F'${CMAKE_CURRENT_LIST_DIR}/build'"
+  "-F'${CMAKE_CURRENT_LIST_DIR}/build/sidesign'"
+  "-framework MemoryLimitBridge"
   "-F'${CMAKE_CURRENT_LIST_DIR}/resources/Frameworks'"
   "-framework AltKit"
   "-framework AuthenticationServices"
@@ -216,6 +224,7 @@ target_link_libraries(AngelAuraAmethyst
   "-framework GameController"
   "-framework IOKit"
   "-framework QuartzCore"
+  "-framework Security"
   "-framework UIKit"
   "-framework UniformTypeIdentifiers"
   "-framework UnzipKit"

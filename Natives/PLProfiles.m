@@ -5,9 +5,6 @@
 static PLProfiles* current;
 NSNotificationName const PLProfilesDidChangeNotification = @"PLProfilesDidChange";
 
-@interface PLProfiles()
-@end
-
 @implementation PLProfiles
 
 + (id)defaultProfiles {
@@ -30,11 +27,20 @@ NSNotificationName const PLProfilesDidChangeNotification = @"PLProfilesDidChange
 }
 
 + (void)updateCurrent {
+    // the launcher profiles file is the only source of profiles: the Forge and NeoForge
+    // installers write their own entry in their last step, the same way a Fabric install ends up
+    // with one, so reading it here is all that is needed. the adoption pass that used to run here
+    // only papered over the installer never starting (it crashed in launchJVM before the JVM ran).
     current = [[PLProfiles alloc] initWithCurrentInstance];
     [NSNotificationCenter.defaultCenter postNotificationName:PLProfilesDidChangeNotification object:current];
 }
 
 + (id)profile:(NSMutableDictionary *)profile resolveKey:(id)key {
+    // a profile value that is not a dictionary (a stray string in launcher_profiles.json) used to
+    // reach objectForKeyedSubscript on an NSString, so check the type before subscripting
+    if (![profile isKindOfClass:NSDictionary.class]) {
+        return nil;
+    }
     NSString *value = profile[key];
     if (value.length > 0) {
         //NSDebugLog(@"[PLProfiles] Applying %@: \"%@\"", key, value);
@@ -79,7 +85,11 @@ NSNotificationName const PLProfilesDidChangeNotification = @"PLProfilesDidChange
 }
 
 - (id)selectedProfile {
-    return self.profiles[self.selectedProfileName];
+    NSString *name = self.selectedProfileName;
+    if (name.length == 0) {
+        return nil;
+    }
+    return self.profiles[name];
 }
 
 - (NSString *)selectedProfileName {
