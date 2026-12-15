@@ -4,7 +4,8 @@
 # from branch source contains both the launcher changes and the zink
 # fix. Extracted verbatim from zink-mesa25-synthlog-test.yml (the
 # GitHub App cannot edit workflow files without workflows permission).
-# CI-only: requires a macOS 26+ arm64 host and fails loudly otherwise,
+# CI-only: requires a macOS 26+ host (arm64 or Intel; the Mesa build
+# cross-compiles to iOS arm64 either way) and fails loudly otherwise,
 # so a build can never silently package the stale in-repo libOSMesa.
 # Cached per runner.
 set -euo pipefail
@@ -17,8 +18,9 @@ if [[ -f "$cache" ]]; then
 fi
 macos_version="$(sw_vers -productVersion 2>/dev/null || true)"
 macos_major="${macos_version%%.*}"
-if [[ ! "$macos_major" =~ ^[0-9]+$ ]] || (( macos_major < 26 )) || [[ "$(uname -m)" != arm64 ]]; then
-  echo "[harmonise] ERROR: Mesa build needs a macOS 26+ arm64 runner (got macOS ${macos_version:-unknown} $(uname -m)); refusing to package the stale in-repo libOSMesa" >&2
+case "$(uname -m)" in arm64|x86_64) ;; *) host_arch_ok=0 ;; esac
+if [[ ! "$macos_major" =~ ^[0-9]+$ ]] || (( macos_major < 26 )) || [[ "${host_arch_ok:-1}" != 1 ]]; then
+  echo "[harmonise] ERROR: Mesa build needs a macOS 26+ arm64 or Intel runner (got macOS ${macos_version:-unknown} $(uname -m)); refusing to package the stale in-repo libOSMesa" >&2
   exit 1
 fi
 echo "[harmonise] building Mesa on macOS $macos_version $(uname -m)"
