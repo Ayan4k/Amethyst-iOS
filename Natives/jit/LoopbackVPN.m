@@ -247,7 +247,7 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
             _peerAddress = *source;
             _hasPeerAddress = YES;
             self->_lastPacketDate = NSDate.date;
-            if (![self reflectPacket:packet length:packetLength]) return;
+            if (![self reflectPacket:packet length:&packetLength]) return;
             size_t replyLength = 0;
             if (wg_responder_encrypt_packet(&_responder, packet, packetLength,
                     output, 2048, &replyLength) == WG_OK && replyLength > 0) {
@@ -266,27 +266,48 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
     }
 }
 
-// Swap source and destination so the packet is delivered back to this
-// device as if it came from 10.7.0.1. The IPv4 and TCP/UDP checksums cover
-// the same address words either way round, so they stay valid.
-- (BOOL)reflectPacket:(uint8_t *)packet length:(size_t)length {
+// Rewrite the packet so it is delivered back to this device as if it came
+// from 10.7.0.1, like SideStore/SideInstaller em_proxy. The IPv4 and
+// TCP/UDP checksums cover the same address words either way round, so they
+// stay valid.
+- (BOOL)reflectPacket:(uint8_t *)packet length:(size_t *)lengthPtr {
+    size_t length = *lengthPtr;
     if (length < 20 || (packet[0] >> 4) != 4) return NO;
     size_t headerLength = (packet[0] & 0x0F) * 4;
     if (headerLength < 20 || headerLength > length) return NO;
+    // WireGuard pads transport plaintext to a multiple of 16 bytes. The
+    // decrypted buffer therefore carries zero padding after the IP packet;
+    // trim to the IPv4 total length or the tunnel interface can drop the
+    // reflected packet for disagreeing with its own header.
+    size_t totalLength = ((size_t)packet[2] << 8) | packet[3];
+    if (totalLength < headerLength || totalLength > length) return NO;
     uint32_t source = 0, destination = 0;
     memcpy(&source, packet + 12, 4);
     memcpy(&destination, packet + 16, 4);
-    // Only the loopback pair is reflected: 10.7.0.10 -> 10.7.0.1 from
-    // WireGuard, and the device's own replies 10.7.0.10 -> 10.7.0.1 are the
-    // same direction inside the tunnel.
-    if (ntohl(source) != 0x0A07000A || ntohl(destination) != 0x0A070001) {
-        NSLog(@"[LoopbackVPN] dropping non-loopback packet %u.%u.%u.%u -> %u.%u.%u.%u",
-            packet[12], packet[13], packet[14], packet[15],
-            packet[16], packet[17], packet[18], packet[19]);
+    // Only traffic addressed to the loopback peer is reflected. The
+    // device's own replies are also 10.7.0.10 -> 10.7.0.1 inside the
+    // tunnel, so both directions take this same path.
+    if (ntohl(destination) != 0x0A070001) {
+        static NSDate *lastDropLogDate;
+        if (!lastDropLogDate || [NSDate.date timeIntervalSinceDate:lastDropLogDate] > 10) {
+            lastDropLogDate = NSDate.date;
+            NSLog(@"[LoopbackVPN] dropping non-loopback packet %u.%u.%u.%u -> %u.%u.%u.%u",
+                packet[12], packet[13], packet[14], packet[15],
+                packet[16], packet[17], packet[18], packet[19]);
+        }
         return NO;
     }
-    memcpy(packet + 12, &destination, 4);
-    memcpy(packet + 16, &source, 4);
+    static BOOL loggedFirstPacket;
+    if (!loggedFirstPacket) {
+        loggedFirstPacket = YES;
+        NSLog(@"[LoopbackVPN] reflecting data packets (proto %u, %zu bytes, padded to %zu)",
+            packet[9], totalLength, length);
+    }
+    uint32_t reflectedSource = htonl(0x0A070001);      // 10.7.0.1
+    uint32_t reflectedDestination = htonl(0x0A07000A); // 10.7.0.10
+    memcpy(packet + 12, &reflectedSource, 4);
+    memcpy(packet + 16, &reflectedDestination, 4);
+    *lengthPtr = totalLength;
     return YES;
 }
 
