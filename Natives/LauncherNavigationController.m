@@ -42,6 +42,17 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
 @implementation LauncherNavigationController
 
+// Width for the profile selector in the bottom toolbar. The old formula
+// (80% of the smaller screen dimension) left no room for the Play button
+// on narrow phones in portrait, so Play was squeezed off-screen and only
+// appeared in landscape. Cap the selector so Play always keeps its space;
+// on wide screens the old width is unchanged.
+- (CGFloat)profileSelectorWidth {
+    CGFloat preferred = MIN(self.view.frame.size.width, self.view.frame.size.height) * 0.8 - 40;
+    CGFloat available = self.view.frame.size.width - 120; // Play button + spacing/margins
+    return MAX(MIN(preferred, available), 160);
+}
+
 - (void)viewDidLoad
 {
     [super viewDidLoad];
@@ -53,7 +64,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     BOOL hasLiquidGlass = _UISolariumEnabled && _UISolariumEnabled();
     
     if(hasLiquidGlass) {
-        self.versionTextField = [[PickTextField alloc] initWithFrame:CGRectMake(0, 0, MIN(self.view.frame.size.width,self.view.frame.size.height)*0.8 - 40, 36)];
+        self.versionTextField = [[PickTextField alloc] initWithFrame:CGRectMake(0, 0, [self profileSelectorWidth], 36)];
         self.progressViewMain = [[UIProgressView alloc] initWithFrame:CGRectMake(20, -5, self.versionTextField.frame.size.width-40, 0)];
     } else {
         self.versionTextField = [[PickTextField alloc] initWithFrame:CGRectMake(4, 4, self.toolbar.frame.size.width * 0.8 - 8, self.toolbar.frame.size.height - 8)];
@@ -86,7 +97,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
                                                                   style:UIBarButtonItemStylePlain
                                                                  target:self
                                                                  action:@selector(performInstallOrShowDetails:)];
-        self.buttonInstallItem.enabled = NO;
+        self.buttonInstallItem.enabled = YES;
         dispatch_async(dispatch_get_main_queue(), ^{
             self.buttonInstallItem.buttonGlassView.backgroundColor = [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:0.5];
         });
@@ -105,7 +116,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         self.buttonInstall.layer.cornerRadius = 5;
         self.buttonInstall.frame = CGRectMake(self.toolbar.frame.size.width * 0.8, 4, self.toolbar.frame.size.width * 0.2, self.toolbar.frame.size.height - 8);
         self.buttonInstall.tintColor = UIColor.whiteColor;
-        self.buttonInstall.enabled = NO;
+        self.buttonInstall.enabled = YES;
         [self.buttonInstall addTarget:self action:@selector(performInstallOrShowDetails:) forControlEvents:UIControlEventPrimaryActionTriggered];
         [targetToolbar addSubview:self.progressViewMain];
         [targetToolbar addSubview:self.versionTextField];
@@ -143,6 +154,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
                 [self setInteractionEnabled:YES forDownloading:NO];
             } else if (!success) {
                 showDialog(localize(@"Error", nil), status);
+                [self setInteractionEnabled:YES forDownloading:NO];
             }
         };
         [BaseAuthenticator.current refreshTokenWithCallback:callback];
@@ -182,7 +194,9 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 }
 
 - (void)fetchRemoteVersionList {
-    [(id)(self.buttonInstall ?: self.buttonInstallItem) setEnabled:NO];
+    // Play stays enabled while the version list loads: local versions can
+    // launch without it, and a disabled Play button is nearly invisible
+    // in the Liquid Glass toolbar if this request hangs.
     remoteVersionList = @[
         @{@"id": @"latest-release", @"type": @"release"},
         @{@"id": @"latest-snapshot", @"type": @"snapshot"}
@@ -622,7 +636,9 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         }
         // resize textFieldContainer to fit, need dispatch queue or it freezes for some reason...
         dispatch_async(dispatch_get_main_queue(), ^{
-            self.versionTextField.superview.frame = CGRectMake(0, 0, MIN(self.view.frame.size.width,self.view.frame.size.height)*0.8 - 40, 36);
+            CGFloat selectorWidth = [self profileSelectorWidth];
+            self.versionTextField.superview.frame = CGRectMake(0, 0, selectorWidth, 36);
+            self.versionTextField.frame = CGRectMake(0, 0, selectorWidth, 36);
         });
     }
 }
