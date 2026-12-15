@@ -645,6 +645,32 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     }
 
     init_loadCustomJvmFlags(&margc, (const char **)margv);
+    // Fabric 0.20.1 filters disabled IDs before discovering nested mods.
+    // Preserve the effective user list and leave the instance files untouched.
+    if ([launchTarget isKindOfClass:NSDictionary.class] &&
+        ([launchTarget[@"id"] isEqual:@"26.4"] || [launchTarget[@"inheritsFrom"] isEqual:@"26.4"])) {
+        if ([getPrefObject(@"control.touch_input_mode") isEqual:@"original"]) {
+            NSString *prefix = @"-Dfabric.debug.disableModIds=";
+            NSString *ids = @"";
+            for (int i = margc; i > 0; --i) {
+                if (strncmp(margv[i], prefix.UTF8String, prefix.length) == 0) {
+                    ids = @(margv[i] + prefix.length);
+                    break;
+                }
+            }
+            if (![[ids componentsSeparatedByString:@","] containsObject:@"touchcontroller"]) {
+                NSString *option = [NSString stringWithFormat:@"%@%@%@touchcontroller",
+                                    prefix, ids, ids.length ? @"," : @""];
+                margv[++margc] = option.UTF8String;
+            }
+            margv[++margc] = "-Dtouchcontroller.sdl3.modeListener.v1=";
+            margv[++margc] = "-Damethyst.sdl.directTouch=false";
+        } else {
+            margv[++margc] = "-Dtouchcontroller.sdl3.modeListener.v1=org.lwjgl.sdl.AmethystTouch$ModeListener";
+            // Keep the previous adapter JAR working during migration.
+            margv[++margc] = "-Damethyst.sdl.directTouch=true";
+        }
+    }
     NSLog(@"[Init] Found JLI lib");
 
     NSString *classpath;

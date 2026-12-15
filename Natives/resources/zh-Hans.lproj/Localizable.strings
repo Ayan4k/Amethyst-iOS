@@ -364,3 +364,13 @@
 "content.curseforge.remove_key" = "移除密钥";
 "preference.title.curseforge_api_key" = "CurseForge API 密钥（可选）";
 "preference.description.curseforge_api_key" = "可选。不填密钥时 CurseForge 通过公共镜像照常可用，只是可能较慢。如果你有自己的 CurseForge API 密钥，填在这里后请求会直接发往 CurseForge，速度快很多。密钥保存在设备钥匙串中。";
+
+"game.menu.touch_keyboard" = "切换屏幕键盘";
+"preference.title.touch_input_mode" = "触控输入模式";
+"preference.touch_input_mode.auto" = "自动";
+"preference.touch_input_mode.original" = "原版控制";
+"preference.detail.touch_input_mode" = "适用于 Minecraft 26.4。自动模式仅在兼容的 TouchController 已启用时接管触控。原版控制会在下次启动 Fabric 时跳过此模组，保留文件和配置。";
+
+"preference.title.touch_shortcuts" = "TouchController 快捷键";
+"preference.detail.touch_shortcuts" = "从游戏右侧菜单编辑独立布局。默认的 F3+L 按钮可录制性能报告。";
+"game.menu.touch_shortcuts" = "TouchController 快捷键";

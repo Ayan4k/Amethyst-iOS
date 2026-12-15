@@ -11,6 +11,7 @@ typedef void (^SetDefaultCtrlBlock)(NSString *);
 
 @interface CustomControlsViewController : UIViewController
 
+@property(nonatomic) BOOL selectOnSave;
 @property(nonatomic) GetDefaultCtrlBlock getDefaultCtrl;
 @property(nonatomic) SetDefaultCtrlBlock setDefaultCtrl;
 

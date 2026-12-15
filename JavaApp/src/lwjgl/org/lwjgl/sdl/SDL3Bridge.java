@@ -178,6 +178,8 @@ final class SDL3Bridge {
     private static final int INPUT_CHAR = 3;
     private static final int INPUT_SCROLL = 4;
     private static final int INPUT_SCREEN = 5;
+    private static final int INPUT_TOUCH = 6;
+    private static final int INPUT_GUI_TOUCH = 7;
 
     private static final int ACTION_DOWN = 0;
     private static final int ACTION_UP = 1;
@@ -305,6 +307,15 @@ final class SDL3Bridge {
         }
         try {
             switch (kind) {
+                case INPUT_TOUCH:
+                    AmethystTouch.push(inputWindowId, a, b, f1, f2);
+                    break;
+                case INPUT_GUI_TOUCH:
+                    AmethystTouch.gui(a);
+                    if (a == 0) winSizeAt = 0;
+                    if (a != 3) onCursor(a == 2 ? ACTION_MOVE : ACTION_DOWN, true, f1, f2);
+                    if (a != 2) onButton(0, a == 0);
+                    break;
                 case INPUT_CURSOR:
                     onCursor(a, b != 0, f1, f2);
                     break;

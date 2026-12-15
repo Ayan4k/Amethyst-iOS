@@ -645,3 +645,13 @@
 "memory.enable.action" = "Enable Increased Memory Limit";
 "memory.enable.done" = "Done";
 "memory.enable.reinstall" = "Now reinstall or refresh Amethyst from SideStore/AltStore so the new provisioning profile is applied. Your data stays in place when you update the app. Then reopen this section and check that Increased Memory Limit shows Enabled.";
+
+"game.menu.touch_keyboard" = "Toggle keyboard";
+"preference.title.touch_input_mode" = "Touch input mode";
+"preference.touch_input_mode.auto" = "Automatic";
+"preference.touch_input_mode.original" = "Original controls";
+"preference.detail.touch_input_mode" = "On Minecraft 26.4, Automatic uses a compatible TouchController when enabled. Original controls skips TouchController on the next Fabric launch without removing the mod.";
+
+"preference.title.touch_shortcuts" = "TouchController shortcuts";
+"preference.detail.touch_shortcuts" = "Edit the separate layout in the in-game side menu. The default F3+L button records a performance profile.";
+"game.menu.touch_shortcuts" = "TouchController shortcuts";

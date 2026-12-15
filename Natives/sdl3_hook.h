@@ -16,6 +16,8 @@ enum {
     AM_SDL_INPUT_KEY    = 2, // a=GLFW key, b=scancode, c=action, d=GLFW mods
     AM_SDL_INPUT_CHAR   = 3, // a=codepoint
     AM_SDL_INPUT_SCROLL = 4, // f1/f2 = x/y offset
+    AM_SDL_INPUT_GUI_TOUCH = 7, // single-pointer SDL menu input
+    AM_SDL_INPUT_TOUCH  = 6, // phase, contact ID, normalized x/y
     AM_SDL_INPUT_SCREEN = 5  // a/b = amethyst's render size in pixels (already resolution-scaled)
 };
 bool AmethystSDL3InputActive(void);

@@ -23,8 +23,12 @@ CGPoint lastVirtualMousePoint;
 
 - (instancetype)initWithMetadata:(NSDictionary *)metadata;
 - (void)sendTouchPoint:(CGPoint)location withEvent:(int)event;
+- (void)keyboardGesture:(UIGestureRecognizer *)gesture;
 - (void)updateSavedResolution;
 - (void)updateGrabState;
+- (BOOL)usesTouchShortcuts;
+- (NSString *)currentControlFile;
+- (void)releaseControlButtons;
 
 + (GameSurfaceView *)surface;
 + (BOOL)isRunning;
