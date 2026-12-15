@@ -194,9 +194,13 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
             // The responder only ever talks to the WireGuard app on this
             // device; anything else is not our peer.
             if (source.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) continue;
+            // Blocks cannot capture C arrays; alias them through pointers.
+            // dispatch_sync blocks until done, so the buffers stay alive.
+            uint8_t *inputPtr = input, *outputPtr = output, *packetPtr = packet;
+            struct sockaddr_in *sourcePtr = &source;
             dispatch_sync(self.queue, ^{
-                [self handleDatagram:input length:(size_t)received from:&source
-                              output:output packet:packet];
+                [self handleDatagram:inputPtr length:(size_t)received from:sourcePtr
+                              output:outputPtr packet:packetPtr];
             });
         }
     }
