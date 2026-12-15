@@ -61,6 +61,14 @@
 @property(nonatomic) NSMutableArray<LauncherMenuCustomItem*> *options;
 @property(nonatomic) UILabel *statusLabel;
 @property(nonatomic) int lastSelectedIndex;
+// Update status icon in the top bar: 0 checking, 1 up to date,
+// 2 update available, 3 check failed/unknown.
+@property(nonatomic) UIBarButtonItem *updateBtnItem;
+@property(nonatomic) NSInteger updateState;
+@property(nonatomic) NSString *availableUpdateVersion;
+@property(nonatomic) NSString *availableUpdatePage;
+- (UIBarButtonItem *)drawUpdateButton;
+- (void)refreshUpdateButton;
 @end
 
 @implementation LauncherMenuViewController
@@ -146,8 +154,10 @@
     ];
     self.toolbarItems[1].tintColor = UIColor.labelColor;
     
-    // Setup the account button
+    // Setup the account button and the update status icon next to it
     self.accountBtnItem = [self drawAccountButton];
+    self.updateBtnItem = [self drawUpdateButton];
+    self.navigationItem.rightBarButtonItem = self.updateBtnItem;
     
     [self updateAccountInfo];
     
@@ -206,11 +216,79 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
     return NSOrderedSame;
 }
 
+- (UIBarButtonItem *)drawUpdateButton {
+    if (!self.updateBtnItem) {
+        self.updateBtnItem = [[UIBarButtonItem alloc] initWithImage:nil
+                                                              style:UIBarButtonItemStylePlain
+                                                             target:self
+                                                             action:@selector(updateButtonTapped:)];
+        [self refreshUpdateButton];
+    }
+    return self.updateBtnItem;
+}
+
+- (void)refreshUpdateButton {
+    NSString *symbol;
+    UIColor *color;
+    NSString *label;
+    switch (self.updateState) {
+        case 1:
+            symbol = @"checkmark.circle.fill";
+            color = UIColor.systemGreenColor;
+            label = [NSString stringWithFormat:@"Amethyst %@ is the latest version", AMETHYST_CURRENT_RELEASE];
+            break;
+        case 2:
+            symbol = @"arrow.down.circle.fill";
+            color = UIColor.systemOrangeColor;
+            label = [NSString stringWithFormat:@"Amethyst %@ available, tap to download", self.availableUpdateVersion ?: @""];
+            break;
+        case 3:
+            symbol = @"arrow.triangle.2.circlepath";
+            color = UIColor.secondaryLabelColor;
+            label = @"Update check failed, tap to retry";
+            break;
+        default:
+            symbol = @"arrow.triangle.2.circlepath";
+            color = UIColor.secondaryLabelColor;
+            label = @"Checking for updates";
+            break;
+    }
+    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightSemibold];
+    UIImage *image = [UIImage systemImageNamed:symbol withConfiguration:config];
+    if (!image) image = [UIImage systemImageNamed:@"arrow.down.circle" withConfiguration:config];
+    self.updateBtnItem.image = image;
+    self.updateBtnItem.tintColor = color;
+    self.updateBtnItem.accessibilityLabel = label;
+}
+
+- (void)updateButtonTapped:(id)sender {
+    if (self.updateState == 2) {
+        NSURL *pageURL = [NSURL URLWithString:self.availableUpdatePage ?: @"https://github.com/Ayan4k/Amethyst-iOS/releases"];
+        if (pageURL) [UIApplication.sharedApplication openURL:pageURL options:@{} completionHandler:nil];
+        return;
+    }
+    if (self.updateState == 1) {
+        UIViewController *top = self;
+        while (top.presentedViewController) top = top.presentedViewController;
+        NSString *message = [NSString stringWithFormat:@"Amethyst %@ is the latest version.", AMETHYST_CURRENT_RELEASE];
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"You're up to date"
+                                                                         message:message
+                                                                  preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [top presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    // Checking or failed: run the check again.
+    [self checkForAmethystUpdate];
+}
+
 // Asks GitHub for the latest Amethyst release once per app open and offers it
 // when it is newer than this build. Silent on any failure (no network, bad
 // JSON, rate limit): an update check must never block or nag. The same new
 // version is announced at most once a day.
 - (void)checkForAmethystUpdate {
+    self.updateState = 0;
+    [self refreshUpdateButton];
     NSURL *url = [NSURL URLWithString:@"https://api.github.com/repos/Ayan4k/Amethyst-iOS/releases/latest"];
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
                                                            cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
@@ -220,16 +298,46 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
                                    completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         if (error || !data) {
             NSLog(@"[UpdateCheck] check failed silently: %@", error.localizedDescription);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.updateState = 3;
+                [self refreshUpdateButton];
+            });
             return;
         }
         NSDictionary *release = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-        if (![release isKindOfClass:NSDictionary.class]) return;
+        if (![release isKindOfClass:NSDictionary.class]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.updateState = 3;
+                [self refreshUpdateButton];
+            });
+            return;
+        }
         NSString *tag = release[@"tag_name"];
         NSString *page = release[@"html_url"];
-        if (![tag isKindOfClass:NSString.class] || tag.length == 0) return;
+        if (![tag isKindOfClass:NSString.class] || tag.length == 0) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.updateState = 3;
+                [self refreshUpdateButton];
+            });
+            return;
+        }
         NSString *latest = [tag hasPrefix:@"v"] ? [tag substringFromIndex:1] : tag;
         NSLog(@"[UpdateCheck] current %@, latest %@", AMETHYST_CURRENT_RELEASE, latest);
-        if (AMCompareReleaseVersions(latest, AMETHYST_CURRENT_RELEASE) != NSOrderedDescending) return;
+        if (AMCompareReleaseVersions(latest, AMETHYST_CURRENT_RELEASE) != NSOrderedDescending) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.updateState = 1;
+                [self refreshUpdateButton];
+            });
+            return;
+        }
+
+        // Light up the top-bar icon even when today's alert was already shown.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.updateState = 2;
+            self.availableUpdateVersion = latest;
+            self.availableUpdatePage = page;
+            [self refreshUpdateButton];
+        });
 
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
         NSString *lastTag = [defaults stringForKey:@"amethyst.updateCheck.lastTag"];
@@ -351,7 +459,7 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
             [contentNavigationController setViewControllers:selected.vcArray animated:NO];
             self.lastSelectedIndex = indexPath.row;
         }
-        selected.vcArray[0].navigationItem.rightBarButtonItem = self.accountBtnItem;
+        selected.vcArray[0].navigationItem.rightBarButtonItems = @[self.accountBtnItem, self.updateBtnItem];
         selected.vcArray[0].navigationItem.leftBarButtonItem = self.splitViewController.displayModeButtonItem;
         selected.vcArray[0].navigationItem.leftItemsSupplementBackButton = true;
     }
