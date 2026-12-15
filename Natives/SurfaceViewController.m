@@ -17,6 +17,7 @@
 #import "MinecraftResourceUtils.h"
 #import "PLProfiles.h"
 #import "SurfaceViewController.h"
+#import "GameRefreshRate.h"
 #import "sdl3_hook.h"
 #import "TrackedTextField.h"
 #import "VirtualMouseCursor.h"
@@ -40,6 +41,9 @@ static GameSurfaceView* pojavWindow;
 }
 
 @property(nonatomic) NSDictionary* metadata;
+@property(nonatomic) CADisplayLink *gameDisplayLink;
+@property(nonatomic) BOOL gameViewVisible;
+@property(nonatomic) BOOL gameAppActive;
 
 @property(nonatomic) TrackedTextField *inputTextField;
 @property(nonatomic) NSMutableArray* swipeableButtons;
@@ -93,20 +97,21 @@ static GameSurfaceView* pojavWindow;
         [self setNeedsUpdateOfHomeIndicatorAutoHidden];
     }
 
-    // Perform Gamepad joystick ticking, while also controlling frame rate?
     id tickInput = ^{
         [GyroInput tick];
         [ControllerInput tick];
     };
-    CADisplayLink *displayLink = [CADisplayLink displayLinkWithTarget:tickInput selector:@selector(invoke)];
-    if (@available(iOS 15.0, tvOS 15.0, *)) {
-        if(getPrefBool(@"video.max_framerate")) {
-            displayLink.preferredFrameRateRange = CAFrameRateRangeMake(30, 120, 120);
-        } else {
-            displayLink.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60);
-        }
+    self.gameDisplayLink = [CADisplayLink displayLinkWithTarget:tickInput selector:@selector(invoke)];
+    self.gameDisplayLink.paused = YES;
+    self.gameAppActive = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+    [self.gameDisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    for (NSNotificationName name in @[
+        UIApplicationWillResignActiveNotification, UIApplicationDidBecomeActiveNotification,
+        NSProcessInfoPowerStateDidChangeNotification, NSProcessInfoThermalStateDidChangeNotification
+    ]) {
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(gameDisplayEnvironmentChanged:)
+            name:name object:nil];
     }
-    [displayLink addToRunLoop:NSRunLoop.currentRunLoop forMode:NSRunLoopCommonModes];
 
     CGFloat screenScale = UIScreen.mainScreen.scale;
 
@@ -279,7 +284,45 @@ static GameSurfaceView* pojavWindow;
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    self.gameViewVisible = YES;
+    [self gameDisplayEnvironmentChanged:nil];
     [self setNeedsUpdateOfPrefersPointerLocked];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    self.gameViewVisible = NO;
+    [self gameDisplayEnvironmentChanged:nil];
+    [super viewWillDisappear:animated];
+}
+
+- (void)gameDisplayEnvironmentChanged:(NSNotification *)notification {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self gameDisplayEnvironmentChanged:notification]; });
+        return;
+    }
+    if ([notification.name isEqualToString:UIApplicationWillResignActiveNotification]) self.gameAppActive = NO;
+    if ([notification.name isEqualToString:UIApplicationDidBecomeActiveNotification]) self.gameAppActive = YES;
+    UIScreen *screen = self.surfaceView.window.screen ?: self.viewIfLoaded.window.screen;
+    CADisplayLink *link = self.gameDisplayLink;
+    if (!link) return;
+    link.paused = !self.gameViewVisible || !self.gameAppActive || !screen;
+    if (link.paused) return;
+
+    NSProcessInfo *info = NSProcessInfo.processInfo;
+    int setting = getPrefBool(@"video.max_framerate") ? AMGameRefresh120 : AMGameRefresh60;
+    int target = AMGameRefreshRate(setting, (int)screen.maximumFramesPerSecond,
+        info.lowPowerModeEnabled, (int)info.thermalState);
+    if (@available(iOS 15.0, tvOS 15.0, *)) {
+        CAFrameRateRange range = link.preferredFrameRateRange;
+        if (range.minimum != target || range.maximum != target || range.preferred != target)
+            link.preferredFrameRateRange = CAFrameRateRangeMake(target, target, target);
+    } else if (link.preferredFramesPerSecond != target) {
+        link.preferredFramesPerSecond = target;
+    }
+}
+
+- (void)dealloc {
+    [self.gameDisplayLink invalidate];
 }
 
 - (void)updateAudioSettings {
@@ -369,6 +412,7 @@ static GameSurfaceView* pojavWindow;
 }
 
 - (void)updateSavedResolution {
+    [self gameDisplayEnvironmentChanged:nil];
     for (UIWindowScene *scene in UIApplication.sharedApplication.connectedScenes.allObjects) {
         self.screenScale = scene.screen.scale;
         if (scene.session.role != UIWindowSceneSessionRoleApplication) {
