@@ -65,8 +65,12 @@
 @property(nonatomic) NSInteger updateState;
 @property(nonatomic) NSString *availableUpdateVersion;
 @property(nonatomic) NSString *availableUpdatePage;
+@property(nonatomic) BOOL updateCheckInFlight;
+@property(nonatomic) BOOL manualUpdateCheck;
+@property(nonatomic) NSDate *lastUpdateCheckDate;
 - (UIBarButtonItem *)drawUpdateButton;
 - (void)refreshUpdateButton;
+- (void)checkForAmethystUpdateManual:(BOOL)manual;
 @end
 
 @implementation LauncherMenuViewController
@@ -189,10 +193,15 @@
         [self presentViewController:alert animated:YES completion:nil];
     }
 
-    // update check on app open, delayed so the first screen settles first
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [self checkForAmethystUpdate];
-    });
+    // Check for updates automatically as soon as the app opens, and again
+    // whenever it returns to the foreground. The top-bar icon updates on its
+    // own; tapping it is only a manual re-check (or the download shortcut
+    // when an update is already known to be available).
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(applicationDidBecomeActive:)
+                                               name:UIApplicationDidBecomeActiveNotification
+                                             object:nil];
+    [self checkForAmethystUpdateManual:NO];
 }
 
 // The Amethyst release this build belongs to. Bump this in the same commit
@@ -211,6 +220,14 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
         if (aValue != bValue) return aValue < bValue ? NSOrderedAscending : NSOrderedDescending;
     }
     return NSOrderedSame;
+}
+
+- (void)applicationDidBecomeActive:(NSNotification *)notification {
+    [self checkForAmethystUpdateManual:NO];
+}
+
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
 }
 
 - (UIBarButtonItem *)drawUpdateButton {
@@ -264,26 +281,29 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
         if (pageURL) [UIApplication.sharedApplication openURL:pageURL options:@{} completionHandler:nil];
         return;
     }
-    if (self.updateState == 1) {
-        UIViewController *top = self;
-        while (top.presentedViewController) top = top.presentedViewController;
-        NSString *message = [NSString stringWithFormat:@"Amethyst %@ is the latest version.", AMETHYST_CURRENT_RELEASE];
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"You're up to date"
-                                                                         message:message
-                                                                  preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
-        [top presentViewController:alert animated:YES completion:nil];
-        return;
-    }
-    // Checking or failed: run the check again.
-    [self checkForAmethystUpdate];
+    // Up to date, failed, or still unknown: tapping the icon re-checks now.
+    // (While a check is already running this is a no-op, so the automatic
+    // check is never restarted by an impatient tap.)
+    [self checkForAmethystUpdateManual:YES];
 }
 
-// Asks GitHub for the latest Amethyst release once per app open and offers it
-// when it is newer than this build. Silent on any failure (no network, bad
-// JSON, rate limit): an update check must never block or nag. The same new
-// version is announced at most once a day.
-- (void)checkForAmethystUpdate {
+// Asks GitHub for the latest Amethyst release and offers it when it is newer
+// than this build. Runs automatically on app open and on every return to the
+// foreground (throttled to once a minute so quick app switches do not spam
+// GitHub); tapping the top-bar icon forces a manual re-check. Silent on any
+// failure (no network, bad JSON, rate limit): an update check must never
+// block or nag. The same new version is announced at most once a day, unless
+// the player asked manually.
+- (void)checkForAmethystUpdateManual:(BOOL)manual {
+    if (self.updateCheckInFlight) return;
+    if (!manual && self.lastUpdateCheckDate &&
+        [NSDate.date timeIntervalSinceDate:self.lastUpdateCheckDate] < 60) {
+        return;
+    }
+    self.updateCheckInFlight = YES;
+    self.manualUpdateCheck = manual;
+    self.lastUpdateCheckDate = NSDate.date;
+    NSLog(@"[UpdateCheck] %@ check started", manual ? @"manual" : @"automatic");
     self.updateState = 0;
     [self refreshUpdateButton];
     NSURL *url = [NSURL URLWithString:@"https://api.github.com/repos/Ayan4k/Amethyst-iOS/releases/latest"];
@@ -296,6 +316,8 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
         if (error || !data) {
             NSLog(@"[UpdateCheck] check failed silently: %@", error.localizedDescription);
             dispatch_async(dispatch_get_main_queue(), ^{
+                self.updateCheckInFlight = NO;
+                self.manualUpdateCheck = NO;
                 self.updateState = 3;
                 [self refreshUpdateButton];
             });
@@ -304,6 +326,8 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
         NSDictionary *release = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         if (![release isKindOfClass:NSDictionary.class]) {
             dispatch_async(dispatch_get_main_queue(), ^{
+                self.updateCheckInFlight = NO;
+                self.manualUpdateCheck = NO;
                 self.updateState = 3;
                 [self refreshUpdateButton];
             });
@@ -313,6 +337,8 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
         NSString *page = release[@"html_url"];
         if (![tag isKindOfClass:NSString.class] || tag.length == 0) {
             dispatch_async(dispatch_get_main_queue(), ^{
+                self.updateCheckInFlight = NO;
+                self.manualUpdateCheck = NO;
                 self.updateState = 3;
                 [self refreshUpdateButton];
             });
@@ -322,14 +348,29 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
         NSLog(@"[UpdateCheck] current %@, latest %@", AMETHYST_CURRENT_RELEASE, latest);
         if (AMCompareReleaseVersions(latest, AMETHYST_CURRENT_RELEASE) != NSOrderedDescending) {
             dispatch_async(dispatch_get_main_queue(), ^{
+                BOOL wasManual = self.manualUpdateCheck;
+                self.updateCheckInFlight = NO;
+                self.manualUpdateCheck = NO;
                 self.updateState = 1;
                 [self refreshUpdateButton];
+                if (wasManual) {
+                    UIViewController *top = self;
+                    while (top.presentedViewController) top = top.presentedViewController;
+                    if (!top.view.window) return;
+                    NSString *message = [NSString stringWithFormat:@"Amethyst %@ is the latest version.", AMETHYST_CURRENT_RELEASE];
+                    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"You're up to date"
+                                                                                     message:message
+                                                                              preferredStyle:UIAlertControllerStyleAlert];
+                    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+                    [top presentViewController:alert animated:YES completion:nil];
+                }
             });
             return;
         }
 
         // Light up the top-bar icon even when today's alert was already shown.
         dispatch_async(dispatch_get_main_queue(), ^{
+            self.updateCheckInFlight = NO;
             self.updateState = 2;
             self.availableUpdateVersion = latest;
             self.availableUpdatePage = page;
@@ -339,7 +380,9 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
         NSString *lastTag = [defaults stringForKey:@"amethyst.updateCheck.lastTag"];
         NSDate *lastDate = [defaults objectForKey:@"amethyst.updateCheck.lastDate"];
-        if ([lastTag isEqualToString:latest] && lastDate &&
+        BOOL wasManual = self.manualUpdateCheck;
+        self.manualUpdateCheck = NO;
+        if (!wasManual && [lastTag isEqualToString:latest] && lastDate &&
             [NSDate.date timeIntervalSinceDate:lastDate] < 24 * 60 * 60) {
             NSLog(@"[UpdateCheck] %@ already announced today, staying quiet", latest);
             return;
