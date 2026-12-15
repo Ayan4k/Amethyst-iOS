@@ -5,6 +5,7 @@
 #import "CustomControlsViewController.h"
 #import "DownloadProgressViewController.h"
 #import "JavaGUIViewController.h"
+#import "JavaLauncher.h"
 #import "LauncherMenuViewController.h"
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
@@ -269,6 +270,48 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     }];
 }
 
+- (void)installForgeHeadlessWithPath:(NSString *)path
+                              vendor:(NSString *)vendor
+                           presenter:(UIViewController *)presenter
+                          completion:(void (^)(BOOL success, NSString *message))completion {
+    if (AMHeadlessInstallerIsActive()) {
+        completion(NO, @"Another installation is already running. Restart Amethyst before trying again.");
+        return;
+    }
+    NSString *errorMessage;
+    int requiredJavaVersion = AMRequiredJavaVersionForJar(path, &errorMessage);
+    if (!requiredJavaVersion) {
+        completion(NO, errorMessage ?: @"Could not read the installer jar.");
+        return;
+    }
+    NSString *gameDir = @(getenv("GAME_DIR") ?: "");
+    [self invokeAfterJITEnabledFromPresenter:presenter handler:^{
+        AMBeginHeadlessInstaller(^(int exitCode) {
+            if (exitCode == 0) {
+                [self reloadProfileList];
+                completion(YES, [NSString stringWithFormat:
+                    @"%@ was installed successfully. Restart Amethyst before playing so the game starts with a fresh Java runtime.", vendor]);
+            } else {
+                completion(NO, [NSString stringWithFormat:
+                    @"%@ installation failed (exit code %d). Check Send your logs for the installer output, then restart Amethyst before trying again.",
+                    vendor, exitCode]);
+            }
+        });
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            // --installClient is the installer's own console action: it
+            // downloads libraries, runs its processors and writes the
+            // profile without any Swing window.
+            int exitCode = launchHeadlessInstallerJVM(path,
+                @[@"--installClient", gameDir], requiredJavaVersion);
+            // Reached only when the installer returns without exit();
+            // otherwise hooked_exit finishes the install exactly once.
+            AMFinishHeadlessInstaller(exitCode);
+        });
+    } failure:^(NSString *message) {
+        completion(NO, message);
+    }];
+}
+
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentAtURL:(NSURL *)url {
     [self enterModInstallerWithPath:url.path hitEnterAfterWindowShown:NO];
 }
@@ -490,6 +533,16 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 }
 
 - (void)invokeAfterJITEnabled:(void(^)(void))handler {
+    [self invokeAfterJITEnabledFromPresenter:self handler:handler];
+}
+
+- (void)invokeAfterJITEnabledFromPresenter:(UIViewController *)presenter handler:(void(^)(void))handler {
+    [self invokeAfterJITEnabledFromPresenter:presenter handler:handler failure:nil];
+}
+
+- (void)invokeAfterJITEnabledFromPresenter:(UIViewController *)presenter
+                                   handler:(void(^)(void))handler
+                                   failure:(void (^)(NSString *message))failure {
     localVersionList = remoteVersionList = nil;
 
     if (isJITEnabled(false)) {
@@ -506,27 +559,31 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
     // Built-in StikJIT is the only JIT method. Any previously saved
     // external/wait selection is migrated to builtin in PLPreferences.
-    [self invokeBuiltinJIT:handler];
+    [self invokeBuiltinJITFromPresenter:presenter handler:handler failure:failure];
 }
 
-- (void)invokeBuiltinJIT:(void(^)(void))handler {
+- (void)invokeBuiltinJITFromPresenter:(UIViewController *)presenter
+                              handler:(void(^)(void))handler
+                              failure:(void (^)(NSString *message))failure {
     self.progressText.text = localize(@"launcher.wait_jit.title", nil);
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:localize(@"jit.method.builtin", nil)
         message:localize(@"jit.status.working", nil) preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
         [BuiltinJIT.shared cancelPendingEnable];
     }]];
-    [self presentViewController:alert animated:YES completion:^{
+    [presenter presentViewController:alert animated:YES completion:^{
         [BuiltinJIT.shared enableWithReadyHandler:^(NSError *error) {
             if ([error.domain isEqualToString:NSCocoaErrorDomain] && error.code == NSUserCancelledError) {
                 // UIAlertController dismisses itself for the Cancel action.
                 [self setInteractionEnabled:YES forDownloading:YES];
+                if (failure) failure(@"Installation cancelled before JIT was enabled.");
                 return;
             }
             void (^finished)(void) = ^{
                 if (error) {
                     [self setInteractionEnabled:YES forDownloading:YES];
-                    showDialog(localize(@"Error", nil), error.localizedDescription);
+                    if (failure) failure(error.localizedDescription);
+                    else showDialog(localize(@"Error", nil), error.localizedDescription);
                 } else {
                     [ALTServerManager.sharedManager stopDiscovering];
                     handler();

@@ -18,3 +18,10 @@ typedef jint JLI_Launch_func(int argc, const char ** argv, /* main argc, argc */
 JLI_Launch_func *pJLI_Launch;
 
 int launchJVM(NSString *username, id launchTarget, int width, int height, int minVersion);
+
+// Required Java major version from a jar's Main-Class, or 0 with an error.
+int AMRequiredJavaVersionForJar(NSString *path, NSString **errorMessage);
+
+// Run an installer jar with no AWT/Swing window (java.awt.headless=true),
+// passing arguments to its main class.
+int launchHeadlessInstallerJVM(NSString *jarPath, NSArray<NSString *> *arguments, int minVersion);

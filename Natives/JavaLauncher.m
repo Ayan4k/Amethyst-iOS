@@ -29,6 +29,7 @@
 #import "KosmicKrispConfig.h"
 #import "PLLogOutputView.h"
 #import "PLProfiles.h"
+#import "UnzipKit.h"
 #import "ZinkConfig.h"
 
 #define fm NSFileManager.defaultManager
@@ -164,7 +165,51 @@ static NSString *AMGameGraphicsApi(NSString *gameDir, NSString *fallback) {
     return fallback;
 }
 
-int launchJVM(NSString *username, id launchTarget, int width, int height, int minVersion) {
+int AMRequiredJavaVersionForJar(NSString *path, NSString **errorMessage) {
+    NSError *error;
+    UZKArchive *archive = [[UZKArchive alloc] initWithPath:path error:&error];
+    if (error) {
+        if (errorMessage) *errorMessage = error.localizedDescription;
+        return 0;
+    }
+    NSData *manifestData = [archive extractDataFromFile:@"META-INF/MANIFEST.MF" error:&error];
+    if (error) {
+        if (errorMessage) *errorMessage = error.localizedDescription;
+        return 0;
+    }
+    NSString *manifest = [[NSString alloc] initWithData:manifestData encoding:NSUTF8StringEncoding];
+    NSString *mainClass;
+    for (NSString *line in [manifest componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+        if ([line hasPrefix:@"Main-Class: "]) {
+            mainClass = [line substringFromIndex:12];
+            break;
+        }
+    }
+    if (!mainClass) {
+        if (errorMessage) *errorMessage = [NSString stringWithFormat:
+            localize(@"java.error.missing_main_class", nil), path.lastPathComponent];
+        return 0;
+    }
+    NSString *classPath = [NSString stringWithFormat:@"%@.class",
+        [mainClass stringByReplacingOccurrencesOfString:@"." withString:@"/"]];
+    NSData *classData = [archive extractDataFromFile:classPath error:&error];
+    if (error || classData.length < 8) {
+        if (errorMessage) *errorMessage = error.localizedDescription ?: @"Invalid installer jar";
+        return 0;
+    }
+    uint32_t magic = OSSwapConstInt32(*(uint32_t *)classData.bytes);
+    if (magic != 0xCAFEBABE) {
+        if (errorMessage) *errorMessage = [NSString stringWithFormat:@"Invalid magic number: 0x%x", magic];
+        return 0;
+    }
+    uint16_t *version = (uint16_t *)(classData.bytes + sizeof(magic));
+    uint16_t majorVersion = OSSwapConstInt16(version[1]);
+    NSLog(@"[ForgeInstaller] Main class version: %u", majorVersion);
+    return MAX(2, majorVersion - 44);
+}
+
+static int launchJVMInternal(NSString *username, id launchTarget, int width, int height, int minVersion,
+                             NSArray<NSString *> *jarArguments, BOOL headlessJar) {
     NSLog(@"[JavaLauncher] Beginning JVM launch");
 
     init_loadDefaultEnv();
@@ -328,7 +373,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         lwjgl = [AMLWJGLVersions selectForRequiredVersion:nil versionId:nil].version;
     }
     if (!lwjgl) {
-        UIKit_returnToSplitView();
+        if (!headlessJar) UIKit_returnToSplitView();
         showDialog(localize(@"Error", nil), @"No LWJGL versions are listed in lwjgl_versions.txt, the app bundle is incomplete.");
         return 1;
     }
@@ -337,7 +382,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     NSString *javaHome = getSelectedJavaHome(defaultJRETag, minVersion);
 
     if (javaHome == nil) {
-        UIKit_returnToSplitView();
+        if (!headlessJar) UIKit_returnToSplitView();
         BOOL isExecuteJar = [defaultJRETag isEqualToString:@"execute_jar"];
         id selected = PLProfiles.current.selectedProfile;
         NSString *selectedVersion = [selected isKindOfClass:NSDictionary.class] ? selected[@"lastVersionId"] : nil;
@@ -368,7 +413,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     }
     NSLog(@"[JavaLauncher] Max RAM allocation is set to %d MB", allocmem);
     if (!validateVirtualMemorySpace(allocmem)) {
-        UIKit_returnToSplitView();
+        if (!headlessJar) UIKit_returnToSplitView();
         if (getEntitlementValue(@"com.apple.developer.kernel.increased-memory-limit")) {
             showDialog(localize(@"Error", nil), @"Insufficient contiguous virtual memory space. Lower memory allocation and try again.");
         } else {
@@ -575,11 +620,17 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     if (!libjli) {
         const char *error = dlerror();
         NSLog(@"[Init] JLI lib = NULL: %s", error);
-        UIKit_returnToSplitView();
+        if (!headlessJar) UIKit_returnToSplitView();
         showDialog(localize(@"Error", nil), @(error));
         return 1;
     }
 
+    if (headlessJar) {
+        // Forge/NeoForge client installation is a console action with
+        // --installClient. True headless mode keeps Swing from ever opening
+        // the black Java GUI / "Building Processor" window.
+        margv[++margc] = "-Djava.awt.headless=true";
+    } else {
     // Setup Caciocavallo
     margv[++margc] = "-Djava.awt.headless=false";
     margv[++margc] = "-Dcacio.font.fontmanager=sun.awt.X11FontManager";
@@ -618,7 +669,9 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         // TODO: workaround, will be removed once the startup part works without PLaunchApp
         margv[++margc] = "--add-exports=cpw.mods.bootstraplauncher/cpw.mods.bootstraplauncher=ALL-UNNAMED";
     }
+    }
 
+    if (!headlessJar) {
     // Add Caciocavallo bootclasspath
     NSString *cacio_classpath = [NSString stringWithFormat:@"-Xbootclasspath/%s", isJava8 ? "p" : "a"];
     NSString *cacio_libs_path = [NSString stringWithFormat:@"%@/libs_caciocavallo%s", NSBundle.mainBundle.bundlePath, isJava8 ? "" : "17"];
@@ -629,6 +682,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         }
     }
     margv[++margc] = cacio_classpath.UTF8String;
+    }
 
     // FIXME: the JVM arg is deprecated; and it is currently broken for Java 25
     if (!getenv("JVM_KEEP_UseCompressedClassPointers") || !getEntitlementValue(@"com.apple.developer.kernel.extended-virtual-addressing")) {
@@ -697,6 +751,9 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         margv[++margc] = [targetInfo[@"id"] UTF8String];
     } else {
         margv[++margc] = [launchTarget UTF8String];
+        for (NSString *argument in jarArguments) {
+            margv[++margc] = argument.UTF8String;
+        }
     }
     //margv[++margc] = "ghidra.GhidraRun";
 
@@ -730,4 +787,16 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
                    "java", "openjdk",
                    /* (const_jargs != NULL) ? JNI_TRUE : */ JNI_FALSE,
                    JNI_TRUE, JNI_FALSE, JNI_TRUE);
+}
+
+int launchJVM(NSString *username, id launchTarget, int width, int height, int minVersion) {
+    return launchJVMInternal(username, launchTarget, width, height, minVersion, nil, NO);
+}
+
+int launchHeadlessInstallerJVM(NSString *jarPath, NSArray<NSString *> *arguments, int minVersion) {
+    NSLog(@"[ForgeInstaller] headless install starting: %@ %@", jarPath, arguments);
+    // AME_SKIP_JNI_GLFW is set by JavaGUIViewController for the GUI path;
+    // the headless path never presents it, so set it here instead.
+    setenv("AME_SKIP_JNI_GLFW", "1", 1);
+    return launchJVMInternal(nil, jarPath, 0, 0, minVersion, arguments, YES);
 }

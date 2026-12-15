@@ -90,6 +90,13 @@ UIViewController* currentVC();
 void openLink(UIViewController* sender, NSURL* link);
 void handle_fatal_exit(int code);
 
+// Headless mod-loader installer running in the in-process JVM. Its exit()
+// is intercepted once so the launcher can show the result instead of the
+// whole app closing (or a Swing window opening) when installation ends.
+void AMBeginHeadlessInstaller(void (^completion)(int exitCode));
+BOOL AMFinishHeadlessInstaller(int exitCode);
+BOOL AMHeadlessInstallerIsActive(void);
+
 NSString* localize(NSString* key, NSString* comment);
 NSMutableDictionary* parseJSONFromFile(NSString *path);
 NSError* saveJSONToFile(NSDictionary *dict, NSString *path);

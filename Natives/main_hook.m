@@ -21,6 +21,41 @@ void (*orig_exit)(int code);
 void* (*orig_dlopen)(const char* path, int mode);
 int (*orig_open)(const char *path, int oflag, ...);
 
+static void (^headlessInstallerCompletion)(int exitCode);
+
+void AMBeginHeadlessInstaller(void (^completion)(int exitCode)) {
+    @synchronized([NSObject class]) {
+        headlessInstallerCompletion = [completion copy];
+    }
+}
+
+BOOL AMHeadlessInstallerIsActive(void) {
+    @synchronized([NSObject class]) {
+        return headlessInstallerCompletion != nil;
+    }
+}
+
+BOOL AMFinishHeadlessInstaller(int exitCode) {
+    void (^completion)(int);
+    @synchronized([NSObject class]) {
+        completion = headlessInstallerCompletion;
+        headlessInstallerCompletion = nil;
+    }
+    if (!completion) return NO;
+    NSLog(@"[ForgeInstaller] headless installer finished with code %d", exitCode);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        completion(exitCode);
+    });
+    return YES;
+}
+
+static void parkHeadlessInstallerThread(void) {
+    if (NSThread.isMainThread) return;
+    // The installer JVM stays resident after this point; parking its exit
+    // thread keeps the launcher UI alive to report success or failure.
+    for (;;) sleep(INT_MAX);
+}
+
 void handle_fatal_exit(int code) {
     if (NSThread.isMainThread) {
         return;
@@ -41,6 +76,10 @@ void handle_fatal_exit(int code) {
 
 void hooked_abort() {
     NSLog(@"abort() called");
+    if (AMFinishHeadlessInstaller(SIGABRT)) {
+        parkHeadlessInstallerThread();
+        return;
+    }
     handle_fatal_exit(SIGABRT);
     orig_abort();
 }
@@ -57,6 +96,10 @@ void hooked___assert_rtn(const char* func, const char* file, int line, const cha
 
 void hooked_exit(int code) {
     NSLog(@"exit(%d) called", code);
+    if (AMFinishHeadlessInstaller(code)) {
+        parkHeadlessInstallerThread();
+        return;
+    }
     if (code == 0) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [UIApplication.sharedApplication performSelector:@selector(suspend)];

@@ -141,6 +141,7 @@
 @property(nonatomic, strong) NSMutableString *currentVersionValue;
 @property(nonatomic, strong) NSIndexPath *currentDownloadIndexPath;
 @property(atomic, assign) BOOL isDataLoading;
+@property(nonatomic, assign) BOOL isInstalling;
 @property(nonatomic, strong) NSLock *dataLock;
 
 // Performance optimizations
@@ -230,6 +231,7 @@
 }
 
 - (void)actionCancelDownload {
+    if (self.isInstalling) return;
 
     if (self.currentDownloadIndexPath) {
         [self resetCellAppearance:self.currentDownloadIndexPath];
@@ -249,10 +251,12 @@
 }
 
 - (void)actionClose {
+    if (self.isInstalling) return;
     [self.navigationController dismissViewControllerAnimated:YES completion:nil];
 }
 
 - (void)segmentChanged:(UISegmentedControl *)segment {
+    if (self.isInstalling) return;
     [self.searchDebounceTimer invalidate];
     self.searchDebounceTimer = nil;
 
@@ -266,6 +270,10 @@
 }
 
 - (void)refreshVersions {
+    if (self.isInstalling) {
+        [self.refreshControl endRefreshing];
+        return;
+    }
 
     [self loadMetadataFromVendor:self.currentVendor];
 }
@@ -758,35 +766,45 @@
     cell.subtitleLabel.textColor = typeColor;
     
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-    
+
+    if (self.isInstalling && [indexPath isEqual:self.currentDownloadIndexPath]) {
+        cell.subtitleLabel.text = @"Installing in the background…";
+        cell.subtitleLabel.textColor = [UIColor secondaryLabelColor];
+        UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc]
+            initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+        [spinner startAnimating];
+        cell.accessoryView = spinner;
+        cell.accessoryType = UITableViewCellAccessoryNone;
+    }
+
     return cell;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     
-    if (self.isDataLoading) {
+    if (self.isDataLoading || self.isInstalling) {
         return;
     }
-    
+
     [self.dataLock lock];
-    
+
     BOOL outOfBounds = NO;
     if (self.searchController.isActive) {
-        outOfBounds = (indexPath.section >= self.filteredForgeList.count || 
-                      (indexPath.section < self.filteredForgeList.count && 
+        outOfBounds = (indexPath.section >= self.filteredForgeList.count ||
+                      (indexPath.section < self.filteredForgeList.count &&
                        indexPath.row >= self.filteredForgeList[indexPath.section].count));
     } else {
-        outOfBounds = (indexPath.section >= self.forgeList.count || 
-                      (indexPath.section < self.forgeList.count && 
+        outOfBounds = (indexPath.section >= self.forgeList.count ||
+                      (indexPath.section < self.forgeList.count &&
                        indexPath.row >= self.forgeList[indexPath.section].count));
     }
-    
+
     if (outOfBounds) {
         [self.dataLock unlock];
         return;
     }
-    
+
     NSString *versionString = self.searchController.isActive ? 
         self.filteredForgeList[indexPath.section][indexPath.row] : 
         self.forgeList[indexPath.section][indexPath.row];
@@ -820,11 +838,10 @@
         return [NSURL fileURLWithPath:outPath];
     } completionHandler:^(NSURLResponse *response, NSURL *filePath, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            tableView.allowsSelection = YES;
-            [self resetCellAppearance:indexPath];
-            self.currentDownloadIndexPath = nil;
-            
             if (error) {
+                tableView.allowsSelection = YES;
+                [self resetCellAppearance:indexPath];
+                self.currentDownloadIndexPath = nil;
                 if (error.code != NSURLErrorCancelled) {
                     NSDebugLog(@"Error: %@", error);
                     showDialog(localize(@"Error", nil), error.localizedDescription);
@@ -833,23 +850,33 @@
                 return;
             }
             
-            showDialog(@"Download Complete", 
-                      [NSString stringWithFormat:@"%@ installer will now run. After installation completes, you will need to restart the app.", self.currentVendor]);
-            
+            // Like Fabric, installation stays inside the launcher: no Java
+            // GUI window opens. The cell shows progress while the official
+            // installer runs headless in the background.
+            self.isInstalling = YES;
+            tableView.allowsSelection = NO;
+            self.navigationController.modalInPresentation = YES;
+            ((UISegmentedControl *)self.navigationItem.titleView).enabled = NO;
+            self.searchController.searchBar.userInteractionEnabled = NO;
+            [self.tableView reloadRowsAtIndexPaths:@[indexPath]
+                                  withRowAnimation:UITableViewRowAnimationNone];
+
             LauncherNavigationController *navVC = (id)((UISplitViewController *)self.presentingViewController).viewControllers[1];
-            
-            // Dismiss search controller first if it's active, then dismiss main view controller
-            if (self.searchController.isActive) {
-                [self.searchController dismissViewControllerAnimated:NO completion:^{
-                    [self dismissViewControllerAnimated:YES completion:^{
-                        [navVC enterModInstallerWithPath:outPath hitEnterAfterWindowShown:YES];
-                    }];
-                }];
-            } else {
-                [self dismissViewControllerAnimated:YES completion:^{
-                    [navVC enterModInstallerWithPath:outPath hitEnterAfterWindowShown:YES];
-                }];
-            }
+            NSString *vendor = [self.currentVendor copy];
+            [navVC installForgeHeadlessWithPath:outPath vendor:vendor presenter:self
+                                     completion:^(BOOL success, NSString *message) {
+                self.isInstalling = NO;
+                tableView.allowsSelection = YES;
+                self.navigationController.modalInPresentation = NO;
+                ((UISegmentedControl *)self.navigationItem.titleView).enabled = YES;
+                self.searchController.searchBar.userInteractionEnabled = YES;
+                [self resetCellAppearance:indexPath];
+                self.currentDownloadIndexPath = nil;
+                [self switchToReadyState];
+                [self.tableView reloadRowsAtIndexPaths:@[indexPath]
+                                      withRowAnimation:UITableViewRowAnimationNone];
+                showDialog(success ? @"Installation Complete" : @"Installation Failed", message);
+            }];
         });
     }];
     
