@@ -96,7 +96,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         self.buttonInstallItem = [[UIBarButtonItem alloc] initWithTitle:localize(@"Play", nil)
                                                                   style:UIBarButtonItemStylePlain
                                                                  target:self
-                                                                 action:@selector(performInstallOrShowDetails:)];
+                                                                 action:@selector(performInstallOrCancelDownload:)];
         self.buttonInstallItem.enabled = YES;
         dispatch_async(dispatch_get_main_queue(), ^{
             self.buttonInstallItem.buttonGlassView.backgroundColor = [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:0.5];
@@ -117,7 +117,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         self.buttonInstall.frame = CGRectMake(self.toolbar.frame.size.width * 0.8, 4, self.toolbar.frame.size.width * 0.2, self.toolbar.frame.size.height - 8);
         self.buttonInstall.tintColor = UIColor.whiteColor;
         self.buttonInstall.enabled = YES;
-        [self.buttonInstall addTarget:self action:@selector(performInstallOrShowDetails:) forControlEvents:UIControlEventPrimaryActionTriggered];
+        [self.buttonInstall addTarget:self action:@selector(performInstallOrCancelDownload:) forControlEvents:UIControlEventPrimaryActionTriggered];
         [targetToolbar addSubview:self.progressViewMain];
         [targetToolbar addSubview:self.versionTextField];
         [targetToolbar addSubview:self.buttonInstall];
@@ -279,11 +279,18 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     self.progressViewMain.hidden = enabled;
     self.progressText.text = nil;
     if (downloading) {
+        // While downloading, the bottom button is a direct Cancel instead
+        // of Details: stopping a wrong-version download should not need
+        // opening the progress sheet first.
         if(self.buttonInstall) {
-            [self.buttonInstall setTitle:localize(enabled ? @"Play" : @"Details", nil) forState:UIControlStateNormal];
+            [self.buttonInstall setTitle:localize(enabled ? @"Play" : @"Cancel", nil) forState:UIControlStateNormal];
+            self.buttonInstall.backgroundColor = enabled ?
+                [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:1.0] :
+                UIColor.systemRedColor;
             self.buttonInstall.enabled = YES;
         } else {
-            self.buttonInstallItem.title = localize(enabled ? @"Play" : @"Details", nil);
+            self.buttonInstallItem.title = localize(enabled ? @"Play" : @"Cancel", nil);
+            self.buttonInstallItem.tintColor = enabled ? nil : UIColor.systemRedColor;
             self.buttonInstallItem.enabled = YES;
         }
     } else {
@@ -377,25 +384,16 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     });
 }
 
-- (void)performInstallOrShowDetails:(id)sender {
+- (void)performInstallOrCancelDownload:(id)sender {
     BOOL usesBarButtonItem = [sender isKindOfClass:UIBarButtonItem.class];
     if (self.task) {
-        if (!self.progressVC) {
-            UIViewController *vc = [[DownloadProgressViewController alloc] initWithTask:self.task];
-            self.progressVC = [[UINavigationController alloc] initWithRootViewController:vc];
-            self.progressVC.modalPresentationStyle = UIModalPresentationPopover;
-        } else if (self.progressVC.popoverPresentationController._isDismissing) {
-            // FIXME: stock bug? it crashes when users dismisses and presents this vc too fast
-            // "UIPopoverPresentationController () should have a non-nil sourceView or barButtonItem set before the presentation occurs."
-            return;
-        }
-        
-        if (usesBarButtonItem) {
-            self.progressVC.popoverPresentationController.barButtonItem = sender;
-        } else {
-            self.progressVC.popoverPresentationController.sourceView = sender;
-        }
-        [self presentViewController:self.progressVC animated:YES completion:nil];
+        if (self.task.isCancelled) return;
+        // Disable until handleCancel resets the toolbar back to Play, so
+        // a double tap cannot cancel twice.
+        self.buttonInstall.enabled = NO;
+        self.buttonInstallItem.enabled = NO;
+        [self.progressVC dismissViewControllerAnimated:YES completion:nil];
+        [self.task cancelDownload];
     } else {
         if (usesBarButtonItem) {
             sender = ((UIBarButtonItem *)sender).buttonGlassView;
