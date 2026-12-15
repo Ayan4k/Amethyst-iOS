@@ -4,7 +4,9 @@
 # from branch source contains both the launcher changes and the zink
 # fix. Extracted verbatim from zink-mesa25-synthlog-test.yml (the
 # GitHub App cannot edit workflow files without workflows permission).
-# CI-only: skips on non-macOS-27-arm64 hosts. Cached per runner.
+# CI-only: requires a macOS 26+ arm64 host and fails loudly otherwise,
+# so a build can never silently package the stale in-repo libOSMesa.
+# Cached per runner.
 set -euo pipefail
 cache="${RUNNER_TEMP:-/tmp}/harmonise-libOSMesa.8.dylib"
 dest="$GITHUB_WORKSPACE/Natives/resources/Frameworks/libOSMesa.8.dylib"
@@ -13,12 +15,13 @@ if [[ -f "$cache" ]]; then
   cp "$cache" "$dest"
   exit 0
 fi
-if [[ "$(sw_vers -productVersion 2>/dev/null || true)" != 27.* || "$(uname -m)" != arm64 ]]; then
-  echo "[harmonise] skipping Mesa build: needs macOS 27 arm64 runner"
-  exit 0
+macos_version="$(sw_vers -productVersion 2>/dev/null || true)"
+macos_major="${macos_version%%.*}"
+if [[ ! "$macos_major" =~ ^[0-9]+$ ]] || (( macos_major < 26 )) || [[ "$(uname -m)" != arm64 ]]; then
+  echo "[harmonise] ERROR: Mesa build needs a macOS 26+ arm64 runner (got macOS ${macos_version:-unknown} $(uname -m)); refusing to package the stale in-repo libOSMesa" >&2
+  exit 1
 fi
-set -euo pipefail
-[[ "$(sw_vers -productVersion)" == 27.* && "$(uname -m)" == arm64 ]]
+echo "[harmonise] building Mesa on macOS $macos_version $(uname -m)"
 xcodebuild -version
 sdk=$(xcrun --sdk iphoneos --show-sdk-path)
 work="$RUNNER_TEMP/mesa-ios"
