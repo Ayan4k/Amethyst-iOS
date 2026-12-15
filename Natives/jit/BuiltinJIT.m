@@ -1,4 +1,5 @@
 #import "BuiltinJIT.h"
+#import "LoopbackVPN.h"
 #import "LauncherPreferences.h"
 #import "utils.h"
 #import "../../JITPairing/AmethystPairing.h"
@@ -22,7 +23,7 @@ static NSString *const ResponseKey = @"amethyst-jit-response";
 @end
 
 @interface BuiltinJIT ()
-@property(nonatomic) BOOL busy, pairing, enabling, deliveredReady;
+@property(nonatomic) BOOL busy, pairing, enabling, deliveredReady, loopbackKeepAliveHeld;
 @property(nonatomic) id<AmethystPairingSession> pairingSession;
 @property(nonatomic, copy) NSString *status, *operation;
 @property(nonatomic, strong) NSNumber *txmPresent;
@@ -112,6 +113,26 @@ static NSError *JITHelperStartError(void) {
 // launched with JIT, so the attach did not take.
 static NSError *JITNotReadyError(void) {
     return JITError(localize(BuiltinJIT.isRunningInLiveContainer ? @"jit.error.lc.no_jit" : @"jit.error.not_ready", nil));
+}
+
+// The helper/framework reports loopback failures in protocol terms, e.g.
+// "The device is not ready for JIT: Timed out connecting to 10.7.0.1:49152".
+// The fix the user can act on is simply turning the VPN on, so say that and
+// keep the technical detail in the log only.
+static NSError *JITUserFacingError(NSString *message) {
+    NSString *lower = message.lowercaseString ?: @"";
+    BOOL loopbackFailure = [lower containsString:@"10.7.0.1"] ||
+        [lower containsString:@"timed out connecting"] ||
+        [lower containsString:@"not ready for jit"] ||
+        [lower containsString:@"unreachable"] ||
+        [lower containsString:@"connection refused"] ||
+        [lower containsString:@"could not connect"] ||
+        [lower containsString:@"failed to connect"];
+    if (loopbackFailure) {
+        NSLog(@"[StikJIT] Loopback connection failed: %@", message);
+        return JITError(localize(@"jit.error.vpn_off", nil));
+    }
+    return JITError(message);
 }
 
 - (BOOL)importPairingFile:(NSURL *)url error:(NSError **)error {
@@ -265,6 +286,14 @@ static NSError *JITNotReadyError(void) {
     id helper = [extensionClass extensionWithIdentifier:identifier error:&error];
     if (!helper) { completion(error ?: JITHelperStartError()); return; }
 
+    // The WireGuard responder must be listening before the helper tries to
+    // reach 10.7.0.1. LocalDevVPN needs no responder; starting ours is
+    // harmless there and lets status detection see either tunnel.
+    if (![operation isEqualToString:@"resetDDI"]) {
+        [LoopbackVPN.shared start];
+        [LoopbackVPN.shared beginKeepingAliveForJIT];
+        self.loopbackKeepAliveHeld = YES;
+    }
     self.helper = helper;
     self.busy = YES;
     self.enabling = enabling;
@@ -282,7 +311,7 @@ static NSError *JITNotReadyError(void) {
                 return;
             }
             weakSelf.txmPresent = [response[@"txmPresent"] isKindOfClass:NSNumber.class] ? response[@"txmPresent"] : nil;
-            NSError *result = [response[@"success"] boolValue] ? nil : JITError(response[@"message"] ?: localize(@"jit.error.response", nil));
+            NSError *result = [response[@"success"] boolValue] ? nil : JITUserFacingError(response[@"message"] ?: localize(@"jit.error.response", nil));
             if (!result && weakSelf.enabling && !weakSelf.deliveredReady && !isJITEnabled(NO)) {
                 result = JITNotReadyError();
             }
@@ -334,10 +363,17 @@ static NSError *JITNotReadyError(void) {
     self.readinessTimer = nil;
 }
 
+- (void)endLoopbackKeepAlive {
+    if (!self.loopbackKeepAliveHeld) return;
+    self.loopbackKeepAliveHeld = NO;
+    [LoopbackVPN.shared endKeepingAliveForJIT];
+}
+
 - (void)deliverReady {
     if (self.deliveredReady) return;
     self.deliveredReady = YES;
     [self stopReadinessTimer];
+    [self endLoopbackKeepAlive];
     [self publishStatus:localize(@"jit.status.attached", nil)];
     void (^completion)(NSError *) = self.completion;
     self.completion = nil;
@@ -346,6 +382,7 @@ static NSError *JITNotReadyError(void) {
 
 - (void)finish:(NSError *)error {
     [self stopReadinessTimer];
+    [self endLoopbackKeepAlive];
     void (^completion)(NSError *) = self.completion;
     self.completion = nil;
     self.generation = nil;

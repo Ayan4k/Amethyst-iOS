@@ -529,11 +529,11 @@
 "preference.title.jit_setup" = "JIT setup";
 "jit.settings.autosave" = "Changes are saved automatically. Use Back to return to Settings.";
 "jit.method.builtin" = "Built-in StikJIT";
-"jit.setup.instructions" = "Requires iOS 17.4 or later, Developer Mode, and a debuggable sideloaded installation. Keep Amethyst's app extension when installing with SideStore. On iOS 27 or later, use Pair this device; otherwise import this device's remote pairing file. Connect LocalDevVPN. Use Wi-Fi when possible; cellular data may need to be turned off while enabling JIT. Prepare JIT checks connectivity and downloads/mounts the Developer Disk Image; the first download can take several minutes. Game launch also prepares automatically. Pairing data is stored in this device's Keychain.";
+"jit.setup.instructions" = "Requires iOS 17.4 or later, Developer Mode, and a debuggable sideloaded installation. Keep Amethyst's app extension when installing with SideStore. On iOS 27 or later, use Pair this device; otherwise import this device's remote pairing file. Connect LocalDevVPN, or set up WireGuard Loopback below. Use Wi-Fi when possible; cellular data may need to be turned off while enabling JIT. Prepare JIT checks connectivity and downloads/mounts the Developer Disk Image; the first download can take several minutes. Game launch also prepares automatically. Pairing data is stored in this device's Keychain.";
 "jit.status.title" = "Status";
 "jit.status.idle" = "Not prepared";
-"jit.status.imported" = "Pairing file imported. Connect LocalDevVPN to prepare.";
-"jit.status.working" = "Preparing the device and Developer Disk Image. Keep LocalDevVPN connected; the first download may take several minutes.";
+"jit.status.imported" = "Pairing file imported. Turn on LocalDevVPN or WireGuard Loopback to prepare.";
+"jit.status.working" = "Preparing the device and Developer Disk Image. Keep LocalDevVPN or WireGuard Loopback on; the first download may take several minutes.";
 "jit.status.prepared" = "Device ready. JIT will be enabled when you launch a game.";
 "jit.status.attached" = "Debugger attached. Starting the game.";
 "jit.status.enabled" = "JIT session completed.";
@@ -562,9 +562,34 @@
 "jit.error.signing" = "This installation does not have get-task-allow. Reinstall with a signing method that preserves this entitlement.";
 "jit.error.script" = "Amethyst's Universal JIT script is missing. Reinstall the app.";
 "jit.error.response" = "The JIT helper returned an invalid response.";
-"jit.error.interrupted" = "The JIT helper stopped unexpectedly. Check LocalDevVPN and try again.";
-"jit.error.not_ready" = "The helper finished before JIT was ready. Check the pairing file and LocalDevVPN, then retry.";
-"jit.error.timeout" = "Timed out waiting for JIT. Check Developer Mode, LocalDevVPN, and the pairing file, then retry.";
+"jit.error.interrupted" = "The JIT helper stopped unexpectedly. Check that LocalDevVPN or WireGuard Loopback is on, then try again.";
+"jit.error.not_ready" = "The helper finished before JIT was ready. Check the pairing file and that LocalDevVPN or WireGuard Loopback is on, then retry.";
+"jit.error.timeout" = "Timed out waiting for JIT. Check Developer Mode, the pairing file, and that LocalDevVPN or WireGuard Loopback is on, then retry.";
+
+/* Loopback VPN (WireGuard / LocalDevVPN) */
+"jit.loopback.section" = "Loopback VPN";
+"jit.loopback.status.title" = "VPN status";
+"jit.loopback.status.off" = "Not connected. Turn on LocalDevVPN, or set up WireGuard Loopback with the steps below.";
+"jit.loopback.status.wireguard_waiting" = "WireGuard tunnel is on. Amethyst is waiting for its first Loopback handshake.";
+"jit.loopback.status.wireguard_connected" = "WireGuard Loopback is connected to Amethyst.";
+"jit.loopback.status.localdev_connected" = "LocalDevVPN is connected.";
+"jit.loopback.status.conflict" = "Another loopback app is using the WireGuard responder port. Close SideStore, SideInstaller, or siboot if JIT cannot connect, then return here.";
+"jit.loopback.status.error" = "Amethyst could not start its WireGuard responder: %@";
+"jit.loopback.step1.title" = "Step 1: Download WireGuard";
+"jit.loopback.step1.detail" = "Install the official WireGuard app from the App Store. It is free.";
+"jit.loopback.step2.title" = "Step 2: Import Loopback.conf";
+"jit.loopback.step2.detail" = "Share this file to WireGuard, or save it to Files and choose Create from file or archive in WireGuard. Tap Allow if iOS asks to add a VPN configuration.";
+"jit.loopback.step3.title" = "Step 3: Turn on Loopback";
+"jit.loopback.step3.detail" = "Open WireGuard, switch on the Loopback tunnel, then return to Amethyst. Keep it on while preparing or launching the game.";
+"jit.loopback.step3.message" = "Open the WireGuard app, switch on the Loopback tunnel, then return to Amethyst. The VPN status above should say WireGuard Loopback is connected. Keep it on while preparing or launching the game.";
+"jit.loopback.localdev.title" = "Already have LocalDevVPN?";
+"jit.loopback.localdev.detail" = "You can keep using LocalDevVPN instead. Just turn it on before preparing or launching the game; no WireGuard setup is needed.";
+"jit.loopback.footer" = "WireGuard setup is one-time. Amethyst answers the Loopback tunnel itself, so no computer or extra server is needed. Use Wi-Fi when possible; WireGuard Loopback may not work on cellular data or in Airplane Mode.";
+"jit.loopback.share.title" = "Import Loopback.conf";
+"jit.loopback.share.message" = "1. Download the official WireGuard app from the App Store.\n2. Tap Share Loopback.conf below and open or save the file.\n3. In WireGuard, tap Add a tunnel, then Create from file or archive, and select Loopback.conf.\n4. Tap Allow if iOS asks to add a VPN configuration.\n5. Switch on the Loopback tunnel, then return to Amethyst.";
+"jit.loopback.share.action" = "Share Loopback.conf";
+"jit.loopback.appstore.action" = "Open WireGuard on the App Store";
+"jit.error.vpn_off" = "Turn on the VPN first. Open LocalDevVPN, or open WireGuard and switch on the Loopback tunnel, then try again. If WireGuard is not set up yet, go to Setup → JIT setup and follow the Loopback VPN steps.";
 
 /* On-device pairing */
 "login.jit.on_launch" = "JIT will be enabled when a game starts";
@@ -579,7 +604,7 @@
 "jit.pairing.pin.status" = "Pairing code: %@. Enter it in Settings.";
 "jit.pairing.pin.title" = "Amethyst pairing code";
 "jit.pairing.pin.body" = "Enter %@ in Settings to finish pairing.";
-"jit.pairing.complete" = "Pairing saved in Keychain. Connect LocalDevVPN and select Built-in StikJIT to prepare.";
+"jit.pairing.complete" = "Pairing saved in Keychain. Turn on LocalDevVPN or WireGuard Loopback, then prepare JIT.";
 "jit.pairing.cancelled" = "Pairing cancelled. The saved record was kept.";
 "jit.pairing.error.os" = "On-device pairing requires iOS 27 or later. Import a remote pairing file on older versions.";
 "jit.pairing.error.framework" = "The pairing framework is missing or could not load. Reinstall the full built-in JIT package.";

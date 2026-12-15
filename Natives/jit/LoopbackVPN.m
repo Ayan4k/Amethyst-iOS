@@ -1,0 +1,341 @@
+#import "LoopbackVPN.h"
+#import "wg_loopback.h"
+#import <UIKit/UIKit.h>
+#include <arpa/inet.h>
+#include <errno.h>
+#include <ifaddrs.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+NSNotificationName const LoopbackVPNStatusDidChangeNotification = @"LoopbackVPNStatusDidChange";
+
+// These keys are intentionally public: they only authenticate a tunnel whose
+// endpoint is 127.0.0.1 on the same device, exactly like other loopback
+// setups. They must never be reused for a real network VPN.
+static const uint8_t kResponderPrivateKey[32] = {
+    173, 199, 32, 244, 14, 142, 233, 159, 194, 136, 248, 182, 19, 79, 35, 160,
+    52, 250, 142, 230, 38, 160, 255, 70, 176, 30, 2, 66, 142, 41, 70, 122
+};
+static const uint8_t kClientPublicKey[32] = {
+    0x8e, 0xe1, 0x71, 0xef, 0x5a, 0x85, 0xc2, 0x30, 0x65, 0x63, 0x6c, 0x2a,
+    0xbd, 0x99, 0x8a, 0xde, 0x7d, 0xc7, 0x8f, 0xe5, 0x56, 0x2e, 0xb1, 0x2b,
+    0x39, 0xb2, 0x7b, 0x05, 0x1b, 0x9f, 0xd7, 0x6b
+};
+
+static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
+    (void)ctx;
+    arc4random_buf(buffer, length);
+    return 0;
+}
+
+@interface LoopbackVPN ()
+@property(nonatomic) LoopbackVPNStatus status;
+@property(nonatomic) BOOL responderRunning;
+@property(nonatomic, strong) NSDate *lastWireGuardHandshakeDate;
+@property(nonatomic, copy) NSString *lastErrorDescription;
+@property(nonatomic) int socketFD;
+@property(nonatomic) BOOL threadRunning;
+@property(nonatomic) UIBackgroundTaskIdentifier backgroundTask;
+@property(nonatomic) NSInteger keepAliveCount;
+@property(nonatomic, strong) dispatch_queue_t queue;
+@end
+
+@implementation LoopbackVPN {
+    wg_responder _responder;
+    struct sockaddr_in _peerAddress;
+    BOOL _hasPeerAddress;
+    NSDate *_lastPacketDate;
+    NSDate *_lastHandshakeAttemptDate;
+    NSInteger _handshakeAttemptsInWindow;
+}
+
++ (instancetype)shared {
+    static LoopbackVPN *manager;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ manager = [LoopbackVPN new]; });
+    return manager;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _status = LoopbackVPNStatusUnknown;
+        _socketFD = -1;
+        _backgroundTask = UIBackgroundTaskInvalid;
+        _queue = dispatch_queue_create("org.angelauramc.amethyst.loopback-vpn", DISPATCH_QUEUE_SERIAL);
+        wg_responder_init(&_responder, kResponderPrivateKey, kClientPublicKey,
+            LoopbackRandomBytes, NULL);
+    }
+    return self;
+}
+
+- (void)publishStatus:(LoopbackVPNStatus)status {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.status == status) return;
+        self.status = status;
+        NSLog(@"[LoopbackVPN] status=%ld", (long)status);
+        [NSNotificationCenter.defaultCenter postNotificationName:LoopbackVPNStatusDidChangeNotification object:self];
+    });
+}
+
+// Tunnel interfaces carry the loopback addresses themselves, which is how
+// the two VPNs are told apart before any packet reaches the responder:
+// WireGuard Loopback assigns 10.7.0.10, LocalDevVPN assigns 10.7.0.0 or
+// 10.7.1.1.
+- (LoopbackVPNStatus)interfaceStatus {
+    struct ifaddrs *interfaces = NULL;
+    if (getifaddrs(&interfaces) != 0) return LoopbackVPNStatusUnknown;
+    LoopbackVPNStatus result = LoopbackVPNStatusOff;
+    for (struct ifaddrs *iface = interfaces; iface; iface = iface->ifa_next) {
+        if (!iface->ifa_addr || iface->ifa_addr->sa_family != AF_INET) continue;
+        uint32_t address = ntohl(((struct sockaddr_in *)iface->ifa_addr)->sin_addr.s_addr);
+        if (address == 0x0A07000A) { // 10.7.0.10
+            result = LoopbackVPNStatusWireGuardWaiting;
+            break;
+        }
+        if (address == 0x0A070000 || address == 0x0A070101) { // 10.7.0.0, 10.7.1.1
+            result = LoopbackVPNStatusLocalDevVPNConnected;
+        }
+    }
+    freeifaddrs(interfaces);
+    return result;
+}
+
+- (void)refreshStatus {
+    dispatch_async(self.queue, ^{
+        LoopbackVPNStatus interface = [self interfaceStatus];
+        BOOL recentHandshake = self.lastWireGuardHandshakeDate &&
+            [NSDate.date timeIntervalSinceDate:self.lastWireGuardHandshakeDate] < 180;
+        if (interface == LoopbackVPNStatusWireGuardWaiting && recentHandshake && self.responderRunning) {
+            [self publishStatus:LoopbackVPNStatusWireGuardConnected];
+        } else if (interface == LoopbackVPNStatusLocalDevVPNConnected) {
+            [self publishStatus:LoopbackVPNStatusLocalDevVPNConnected];
+        } else if (!self.responderRunning && self.status == LoopbackVPNStatusPortConflict) {
+            // Keep the conflict visible until a retry binds successfully;
+            // the other responder may still carry the tunnel meanwhile.
+            if (interface == LoopbackVPNStatusWireGuardWaiting) {
+                [self publishStatus:LoopbackVPNStatusPortConflict];
+            } else {
+                [self publishStatus:interface];
+            }
+        } else {
+            [self publishStatus:interface];
+        }
+    });
+}
+
+- (void)start {
+    dispatch_async(self.queue, ^{
+        if (self.threadRunning) {
+            [self refreshStatusLocked];
+            return;
+        }
+        int fd = socket(AF_INET, SOCK_DGRAM, 0);
+        if (fd < 0) {
+            self.lastErrorDescription = [NSString stringWithUTF8String:strerror(errno)];
+            [self publishStatus:LoopbackVPNStatusError];
+            return;
+        }
+        struct sockaddr_in address = {0};
+        address.sin_family = AF_INET;
+        address.sin_port = htons(51820);
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (bind(fd, (struct sockaddr *)&address, sizeof(address)) != 0) {
+            int error = errno;
+            close(fd);
+            if (error == EADDRINUSE) {
+                NSLog(@"[LoopbackVPN] port 51820 is held by another loopback app");
+                [self publishStatus:LoopbackVPNStatusPortConflict];
+            } else {
+                self.lastErrorDescription = [NSString stringWithUTF8String:strerror(error)];
+                [self publishStatus:LoopbackVPNStatusError];
+            }
+            return;
+        }
+        self.socketFD = fd;
+        self.responderRunning = YES;
+        self.threadRunning = YES;
+        self.lastErrorDescription = nil;
+        NSLog(@"[LoopbackVPN] responder listening on 127.0.0.1:51820");
+        [NSThread detachNewThreadSelector:@selector(responderThread) toTarget:self withObject:nil];
+        [self refreshStatusLocked];
+    });
+}
+
+// refreshStatus without re-dispatching onto the serial queue.
+- (void)refreshStatusLocked {
+    LoopbackVPNStatus interface = [self interfaceStatus];
+    BOOL recentHandshake = self.lastWireGuardHandshakeDate &&
+        [NSDate.date timeIntervalSinceDate:self.lastWireGuardHandshakeDate] < 180;
+    if (interface == LoopbackVPNStatusWireGuardWaiting && recentHandshake && self.responderRunning) {
+        [self publishStatus:LoopbackVPNStatusWireGuardConnected];
+    } else {
+        [self publishStatus:interface];
+    }
+}
+
+- (void)responderThread {
+    @autoreleasepool {
+        uint8_t input[2048];
+        uint8_t output[2048];
+        uint8_t packet[2048];
+        while (YES) {
+            struct pollfd pfd = {.fd = self.socketFD, .events = POLLIN};
+            int ready = poll(&pfd, 1, 1000);
+            if (ready <= 0) continue;
+            struct sockaddr_in source = {0};
+            socklen_t sourceLength = sizeof(source);
+            ssize_t received = recvfrom(self.socketFD, input, sizeof(input), 0,
+                (struct sockaddr *)&source, &sourceLength);
+            if (received <= 0) continue;
+            // The responder only ever talks to the WireGuard app on this
+            // device; anything else is not our peer.
+            if (source.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) continue;
+            dispatch_sync(self.queue, ^{
+                [self handleDatagram:input length:(size_t)received from:&source
+                              output:output packet:packet];
+            });
+        }
+    }
+}
+
+- (void)handleDatagram:(uint8_t *)input length:(size_t)length
+                  from:(struct sockaddr_in *)source
+                output:(uint8_t *)output packet:(uint8_t *)packet {
+    BOOL isHandshake = length >= 4 && input[0] == 1 && input[1] == 0 && input[2] == 0 && input[3] == 0;
+    if (isHandshake) {
+        // WireGuard retries every few seconds; anything faster is noise.
+        NSDate *now = NSDate.date;
+        if (!self->_lastHandshakeAttemptDate ||
+            [now timeIntervalSinceDate:self->_lastHandshakeAttemptDate] > 60) {
+            self->_lastHandshakeAttemptDate = now;
+            self->_handshakeAttemptsInWindow = 0;
+        }
+        if (++self->_handshakeAttemptsInWindow > 30) return;
+    }
+
+    size_t outputLength = 0;
+    size_t packetLength = 0;
+    wg_event event = WG_EVENT_DROP;
+    int result = wg_responder_process_datagram(&_responder, input, length,
+        output, 2048, &outputLength, packet, 2048, &packetLength, &event);
+    if (result != WG_OK) {
+        NSLog(@"[LoopbackVPN] responder error %d", result);
+        return;
+    }
+    switch (event) {
+        case WG_EVENT_HANDSHAKE: {
+            _peerAddress = *source;
+            _hasPeerAddress = YES;
+            self.lastWireGuardHandshakeDate = NSDate.date;
+            NSLog(@"[LoopbackVPN] WireGuard handshake complete");
+            [self publishStatus:LoopbackVPNStatusWireGuardConnected];
+            if (outputLength > 0) {
+                sendto(self.socketFD, output, outputLength, 0,
+                    (struct sockaddr *)source, sizeof(*source));
+            }
+            break;
+        }
+        case WG_EVENT_DATA: {
+            _peerAddress = *source;
+            _hasPeerAddress = YES;
+            self->_lastPacketDate = NSDate.date;
+            if (![self reflectPacket:packet length:packetLength]) return;
+            size_t replyLength = 0;
+            if (wg_responder_encrypt_packet(&_responder, packet, packetLength,
+                    output, 2048, &replyLength) == WG_OK && replyLength > 0) {
+                sendto(self.socketFD, output, replyLength, 0,
+                    (struct sockaddr *)source, sizeof(*source));
+            }
+            break;
+        }
+        case WG_EVENT_KEEPALIVE:
+            _peerAddress = *source;
+            _hasPeerAddress = YES;
+            self->_lastPacketDate = NSDate.date;
+            break;
+        default:
+            break;
+    }
+}
+
+// Swap source and destination so the packet is delivered back to this
+// device as if it came from 10.7.0.1. The IPv4 and TCP/UDP checksums cover
+// the same address words either way round, so they stay valid.
+- (BOOL)reflectPacket:(uint8_t *)packet length:(size_t)length {
+    if (length < 20 || (packet[0] >> 4) != 4) return NO;
+    size_t headerLength = (packet[0] & 0x0F) * 4;
+    if (headerLength < 20 || headerLength > length) return NO;
+    uint32_t source = 0, destination = 0;
+    memcpy(&source, packet + 12, 4);
+    memcpy(&destination, packet + 16, 4);
+    // Only the loopback pair is reflected: 10.7.0.10 -> 10.7.0.1 from
+    // WireGuard, and the device's own replies 10.7.0.10 -> 10.7.0.1 are the
+    // same direction inside the tunnel.
+    if (ntohl(source) != 0x0A07000A || ntohl(destination) != 0x0A070001) {
+        NSLog(@"[LoopbackVPN] dropping non-loopback packet %u.%u.%u.%u -> %u.%u.%u.%u",
+            packet[12], packet[13], packet[14], packet[15],
+            packet[16], packet[17], packet[18], packet[19]);
+        return NO;
+    }
+    memcpy(packet + 12, &destination, 4);
+    memcpy(packet + 16, &source, 4);
+    return YES;
+}
+
+- (void)beginKeepingAliveForJIT {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.keepAliveCount++;
+        if (self.backgroundTask != UIBackgroundTaskInvalid) return;
+        __weak LoopbackVPN *weakSelf = self;
+        self.backgroundTask = [UIApplication.sharedApplication
+            beginBackgroundTaskWithName:@"AmethystLoopbackVPN"
+            expirationHandler:^{
+                LoopbackVPN *manager = weakSelf;
+                if (!manager) return;
+                NSLog(@"[LoopbackVPN] background assertion expired");
+                [UIApplication.sharedApplication endBackgroundTask:manager.backgroundTask];
+                manager.backgroundTask = UIBackgroundTaskInvalid;
+            }];
+    });
+}
+
+- (void)endKeepingAliveForJIT {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.keepAliveCount > 0) self.keepAliveCount--;
+        if (self.keepAliveCount == 0 && self.backgroundTask != UIBackgroundTaskInvalid) {
+            [UIApplication.sharedApplication endBackgroundTask:self.backgroundTask];
+            self.backgroundTask = UIBackgroundTaskInvalid;
+        }
+    });
+}
+
+- (NSString *)wireGuardConfiguration {
+    // The client private key is public by design (see above); the tunnel
+    // endpoint is this same device.
+    return @"[Interface]\n"
+        "PrivateKey = 0qKaY7MXeq1wZgs6CODDxhvdfh5lb7gCZFwR9650BFU=\n"
+        "Address = 10.7.0.10/24\n"
+        "MTU = 1280\n"
+        "\n"
+        "[Peer]\n"
+        "PublicKey = lkuDmjJKvhML5MD9cwLv1iXbVxNtCeyifvf/7AzT+x8=\n"
+        "Endpoint = 127.0.0.1:51820\n"
+        "AllowedIPs = 10.7.0.1/32\n"
+        "PersistentKeepalive = 25\n";
+}
+
+- (NSURL *)writeWireGuardConfigurationFile:(NSError **)error {
+    NSURL *file = [NSURL fileURLWithPath:
+        [NSTemporaryDirectory() stringByAppendingPathComponent:@"Loopback.conf"]];
+    if (![[self wireGuardConfiguration] writeToURL:file atomically:YES
+            encoding:NSUTF8StringEncoding error:error]) {
+        return nil;
+    }
+    return file;
+}
+
+@end

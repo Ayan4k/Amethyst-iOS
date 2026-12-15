@@ -111,6 +111,8 @@ add_executable(AngelAuraAmethyst
   sdl3_hook.m
   sdl3_gl_layer.m
   jit/BuiltinJIT.m
+  jit/LoopbackVPN.m
+  jit/wg_loopback.c
   external/fishhook/fishhook.c
   UIKit+hook.m
 

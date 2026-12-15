@@ -10,8 +10,8 @@ and StikJIT, and its minimum OS is iOS 17.4.
    Developer Mode. The app must be signed with `get-task-allow`.
 2. Obtain this device's **remote pairing file**, or use the on-device pairing
    flow below on iOS 27 or later.
-3. Open **Settings → JIT setup**, import the file if needed, connect LocalDevVPN,
-   and select **Built-in StikJIT**.
+3. Open **Setup → JIT setup**, import the file if needed, and turn on a
+   loopback VPN (see below).
 4. Optionally select **Prepare JIT** to check connectivity and prepare the DDI.
    Launching a game or JAR also performs preparation automatically.
 5. Start the game. The helper prepares the DDI, attaches to Amethyst's current
@@ -24,10 +24,28 @@ download it again. A reset is a cache operation, not confirmation that the DDI
 is mounted or JIT enabled.
 
 This integration supports importing records and pairing the same phone on iOS
-27 or later. It does not manage VPN settings. Built-in JIT is disabled in LiveContainer, simulators,
-and non-iOS device targets in this implementation. The external JIT tool and
-wait-for-debugger methods remain available. Existing installations retain the
-external method until the user selects built-in JIT.
+27 or later. Built-in StikJIT is the only JIT method.
+
+### Loopback VPN: WireGuard or LocalDevVPN
+
+The helper reaches the device's developer services at `10.7.0.1`, which needs
+a loopback VPN. Either option works:
+
+- **LocalDevVPN**: if it is already installed, just turn it on.
+- **WireGuard**: one-time setup in **Setup → JIT setup → Loopback VPN**:
+  1. Download the official WireGuard app from the App Store.
+  2. Share `Loopback.conf` from Amethyst and import it in WireGuard
+     (**Add a tunnel → Create from file or archive**); tap **Allow** if iOS
+     asks to add a VPN configuration.
+  3. Switch on the **Loopback** tunnel, then return to Amethyst.
+
+Amethyst cannot create a packet tunnel itself under free signing, so the
+WireGuard app owns the tunnel while Amethyst runs the local WireGuard peer
+(responder on `127.0.0.1:51820`) that reflects loopback packets back into
+it. The status row in JIT setup shows whether WireGuard, LocalDevVPN, or
+neither is connected, and warns if another loopback app (SideStore,
+SideInstaller, siboot) is holding the responder port. WireGuard Loopback
+needs Wi-Fi; it may not work on cellular data or in Airplane Mode.
 
 ### On-device pairing (iOS 27 or later)
 
@@ -37,8 +55,8 @@ external method until the user selects built-in JIT.
    **Settings → Privacy & Security → Developer Mode**, choose **Pair with** that
    host. Enter the pairing code shown by Amethyst's notification.
 3. Return to Amethyst. On success the remote pairing record is saved in the
-   device-only Keychain, without exporting a file. Connect LocalDevVPN and select
-   **Built-in StikJIT**, then prepare or launch a game.
+   device-only Keychain, without exporting a file. Turn on LocalDevVPN or
+   WireGuard Loopback, then prepare or launch a game.
 
 Only the same phone may connect to this pairing listener; pairing other devices
 is deliberately rejected. A failed or cancelled attempt preserves the saved

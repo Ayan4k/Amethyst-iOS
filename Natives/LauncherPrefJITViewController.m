@@ -1,9 +1,14 @@
 #import "LauncherPrefJITViewController.h"
 #import "LauncherPreferences.h"
 #import "jit/BuiltinJIT.h"
+#import "jit/LoopbackVPN.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+
+@interface LauncherPrefJITViewController ()
+@property(nonatomic, strong) NSTimer *loopbackStatusTimer;
+@end
 
 @implementation LauncherPrefJITViewController
 
@@ -12,31 +17,91 @@
     self.title = localize(@"preference.title.jit_setup", nil);
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateStatus:) name:BuiltinJITStatusDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateStatus:) name:LoopbackVPNStatusDidChangeNotification object:nil];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    // Listening before the user turns WireGuard on lets the first handshake
+    // land here and flips the status row to connected on its own.
+    [LoopbackVPN.shared start];
+    [self.tableView reloadData];
+    [self.loopbackStatusTimer invalidate];
+    __weak LauncherPrefJITViewController *weakSelf = self;
+    self.loopbackStatusTimer = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *timer) {
+        [LoopbackVPN.shared refreshStatus];
+        [weakSelf.tableView reloadData];
+    }];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self.loopbackStatusTimer invalidate];
+    self.loopbackStatusTimer = nil;
 }
 
 - (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
 
 - (void)updateStatus:(NSNotification *)notification { [self.tableView reloadData]; }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 1; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return 8;
+    return section == 0 ? 5 : 8;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return localize(@"jit.method.builtin", nil);
+    return localize(section == 0 ? @"jit.loopback.section" : @"jit.method.builtin", nil);
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    if (section == 0) return localize(@"jit.loopback.footer", nil);
     NSString *reason = BuiltinJIT.unavailableReason;
     if (reason) return reason;
     if (BuiltinJIT.isRunningInLiveContainer) return localize(@"jit.livecontainer.note", nil);
     return localize(@"jit.setup.instructions", nil);
 }
 
+- (NSString *)loopbackStatusText {
+    switch (LoopbackVPN.shared.status) {
+        case LoopbackVPNStatusWireGuardConnected:
+            return localize(@"jit.loopback.status.wireguard_connected", nil);
+        case LoopbackVPNStatusWireGuardWaiting:
+            return localize(@"jit.loopback.status.wireguard_waiting", nil);
+        case LoopbackVPNStatusLocalDevVPNConnected:
+            return localize(@"jit.loopback.status.localdev_connected", nil);
+        case LoopbackVPNStatusPortConflict:
+            return localize(@"jit.loopback.status.conflict", nil);
+        case LoopbackVPNStatusError:
+            return [NSString stringWithFormat:localize(@"jit.loopback.status.error", nil),
+                LoopbackVPN.shared.lastErrorDescription ?: @""];
+        default:
+            return localize(@"jit.loopback.status.off", nil);
+    }
+}
+
+- (UITableViewCell *)loopbackCellForRow:(NSInteger)row {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    cell.textLabel.numberOfLines = cell.detailTextLabel.numberOfLines = 0;
+    NSArray *titles = @[@"jit.loopback.status.title", @"jit.loopback.step1.title", @"jit.loopback.step2.title",
+        @"jit.loopback.step3.title", @"jit.loopback.localdev.title"];
+    NSArray *details = @[[self loopbackStatusText], localize(@"jit.loopback.step1.detail", nil),
+        localize(@"jit.loopback.step2.detail", nil), localize(@"jit.loopback.step3.detail", nil),
+        localize(@"jit.loopback.localdev.detail", nil)];
+    cell.textLabel.text = localize(titles[row], nil);
+    cell.detailTextLabel.text = details[row];
+    if (row == 0 || row == 4) {
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        cell.userInteractionEnabled = NO;
+    } else {
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    }
+    return cell;
+}
+
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    if (indexPath.section == 0) return [self loopbackCellForRow:indexPath.row];
     cell.textLabel.numberOfLines = cell.detailTextLabel.numberOfLines = 0;
     BuiltinJIT *jit = BuiltinJIT.shared;
     BOOL available = BuiltinJIT.unavailableReason == nil;
@@ -88,8 +153,67 @@
 
 - (void)changeForceScript:(UISwitch *)sender { setPrefBool(@"jit.force_script", sender.on); }
 
+- (void)openWireGuardAppStore {
+    NSURL *url = [NSURL URLWithString:@"https://apps.apple.com/us/app/wireguard/id1441195209"];
+    [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+}
+
+- (void)shareLoopbackConfigurationFromCell:(UITableViewCell *)cell {
+    NSError *error;
+    NSURL *file = [LoopbackVPN.shared writeWireGuardConfigurationFile:&error];
+    if (!file) {
+        showDialog(localize(@"Error", nil), error.localizedDescription);
+        return;
+    }
+    UIActivityViewController *share = [[UIActivityViewController alloc]
+        initWithActivityItems:@[file] applicationActivities:nil];
+    share.popoverPresentationController.sourceView = cell;
+    share.popoverPresentationController.sourceRect = cell.bounds;
+    [self presentViewController:share animated:YES completion:nil];
+}
+
+- (void)showLoopbackImportInstructionsFromCell:(UITableViewCell *)cell {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:localize(@"jit.loopback.share.title", nil)
+        message:localize(@"jit.loopback.share.message", nil)
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
+        style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"jit.loopback.appstore.action", nil)
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [self openWireGuardAppStore];
+        }]];
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"jit.loopback.share.action", nil)
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [self shareLoopbackConfigurationFromCell:cell];
+        }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.section == 0) {
+        UITableViewCell *cell = [tableView cellForRowAtIndexPath:indexPath];
+        switch (indexPath.row) {
+            case 1: [self openWireGuardAppStore]; break;
+            case 2: [self showLoopbackImportInstructionsFromCell:cell]; break;
+            case 3: {
+                UIAlertController *alert = [UIAlertController
+                    alertControllerWithTitle:localize(@"jit.loopback.step3.title", nil)
+                    message:localize(@"jit.loopback.step3.message", nil)
+                    preferredStyle:UIAlertControllerStyleAlert];
+                [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
+                    style:UIAlertActionStyleCancel handler:nil]];
+                [alert addAction:[UIAlertAction actionWithTitle:localize(@"jit.loopback.appstore.action", nil)
+                    style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                        [self openWireGuardAppStore];
+                    }]];
+                [self presentViewController:alert animated:YES completion:nil];
+                break;
+            }
+        }
+        return;
+    }
     __weak LauncherPrefJITViewController *weakSelf = self;
     void (^completion)(NSError *) = ^(NSError *error) {
         [weakSelf.tableView reloadData];
