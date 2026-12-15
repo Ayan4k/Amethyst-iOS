@@ -272,6 +272,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
 - (void)installForgeHeadlessWithPath:(NSString *)path
                               vendor:(NSString *)vendor
+                    minecraftVersion:(NSString *)minecraftVersion
                            presenter:(UIViewController *)presenter
                           completion:(void (^)(BOOL success, NSString *message))completion {
     if (AMHeadlessInstallerIsActive()) {
@@ -279,11 +280,18 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         return;
     }
     NSString *errorMessage;
-    int requiredJavaVersion = AMRequiredJavaVersionForJar(path, &errorMessage);
-    if (!requiredJavaVersion) {
+    int jarJavaVersion = AMRequiredJavaVersionForJar(path, &errorMessage);
+    if (!jarJavaVersion) {
         completion(NO, errorMessage ?: @"Could not read the installer jar.");
         return;
     }
+    // The installer Main-Class is Java 8 even for modern Minecraft, but its
+    // processors run against the target game and need that game's Java.
+    // Running Forge 26.4's installer on Java 8 died in jni_RegisterNatives.
+    int targetJavaVersion = AMRequiredJavaVersionForMinecraftVersion(minecraftVersion);
+    int requiredJavaVersion = MAX(jarJavaVersion, targetJavaVersion);
+    NSLog(@"[ForgeInstaller] Minecraft %@ needs Java %d, installer jar needs Java %d, using Java %d or later",
+        minecraftVersion, targetJavaVersion, jarJavaVersion, requiredJavaVersion);
     NSString *gameDir = @(getenv("GAME_DIR") ?: "");
     [self invokeAfterJITEnabledFromPresenter:presenter handler:^{
         AMBeginHeadlessInstaller(^(int exitCode) {

@@ -12,6 +12,7 @@ NSMutableArray<NSDictionary *> *localVersionList, *remoteVersionList;
 // Completion runs on the main queue.
 - (void)installForgeHeadlessWithPath:(NSString *)path
                               vendor:(NSString *)vendor
+                    minecraftVersion:(NSString *)minecraftVersion
                            presenter:(UIViewController *)presenter
                           completion:(void (^)(BOOL success, NSString *message))completion;
 - (void)fetchLocalVersionList;
