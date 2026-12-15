@@ -269,30 +269,52 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
     UIImage *image = [UIImage systemImageNamed:symbol withConfiguration:config];
     if (!image) image = [UIImage systemImageNamed:@"arrow.down.circle" withConfiguration:config];
 
-    // Build a fresh item and swap it into every navigation bar that holds
-    // the old one. The same item instance used to be shared by the menu and
-    // every content screen, and mutating its image/tint in place did not
-    // redraw the Profiles bar, so it kept the grey checking symbol even
-    // though the automatic check had finished. Reassigning the items array
-    // forces each bar to redraw with the new state.
-    UIBarButtonItem *oldItem = self.updateBtnItem;
-    UIBarButtonItem *newItem = [[UIBarButtonItem alloc] initWithImage:image
+    // Every screen gets its OWN item instance, tagged so it can be found
+    // again. Two things kept Profiles showing the grey checking symbol
+    // after the log already said state=1: the initial Profiles screen on
+    // display is not the instance stored in self.options (that array only
+    // syncs with the content navigation controller when another row is
+    // selected), so swapping the old item in the options' screens never
+    // touched the visible bar; and one shared item instance cannot render
+    // in several navigation bars at once. So collect the options' screens
+    // AND the content navigation controller's actual stack, and replace
+    // the tagged item in each with a fresh instance.
+    const NSInteger updateItemTag = 0xA5E7;
+    UIBarButtonItem *(^makeItem)(void) = ^UIBarButtonItem *{
+        UIBarButtonItem *item = [[UIBarButtonItem alloc] initWithImage:image
                                                                   style:UIBarButtonItemStylePlain
                                                                  target:self
                                                                  action:@selector(updateButtonTapped:)];
-    newItem.tintColor = color;
-    newItem.accessibilityLabel = label;
-    self.updateBtnItem = newItem;
-    self.navigationItem.rightBarButtonItem = newItem;
+        item.tintColor = color;
+        item.accessibilityLabel = label;
+        item.tag = updateItemTag;
+        return item;
+    };
+    self.updateBtnItem = makeItem();
+    self.navigationItem.rightBarButtonItem = makeItem();
+
+    NSMutableSet<UIViewController *> *screens = [NSMutableSet set];
     for (LauncherMenuCustomItem *option in self.options) {
-        UIViewController *vc = option.vcArray.firstObject;
-        NSArray<UIBarButtonItem *> *items = vc.navigationItem.rightBarButtonItems;
-        if (!oldItem || ![items containsObject:oldItem]) continue;
-        NSMutableArray<UIBarButtonItem *> *updated = items.mutableCopy;
-        updated[[items indexOfObject:oldItem]] = newItem;
-        vc.navigationItem.rightBarButtonItems = updated;
+        [screens addObjectsFromArray:option.vcArray ?: @[]];
     }
-    NSLog(@"[UpdateCheck] icon refreshed state=%ld", (long)self.updateState);
+    if (self.splitViewController.viewControllers.count > 1) {
+        [screens addObjectsFromArray:contentNavigationController.viewControllers ?: @[]];
+    }
+    NSUInteger replaced = 0;
+    for (UIViewController *vc in screens) {
+        NSArray<UIBarButtonItem *> *items = vc.navigationItem.rightBarButtonItems;
+        if (!items.count) continue;
+        NSMutableArray<UIBarButtonItem *> *updated = nil;
+        for (NSUInteger i = 0; i < items.count; i++) {
+            if (items[i].tag != updateItemTag) continue;
+            if (!updated) updated = items.mutableCopy;
+            updated[i] = makeItem();
+            replaced++;
+        }
+        if (updated) vc.navigationItem.rightBarButtonItems = updated;
+    }
+    NSLog(@"[UpdateCheck] icon refreshed state=%ld replaced=%lu screens=%lu",
+          (long)self.updateState, (unsigned long)replaced, (unsigned long)screens.count);
 }
 
 - (void)updateButtonTapped:(id)sender {
@@ -519,7 +541,7 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
             [contentNavigationController setViewControllers:selected.vcArray animated:NO];
             self.lastSelectedIndex = indexPath.row;
         }
-        selected.vcArray[0].navigationItem.rightBarButtonItems = @[self.accountBtnItem, self.updateBtnItem];
+        selected.vcArray[0].navigationItem.rightBarButtonItems = @[self.accountBtnItem, [self drawUpdateButton]];
         if (@available(iOS 26.0, *)) {
             // iOS 26 split view adds its own sidebar toggle to the detail
             // navigation bar. Assigning displayModeButtonItem as well left
