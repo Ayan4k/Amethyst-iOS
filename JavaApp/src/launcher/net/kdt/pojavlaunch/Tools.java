@@ -79,7 +79,7 @@ public final class Tools {
             }
         }
 
-        preloadSignedBlaze3dPackages(loader);
+        preloadSignedBlaze3dPackages(loader, launchClassPath);
 
         Class<?> clazz = loader.loadClass(versionInfo.mainClass);
         Method method = clazz.getMethod("main", String[].class);
@@ -108,38 +108,59 @@ public final class Tools {
     // from every mirrored package up front makes the skip deterministic:
     // mirrors are skipped and every blaze3d class resolves from the
     // signed game jar. Classes are loaded, not initialized.
-    private static void preloadSignedBlaze3dPackages(ClassLoader loader) {
+    private static void preloadSignedBlaze3dPackages(ClassLoader loader, String launchClassPath) {
         if (!"1".equals(System.getenv("AME_METALLUM"))) return;
-        String[][] representatives = {
-            {"com.mojang.blaze3d.IndexType", "com.mojang.blaze3d.PrimitiveTopology"},
-            {"com.mojang.blaze3d.buffers.GpuFence", "com.mojang.blaze3d.buffers.GpuBuffer"},
-            {"com.mojang.blaze3d.opengl.DirectStateAccess", "com.mojang.blaze3d.opengl.GlSampler"},
-            {"com.mojang.blaze3d.pipeline.BlendEquation", "com.mojang.blaze3d.pipeline.RenderPipeline"},
-            {"com.mojang.blaze3d.platform.PolygonMode", "com.mojang.blaze3d.platform.BlendFactor"},
-            {"com.mojang.blaze3d.shaders.ShaderType", "com.mojang.blaze3d.shaders.UniformType"},
-            {"com.mojang.blaze3d.systems.DeviceType", "com.mojang.blaze3d.systems.GpuBackend"},
-            {"com.mojang.blaze3d.textures.FilterMode", "com.mojang.blaze3d.textures.AddressMode"},
-            {"com.mojang.blaze3d.util.TransientBlockAllocator"},
-            {"com.mojang.blaze3d.vertex.VertexFormatElement", "com.mojang.blaze3d.vertex.PoseStack"},
-            {"com.mojang.blaze3d.vulkan.Destroyable", "com.mojang.blaze3d.vulkan.VulkanDebug"},
-            {"com.mojang.blaze3d.vulkan.checkpoints.CheckpointExtension"},
-            {"com.mojang.blaze3d.vulkan.glsl.ShaderCompileException", "com.mojang.blaze3d.vulkan.glsl.SpvVariable"},
-        };
+        // Do not guess representative class names: they change between game
+        // versions (on 26.4 only 2 of 13 guessed names existed, the rest
+        // were ClassNotFound and their packages stayed poisonable). Scan
+        // the actual launch classpath jars for blaze3d classes and load
+        // one signed class from every package that is really there.
+        java.util.Map<String, java.util.List<String>> byPackage =
+            new java.util.TreeMap<String, java.util.List<String>>();
+        String[] paths = (launchClassPath + ":" + System.getProperty("java.class.path")).split(":");
+        for (String path : paths) {
+            if (path.isEmpty() || !path.endsWith(".jar")) continue;
+            java.util.jar.JarFile jar = null;
+            try {
+                jar = new java.util.jar.JarFile(path);
+                java.util.Enumeration<java.util.jar.JarEntry> entries = jar.entries();
+                while (entries.hasMoreElements()) {
+                    String entry = entries.nextElement().getName();
+                    if (!entry.startsWith("com/mojang/blaze3d/") || !entry.endsWith(".class")) continue;
+                    String className = entry.substring(0, entry.length() - 6).replace('/', '.');
+                    if (className.contains("$") || className.endsWith(".package-info")
+                            || className.endsWith(".module-info")) continue;
+                    int dot = className.lastIndexOf('.');
+                    String pkg = className.substring(0, dot);
+                    java.util.List<String> list = byPackage.get(pkg);
+                    if (list == null) {
+                        list = new ArrayList<String>();
+                        byPackage.put(pkg, list);
+                    }
+                    if (!list.contains(className)) list.add(className);
+                }
+            } catch (Throwable t) {
+                log("[Metallum] blaze3d scan skipped " + path + ": " + t);
+            } finally {
+                if (jar != null) try { jar.close(); } catch (Throwable ignored) {}
+            }
+        }
         int loaded = 0;
-        for (String[] group : representatives) {
+        for (java.util.Map.Entry<String, java.util.List<String>> e : byPackage.entrySet()) {
             boolean ok = false;
-            for (String name : group) {
+            for (String name : e.getValue()) {
                 try {
                     Class.forName(name, false, loader);
                     ok = true;
                     break;
                 } catch (Throwable t) {
-                    log("[Metallum] signed-package preload missed " + name + ": " + t);
+                    // try the next class in the same package
                 }
             }
             if (ok) loaded++;
+            else log("[Metallum] signed-package preload failed for " + e.getKey());
         }
-        log("[Metallum] preloaded signed blaze3d packages " + loaded + "/" + representatives.length
+        log("[Metallum] preloaded signed blaze3d packages " + loaded + "/" + byPackage.size()
             + " so agent mirrors are skipped (signer guard)");
     }
 
