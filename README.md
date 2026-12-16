@@ -45,6 +45,9 @@
 
 🚀 Go to **Setup → JIT setup** and follow the on-screen steps. JIT is built into Amethyst — you don't need StikDebug or any other JIT app.
 
+> [!IMPORTANT]
+> If you run Amethyst inside **LiveContainer**, make sure the **Help process** option is turned **on** in LiveContainer before you start.
+
 ### 🌐 Loopback VPN (one-time setup)
 
 Amethyst needs a loopback VPN so it can talk to your own device. Set it up once:
