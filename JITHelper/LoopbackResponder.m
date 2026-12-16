@@ -69,39 +69,13 @@ static BOOL HelperResponderRunning = NO;
 static volatile BOOL HelperResponderStop = NO;
 static dispatch_semaphore_t HelperResponderExited = NULL;
 
-static void HelperResponderThread(void) {
+// The socket is created and bound synchronously in
+// AmethystStartHelperLoopbackResponder, before prepareDevice/enableJIT
+// touch 10.7.0.1.  Starting it async raced the first connection: on a
+// slower device the SYN entered the tunnel before anything listened on
+// 51820 and Prepare timed out even though WireGuard showed Connected.
+static void HelperResponderThread(int fd) {
     @autoreleasepool {
-        int fd = socket(AF_INET, SOCK_DGRAM, 0);
-        if (fd < 0) {
-            NSLog(@"[LoopbackVPN] helper responder socket failed (%s)", strerror(errno));
-            pthread_mutex_lock(&HelperResponderLock);
-            HelperResponderRunning = NO;
-            dispatch_semaphore_t exited = HelperResponderExited;
-            pthread_mutex_unlock(&HelperResponderLock);
-            if (exited) dispatch_semaphore_signal(exited);
-            return;
-        }
-        struct sockaddr_in address = {0};
-        address.sin_family = AF_INET;
-        address.sin_port = htons(51820);
-        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        if (bind(fd, (struct sockaddr *)&address, sizeof(address)) != 0) {
-            // Another loopback app holds the port, or LocalDevVPN is in
-            // use and needs no responder.  Either way, do not fail JIT.
-            NSLog(@"[LoopbackVPN] helper responder could not bind 51820 (%s); continuing",
-                strerror(errno));
-            close(fd);
-            pthread_mutex_lock(&HelperResponderLock);
-            HelperResponderRunning = NO;
-            dispatch_semaphore_t exited = HelperResponderExited;
-            pthread_mutex_unlock(&HelperResponderLock);
-            if (exited) dispatch_semaphore_signal(exited);
-            return;
-        }
-        int bufferSize = 4 << 20;
-        setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &bufferSize, sizeof(bufferSize));
-        setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &bufferSize, sizeof(bufferSize));
-        NSLog(@"[LoopbackVPN] helper responder listening on 127.0.0.1:51820");
 
         wg_responder responder;
         wg_responder_init(&responder, kResponderPrivateKey, kClientPublicKey,
@@ -156,19 +130,58 @@ static void HelperResponderThread(void) {
     }
 }
 
-void AmethystStartHelperLoopbackResponder(void) {
+// Returns 0 once the responder is bound and listening, or the errno
+// that prevented binding (EADDRINUSE when another loopback app holds
+// the port) so the caller can fail with a clear message instead of a
+// silent tunnel timeout.
+int AmethystStartHelperLoopbackResponder(void) {
     pthread_mutex_lock(&HelperResponderLock);
     if (HelperResponderRunning) {
         pthread_mutex_unlock(&HelperResponderLock);
-        return;
+        return 0;
     }
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) {
+        int error = errno;
+        NSLog(@"[LoopbackVPN] helper responder socket failed (%s)", strerror(error));
+        pthread_mutex_unlock(&HelperResponderLock);
+        return error;
+    }
+    struct sockaddr_in address = {0};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(51820);
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    // The host stops its responder before this request, but its socket
+    // can take a moment to release.  Retry briefly before giving up.
+    int error = 0;
+    for (int attempt = 0; attempt < 20; attempt++) {
+        if (bind(fd, (struct sockaddr *)&address, sizeof(address)) == 0) {
+            error = 0;
+            break;
+        }
+        error = errno;
+        if (error != EADDRINUSE) break;
+        usleep(100 * 1000);
+    }
+    if (error != 0) {
+        NSLog(@"[LoopbackVPN] helper responder could not bind 51820 (%s)",
+            strerror(error));
+        close(fd);
+        pthread_mutex_unlock(&HelperResponderLock);
+        return error;
+    }
+    int bufferSize = 4 << 20;
+    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &bufferSize, sizeof(bufferSize));
+    setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &bufferSize, sizeof(bufferSize));
+    NSLog(@"[LoopbackVPN] helper responder listening on 127.0.0.1:51820");
     HelperResponderRunning = YES;
     HelperResponderStop = NO;
     HelperResponderExited = dispatch_semaphore_create(0);
     pthread_mutex_unlock(&HelperResponderLock);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        HelperResponderThread();
+        HelperResponderThread(fd);
     });
+    return 0;
 }
 
 // Stop the responder and wait until the socket is closed, so the host

@@ -6,7 +6,7 @@ import StikJIT
 // host-side responder dies mid-Prepare/Enable and the connection to
 // 10.7.0.1 resets.  This process is not suspended when it attaches.
 @_silgen_name("AmethystStartHelperLoopbackResponder")
-func AmethystStartHelperLoopbackResponder()
+func AmethystStartHelperLoopbackResponder() -> Int32
 
 @_silgen_name("AmethystStopHelperLoopbackResponder")
 func AmethystStopHelperLoopbackResponder()
@@ -68,10 +68,14 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
             let pairingURL = manager.temporaryDirectory.appendingPathComponent("amethyst-jit-pairing-\(UUID().uuidString).plist")
             defer { try? manager.removeItem(at: pairingURL) }
             try pairing.write(to: pairingURL, options: [.atomic, .completeFileProtection])
-            // Bind the loopback responder before touching 10.7.0.1.  The
-            // host stopped its own responder to free the port; if another
-            // app holds it (or LocalDevVPN is in use) this is a no-op.
-            AmethystStartHelperLoopbackResponder()
+            // Bind the loopback responder synchronously before touching
+            // 10.7.0.1.  The host stopped its own responder to free the
+            // port; if another app still holds it, fail clearly instead
+            // of timing out inside the tunnel.
+            let bindError = AmethystStartHelperLoopbackResponder()
+            if bindError != 0 {
+                throw failure("Another loopback app is using port 51820. Close SideStore, SideInstaller, or any other loopback app, then try again.")
+            }
             if operation == "prepare" {
                 switch StikJIT.prepareDevice(pairingFile: pairingURL, paths: paths, progress: report) {
                 case .ready:
