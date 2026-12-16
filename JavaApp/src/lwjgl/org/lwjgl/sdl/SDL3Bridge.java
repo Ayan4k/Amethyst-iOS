@@ -122,6 +122,7 @@ final class SDL3Bridge {
     }
     static native long nativeInvokeOnMain(long functionAddress, long a0, long a1, long a2, long a3);
     static native void nativeRegisterInput();
+    private static native long nativeMouseTouchCallback();
     static native void nativeSetGrabbing(boolean grabbing);
     static native void nativeSetControllerPassthrough(boolean passthrough);
     static native String nativeLastMainError();
@@ -180,6 +181,7 @@ final class SDL3Bridge {
     private static final int INPUT_SCREEN = 5;
     private static final int INPUT_TOUCH = 6;
     private static final int INPUT_GUI_TOUCH = 7;
+    private static final int INPUT_TOUCH_HINT = 8;
 
     private static final int ACTION_DOWN = 0;
     private static final int ACTION_UP = 1;
@@ -289,19 +291,65 @@ final class SDL3Bridge {
             registered = true;
             nativeRegisterInput();
         }
+        watchTouchHint();
         trace("[SDL3 TRACE] input bridge registered, windowID=" + inputWindowId);
         winW = 0;
         refreshWindowSize();
+    }
+
+    private static long hintCallback;
+    private static volatile boolean touchRequested;
+    private static boolean usingHint;
+
+    static void watchTouchHint() {
+        if (hintCallback != 0 || !Boolean.getBoolean("amethyst.sdl.directTouch")) return;
+        // SDL immediately announces the current value. Never claim an existing setting.
+        if (SDLHints.SDL_GetHint(SDLHints.SDL_HINT_MOUSE_TOUCH_EVENTS) != null) return;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            long key = MemoryUtil.memAddress(stack.UTF8(SDLHints.SDL_HINT_MOUSE_TOUCH_EVENTS));
+            long callback = nativeMouseTouchCallback();
+            if (SDLHints.nSDL_AddHintCallback(key, callback, 0L)) hintCallback = callback;
+        }
+    }
+
+    static void windowClosing(long window) {
+        if (window != inputWindow || hintCallback == 0) return;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            long key = MemoryUtil.memAddress(stack.UTF8(SDLHints.SDL_HINT_MOUSE_TOUCH_EVENTS));
+            SDLHints.nSDL_RemoveHintCallback(key, hintCallback, 0L);
+        }
+        hintCallback = 0;
+        touchRequested = false;
+        endPoll();
+    }
+
+    static void endPoll() {
+        boolean requested = touchRequested;
+        if (usingHint != requested) {
+            usingHint = requested;
+            AmethystTouch.setMode(requested, requested && !grabbed);
+        }
+        if (usingHint) AmethystTouch.endPoll();
     }
 
     // relative mouse mode == amethyst's "grabbing" (hides the virtual mouse, shows in-game controls)
     static void setGrabbing(boolean enabled) {
         grabbed = enabled;
         nativeSetGrabbing(enabled);
+        if (usingHint) AmethystTouch.setMode(true, !enabled);
     }
 
     // called from native on whatever thread uikit delivered the event on
-    static synchronized void onInput(int kind, int a, int b, int c, int d, float f1, float f2) {
+    static void onInput(int kind, int a, int b, int c, int d, float f1, float f2) {
+        // SDL may hold the hint lock on any thread. Defer UIKit work to the event pump.
+        if (kind == INPUT_TOUCH_HINT) {
+            touchRequested = a != 0;
+            return;
+        }
+        dispatchInput(kind, a, b, c, d, f1, f2);
+    }
+
+    private static synchronized void dispatchInput(int kind, int a, int b, int c, int d, float f1, float f2) {
         if (inputWindow == 0L) {
             return;
         }
@@ -732,6 +780,9 @@ final class SDL3Bridge {
                 checkControllerPassthrough();
             }
             int type = MemoryUtil.memGetInt(event);
+            if (usingHint && type >= SDLEvents.SDL_EVENT_FINGER_DOWN && type <= SDLEvents.SDL_EVENT_FINGER_CANCELED) {
+                AmethystTouch.receivedIfTracking(event);
+            }
             if (usesHostSurface(inputWindow) && (type == SDLEvents.SDL_EVENT_WINDOW_RESIZED ||
                     type == SDLEvents.SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) &&
                     MemoryUtil.memGetInt(event + SDL_WindowEvent.WINDOWID) == inputWindowId) {

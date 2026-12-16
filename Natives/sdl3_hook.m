@@ -12,6 +12,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include "jni.h"
+#include "sdl3_hook.h"
 #include "renderer_info.h"
 #include "ctxbridges/osm_bridge.h"
 #include "ctxbridges/vk_bridge.h"
@@ -1066,6 +1067,16 @@ void AmethystSDL3ForwardInput(int kind, int a, int b, int c, int d, float f1, fl
         (*env)->ExceptionDescribe(env);
         (*env)->ExceptionClear(env);
     }
+}
+
+// Use a static callback on iOS so registering a hint needs no executable Java trampoline.
+static void AMMouseTouchHint(void *context, const char *name, const char *oldValue, const char *value) {
+    AmethystSDL3ForwardInput(AM_SDL_INPUT_TOUCH_HINT, !oldValue && value && strcmp(value, "0") == 0, 0, 0, 0, 0, 0);
+}
+
+JNIEXPORT jlong JNICALL
+Java_org_lwjgl_sdl_SDL3Bridge_nativeMouseTouchCallback(JNIEnv *env, jclass clazz) {
+    return (jlong)(uintptr_t)AMMouseTouchHint;
 }
 
 JNIEXPORT void JNICALL

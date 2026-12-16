@@ -1331,6 +1331,7 @@ public class SDLVideo {
          SDL3GL.once("window.shared." + window, "SDL_DestroyWindow(0x" + Long.toHexString(window) + ") skipped, the window is still in use");
          return;
       }
+      SDL3Bridge.windowClosing(window);
       SDL3GLContext.windowGone(window);
       SDL3Bridge.clearHostWindow(window);
       SDL3Bridge.armExitWatchdog("SDL_DestroyWindow");
