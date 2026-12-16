@@ -1,0 +1,39 @@
+name: Publish release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Build run ID to take artifacts from
+        required: true
+      tag:
+        description: Release tag to upload to and publish
+        required: true
+        default: '5.0'
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download ${{ inputs.run_id }} --repo ${{ github.repository }} --dir artifacts
+          find artifacts -type f -ls
+      - name: Upload assets to draft release and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          IPA=$(find artifacts -name '*.ipa' | head -1)
+          TIPA=$(find artifacts -name '*.tipa' | head -1)
+          echo "IPA=$IPA"
+          echo "TIPA=$TIPA"
+          test -n "$IPA" && test -n "$TIPA"
+          gh release upload ${{ inputs.tag }} "$IPA" "$TIPA" --repo ${{ github.repository }} --clobber
+          gh release edit ${{ inputs.tag }} --repo ${{ github.repository }} --draft=false --latest
+          gh release view ${{ inputs.tag }} --repo ${{ github.repository }}
