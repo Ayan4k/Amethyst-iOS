@@ -79,6 +79,8 @@ public final class Tools {
             }
         }
 
+        preloadSignedBlaze3dPackages(loader);
+
         Class<?> clazz = loader.loadClass(versionInfo.mainClass);
         Method method = clazz.getMethod("main", String[].class);
         installShutdownDump(Thread.currentThread());
@@ -91,6 +93,54 @@ public final class Tools {
             cause.printStackTrace();
             throw cause;
         }
+    }
+
+    // The metallum agent defines unsigned mirror classes for the
+    // com.mojang.blaze3d.* packages into this loader. The game jar is
+    // signed, so if a mirror is defined before any signed class from the
+    // same package, the package is poisoned: the first real game class
+    // loaded afterwards (e.g. blaze3d.buffers.Std140SizeCalculator from
+    // RenderSystem.<clinit>) dies with "signer information does not match
+    // signer information of other classes in the same package". The agent
+    // already skips its mirrors for packages that already hold signed
+    // classes (its [BLAZE3D-SIGNER] path), but that only triggers for
+    // packages the game happened to load first. Loading one signed class
+    // from every mirrored package up front makes the skip deterministic:
+    // mirrors are skipped and every blaze3d class resolves from the
+    // signed game jar. Classes are loaded, not initialized.
+    private static void preloadSignedBlaze3dPackages(ClassLoader loader) {
+        if (!"1".equals(System.getenv("AME_METALLUM"))) return;
+        String[][] representatives = {
+            {"com.mojang.blaze3d.IndexType", "com.mojang.blaze3d.PrimitiveTopology"},
+            {"com.mojang.blaze3d.buffers.GpuFence", "com.mojang.blaze3d.buffers.GpuBuffer"},
+            {"com.mojang.blaze3d.opengl.DirectStateAccess", "com.mojang.blaze3d.opengl.GlSampler"},
+            {"com.mojang.blaze3d.pipeline.BlendEquation", "com.mojang.blaze3d.pipeline.RenderPipeline"},
+            {"com.mojang.blaze3d.platform.PolygonMode", "com.mojang.blaze3d.platform.BlendFactor"},
+            {"com.mojang.blaze3d.shaders.ShaderType", "com.mojang.blaze3d.shaders.UniformType"},
+            {"com.mojang.blaze3d.systems.DeviceType", "com.mojang.blaze3d.systems.GpuBackend"},
+            {"com.mojang.blaze3d.textures.FilterMode", "com.mojang.blaze3d.textures.AddressMode"},
+            {"com.mojang.blaze3d.util.TransientBlockAllocator"},
+            {"com.mojang.blaze3d.vertex.VertexFormatElement", "com.mojang.blaze3d.vertex.PoseStack"},
+            {"com.mojang.blaze3d.vulkan.Destroyable", "com.mojang.blaze3d.vulkan.VulkanDebug"},
+            {"com.mojang.blaze3d.vulkan.checkpoints.CheckpointExtension"},
+            {"com.mojang.blaze3d.vulkan.glsl.ShaderCompileException", "com.mojang.blaze3d.vulkan.glsl.SpvVariable"},
+        };
+        int loaded = 0;
+        for (String[] group : representatives) {
+            boolean ok = false;
+            for (String name : group) {
+                try {
+                    Class.forName(name, false, loader);
+                    ok = true;
+                    break;
+                } catch (Throwable t) {
+                    log("[Metallum] signed-package preload missed " + name + ": " + t);
+                }
+            }
+            if (ok) loaded++;
+        }
+        log("[Metallum] preloaded signed blaze3d packages " + loaded + "/" + representatives.length
+            + " so agent mirrors are skipped (signer guard)");
     }
 
     private static void log(String line) {
