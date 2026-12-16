@@ -861,16 +861,7 @@ patch -p1 -F0 <<'MESA_PATCH'
  VkPipeline
 --- a/src/gallium/drivers/zink/zink_screen.c
 +++ b/src/gallium/drivers/zink/zink_screen.c
-@@ -295,8 +295,10 @@
- static bool
- disk_cache_init(struct zink_screen *screen)
- {
-    if (zink_debug & ZINK_DEBUG_SHADERDB)
-       return true;
- 
- #ifdef ENABLE_SHADER_CACHE
-    struct mesa_blake3 ctx;
-@@ -2991,6 +2993,16 @@
+@@ -2991,6 +2991,16 @@
        break;
     }
  
