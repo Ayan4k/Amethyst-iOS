@@ -66,6 +66,9 @@
 // Update status icon in the top bar: 0 checking, 1 up to date,
 // 2 update available, 3 check failed/unknown.
 @property(nonatomic) UIBarButtonItem *updateBtnItem;
+// Every update icon ever handed out, weakly held, so a state change can
+// mutate the exact instances already sitting in navigation bars.
+@property(nonatomic) NSHashTable<UIBarButtonItem *> *updateBtnItems;
 @property(nonatomic) NSInteger updateState;
 @property(nonatomic) NSString *availableUpdateVersion;
 @property(nonatomic) NSString *availableUpdatePage;
@@ -242,16 +245,7 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
     [NSNotificationCenter.defaultCenter removeObserver:self];
 }
 
-- (UIBarButtonItem *)drawUpdateButton {
-    // Always rebuild from the current state: screens such as Profiles ask
-    // for the icon in viewWillAppear, and returning the cached item left
-    // them showing the grey "checking" symbol after the automatic check
-    // had already finished.
-    [self refreshUpdateButton];
-    return self.updateBtnItem;
-}
-
-- (void)refreshUpdateButton {
+- (UIBarButtonItem *)makeUpdateButtonItem {
     NSString *symbol;
     UIColor *color;
     NSString *label;
@@ -280,53 +274,51 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
     UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightSemibold];
     UIImage *image = [UIImage systemImageNamed:symbol withConfiguration:config];
     if (!image) image = [UIImage systemImageNamed:@"arrow.down.circle" withConfiguration:config];
+    UIBarButtonItem *item = [[UIBarButtonItem alloc] initWithImage:image
+                                                              style:UIBarButtonItemStylePlain
+                                                             target:self
+                                                             action:@selector(updateButtonTapped:)];
+    item.tintColor = color;
+    item.accessibilityLabel = label;
+    if (!self.updateBtnItems) {
+        self.updateBtnItems = [NSHashTable weakObjectsHashTable];
+    }
+    [self.updateBtnItems addObject:item];
+    return item;
+}
 
-    // Every screen gets its OWN item instance, tagged so it can be found
-    // again. Two things kept Profiles showing the grey checking symbol
-    // after the log already said state=1: the initial Profiles screen on
-    // display is not the instance stored in self.options (that array only
-    // syncs with the content navigation controller when another row is
-    // selected), so swapping the old item in the options' screens never
-    // touched the visible bar; and one shared item instance cannot render
-    // in several navigation bars at once. So collect the options' screens
-    // AND the content navigation controller's actual stack, and replace
-    // the tagged item in each with a fresh instance.
-    const NSInteger updateItemTag = 0xA5E7;
-    UIBarButtonItem *(^makeItem)(void) = ^UIBarButtonItem *{
-        UIBarButtonItem *item = [[UIBarButtonItem alloc] initWithImage:image
-                                                                  style:UIBarButtonItemStylePlain
-                                                                 target:self
-                                                                 action:@selector(updateButtonTapped:)];
-        item.tintColor = color;
-        item.accessibilityLabel = label;
-        item.tag = updateItemTag;
-        return item;
-    };
-    self.updateBtnItem = makeItem();
-    self.navigationItem.rightBarButtonItem = makeItem();
+- (UIBarButtonItem *)drawUpdateButton {
+    // A fresh registered instance in the current state. Registering it is
+    // what lets the next state change reach whichever screen shows it,
+    // including the initial Profiles screen, which is not the instance
+    // stored in self.options and may not be in the content stack yet when
+    // the automatic check finishes.
+    self.updateBtnItem = [self makeUpdateButtonItem];
+    return self.updateBtnItem;
+}
 
-    NSMutableSet<UIViewController *> *screens = [NSMutableSet set];
-    for (LauncherMenuCustomItem *option in self.options) {
-        [screens addObjectsFromArray:option.vcArray ?: @[]];
+- (void)refreshUpdateButton {
+    // Mutate every live icon in place instead of swapping items in the
+    // screens we can enumerate. The previous swap reported replaced=2 in
+    // the log while the visible Profiles bar kept the grey checking
+    // symbol until tapped: the screen on display at app open was not one
+    // of the enumerated screens, so its item was never replaced. An item
+    // already in a navigation bar redraws when its image/tint change, so
+    // updating the registered instances reaches the visible bar directly.
+    UIBarButtonItem *probe = [self makeUpdateButtonItem];
+    NSUInteger updated = 0;
+    for (UIBarButtonItem *item in self.updateBtnItems.allObjects) {
+        if (item == probe) continue;
+        item.image = probe.image;
+        item.tintColor = probe.tintColor;
+        item.accessibilityLabel = probe.accessibilityLabel;
+        updated++;
     }
-    if (self.splitViewController.viewControllers.count > 1) {
-        [screens addObjectsFromArray:contentNavigationController.viewControllers ?: @[]];
-    }
-    NSUInteger replaced = 0;
-    for (UIViewController *vc in screens) {
-        NSArray<UIBarButtonItem *> *items = vc.navigationItem.rightBarButtonItems;
-        if (!items.count) continue;
-        NSMutableArray<UIBarButtonItem *> *updated = nil;
-        for (NSUInteger i = 0; i < items.count; i++) {
-            if (items[i].tag != updateItemTag) continue;
-            if (!updated) updated = items.mutableCopy;
-            updated[i] = makeItem();
-            replaced++;
-        }
-        if (updated) vc.navigationItem.rightBarButtonItems = updated;
-    }
-    NSLog(@"[UpdateCheck] icon refreshed state=%ld replaced=%lu screens=%lu",
-          (long)self.updateState, (unsigned long)replaced, (unsigned long)screens.count);
+    [self.updateBtnItems removeObject:probe];
+    self.updateBtnItem = [self makeUpdateButtonItem];
+    self.navigationItem.rightBarButtonItem = [self makeUpdateButtonItem];
+    NSLog(@"[UpdateCheck] icon refreshed state=%ld updated=%lu",
+          (long)self.updateState, (unsigned long)updated);
 }
 
 // The menu itself is not on screen in portrait/collapsed split view, so
