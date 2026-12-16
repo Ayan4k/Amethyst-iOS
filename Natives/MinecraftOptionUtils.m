@@ -29,6 +29,13 @@
     [options setDefaultForKey:@"particles" value:@"1"];
     [options setDefaultForKey:@"renderDistance" value:@"2"];
     [options setDefaultForKey:@"simulationDistance" value:@"5"];
+    // Lighter defaults for fresh options.txt only; existing players keep theirs.
+    [options setDefaultForKey:@"graphicsMode" value:@"0"]; // fast
+    [options setDefaultForKey:@"renderClouds" value:@"\"false\""];
+    [options setDefaultForKey:@"entityShadows" value:@"false"];
+    [options setDefaultForKey:@"biomeBlendRadius" value:@"0"];
+    [options setDefaultForKey:@"entityDistanceScaling" value:@"0.5"];
+    [options setDefaultForKey:@"enableVsync" value:@"true"];
     [options save];
 }
 

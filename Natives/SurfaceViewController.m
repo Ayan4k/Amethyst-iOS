@@ -19,6 +19,7 @@
 #import "PLProfiles.h"
 #import "SurfaceViewController.h"
 #import "GameRefreshRate.h"
+#include "FPSImprovements.h"
 #import "sdl3_hook.h"
 #import "VulkanSurface.h"
 #import "TrackedTextField.h"
@@ -50,6 +51,9 @@ static __weak SurfaceViewController *touchOwner;
 
 @property(nonatomic) NSDictionary* metadata;
 @property(nonatomic) CADisplayLink *gameDisplayLink;
+@property(nonatomic) ame_dynres_t dynRes;
+- (void)fpsDisplayTick;
+@property(nonatomic) NSTimeInterval lastDisplayTimestamp;
 @property(nonatomic) BOOL gameViewVisible;
 @property(nonatomic) BOOL gameAppActive;
 
@@ -110,9 +114,11 @@ static __weak SurfaceViewController *touchOwner;
         [self setNeedsUpdateOfHomeIndicatorAutoHidden];
     }
 
+    __weak typeof(self) weakSelf = self;
     id tickInput = ^{
         [GyroInput tick];
         [ControllerInput tick];
+        [weakSelf fpsDisplayTick];
     };
     self.gameDisplayLink = [CADisplayLink displayLinkWithTarget:tickInput selector:@selector(invoke)];
     self.gameDisplayLink.paused = YES;
@@ -127,6 +133,7 @@ static __weak SurfaceViewController *touchOwner;
     }
 
     CGFloat screenScale = UIScreen.mainScreen.scale;
+    self.dynRes = ame_dynres_init();
 
     [self updateSavedResolution];
 
@@ -323,10 +330,20 @@ static __weak SurfaceViewController *touchOwner;
     int setting = getPrefBool(@"video.max_framerate") ? AMGameRefresh120 : AMGameRefresh60;
     int target = AMGameRefreshRate(setting, (int)screen.maximumFramesPerSecond,
         info.lowPowerModeEnabled, (int)info.thermalState);
+    // Frame pacing: stable pins the display link to the target (FIFO-style);
+    // low_latency lets it float below the target (mailbox-style) so a missed
+    // frame does not force a full extra vsync wait.
+    BOOL lowLatency = [getPrefObject(@"video.frame_pacing") isEqualToString:@"low_latency"];
     if (@available(iOS 15.0, tvOS 15.0, *)) {
         CAFrameRateRange range = link.preferredFrameRateRange;
-        if (range.minimum != target || range.maximum != target || range.preferred != target)
-            link.preferredFrameRateRange = CAFrameRateRangeMake(target, target, target);
+        float rangeMin = lowLatency ? MIN(30, target) : target;
+        if (range.minimum != rangeMin || range.maximum != target || range.preferred != target) {
+            link.preferredFrameRateRange = CAFrameRateRangeMake(rangeMin, target, target);
+            NSLog(@"[FPS] frame pacing=%@ target=%dHz vsync=%@ swapInterval=%d",
+                  lowLatency ? @"low_latency" : @"stable", target,
+                  getPrefBool(@"video.vsync") ? @"on" : @"off",
+                  ame_swap_interval(getPrefBool(@"video.vsync")));
+        }
     } else if (link.preferredFramesPerSecond != target) {
         link.preferredFramesPerSecond = target;
     }
@@ -334,6 +351,31 @@ static __weak SurfaceViewController *touchOwner;
 
 - (void)dealloc {
     [self.gameDisplayLink invalidate];
+}
+
+// Dynamic resolution feedback from display-link cadence (plus thermal
+// pressure as a slow-frame signal). Default off; see FPSImprovements.h for
+// the hysteresis/cooldown/clamp policy.
+- (void)fpsDisplayTick {
+    if (!getPrefBool(@"video.dynamic_resolution")) return;
+    NSTimeInterval now = self.gameDisplayLink.timestamp;
+    NSTimeInterval last = self.lastDisplayTimestamp;
+    self.lastDisplayTimestamp = now;
+    if (last <= 0 || now <= last) return;
+    double frameMs = (now - last) * 1000.0;
+    int target = (int)getPrefInt(@"video.dynamic_resolution_target");
+    if (target <= 0) target = 60;
+    if (NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateSerious) {
+        frameMs = MAX(frameMs, (1000.0 / target) * 1.3);
+    }
+    ame_dynres_t state = self.dynRes;
+    float changed = ame_dynres_update(&state, frameMs, target, now);
+    self.dynRes = state;
+    if (changed > 0) {
+        NSLog(@"[FPS] dynamic resolution scale=%.0f%% of ceiling (target %d fps, frame %.1fms)",
+              changed * 100, target, frameMs);
+        [self updateSavedResolution];
+    }
 }
 
 - (void)updateAudioSettings {
@@ -442,6 +484,10 @@ static __weak SurfaceViewController *touchOwner;
     }
 
     resolutionScale = getPrefFloat(@"video.resolution") / 100.0;
+    if (getPrefBool(@"video.dynamic_resolution")) {
+        // manual slider is the ceiling; dynamic scale only goes below it
+        resolutionScale *= self.dynRes.scale > 0 ? self.dynRes.scale : 1.0;
+    }
     if (AMUsesVulkanSurfaceGeometry()) {
         // Keep the touch bridge in window points. Only VulkanSurface writes
         // the Metal layer while the SDL MoltenVK path is active.

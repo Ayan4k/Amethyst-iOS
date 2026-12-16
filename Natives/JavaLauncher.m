@@ -15,6 +15,7 @@
 #include <mach/exception_types.h>
 
 #include "renderer_info.h"
+#include "FPSImprovements.h"
 #include "utils.h"
 #include "ctxbridges/vk_preflight.h"
 
@@ -368,8 +369,61 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
             // so one renderer covers both a game on OpenGL and a game on Vulkan
             renderer = @RENDERER_NAME_VK_ZINK;
         }
+        // Metallum (experimental Metal backend, 26.x only): needs the agent
+        // jar and native libs packaged in the bundle. Until they are, or on
+        // an older game, fall back to Zink loudly instead of failing obscure.
+        unsetenv("AME_METALLUM");
+        if (ame_renderer_from_name(renderer.UTF8String) == AME_RENDERER_METALLUM) {
+            NSString *bundle = NSBundle.mainBundle.bundlePath;
+            NSString *agent = [bundle stringByAppendingPathComponent:@"libs/metallum_agent.jar"];
+            NSString *nativeLib = [bundle stringByAppendingPathComponent:@"Frameworks/libmetallum.dylib"];
+            NSString *spvcLib = [bundle stringByAppendingPathComponent:@"Frameworks/libspvc.dylib"];
+            NSFileManager *files = NSFileManager.defaultManager;
+            BOOL packaged = [files fileExistsAtPath:agent] && [files fileExistsAtPath:nativeLib]
+                && [files fileExistsAtPath:spvcLib];
+            NSLog(@"[Metallum] selected gameHasBackendInterface=%@ agent=%@ libmetallum=%@ libspvc=%@",
+                  gameHasVulkanBackend ? @"YES" : @"NO",
+                  [files fileExistsAtPath:agent] ? @"present" : @"missing",
+                  [files fileExistsAtPath:nativeLib] ? @"present" : @"missing",
+                  [files fileExistsAtPath:spvcLib] ? @"present" : @"missing");
+            if (!gameHasVulkanBackend) {
+                NSLog(@"[Metallum] fallback to Zink: metallum needs Minecraft 26.2+ (26.x graphics backend)");
+                showDialog(localize(@"Error", nil),
+                    @"Metal (metallum) needs Minecraft 26.2 or newer. Launching with Zink instead.");
+                renderer = @RENDERER_NAME_VK_ZINK;
+            } else if (!packaged) {
+                NSLog(@"[Metallum] fallback to Zink: metallum agent/native libraries are not packaged in this build");
+                showDialog(localize(@"Error", nil),
+                    @"Metal (metallum) is not packaged in this build yet. Launching with Zink instead.");
+                renderer = @RENDERER_NAME_VK_ZINK;
+            } else {
+                setenv("AME_METALLUM", "1", 1);
+                setenv("METALLUM_NATIVE_PATH",
+                       [bundle stringByAppendingPathComponent:@"Frameworks"].UTF8String, 1);
+                NSLog(@"[Metallum] active for 26.x (JIT required); PreferredGraphicsApi injection via agent/mod");
+            }
+        }
         NSLog(@"[JavaLauncher] RENDERER is set to %@\n", renderer);
         setenv("AME_RENDERER", renderer.UTF8String, 1);
+
+        // A/B toggle (default off = current MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS=1)
+        if (getPrefBool(@"video.mvk_sync_submits_off")) {
+            setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", "0", 1);
+        } else {
+            setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", "1", 1);
+        }
+        NSLog(@"[FPS] MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS=%s",
+              getenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS"));
+
+        // Vsync / frame pacing for the swap path
+        {
+            int swapInterval = ame_swap_interval(getPrefBool(@"video.vsync"));
+            NSString *pacing = getPrefObject(@"video.frame_pacing") ?: @"stable";
+            char buf[8]; snprintf(buf, sizeof(buf), "%d", swapInterval);
+            setenv("AME_SWAP_INTERVAL", buf, 1);
+            setenv("AME_FRAME_PACING", pacing.UTF8String, 1);
+            NSLog(@"[FPS] vsync swapInterval=%d frame_pacing=%@", swapInterval, pacing);
+        }
 
         // Apply Zink-specific environment variables if Zink renderer is selected
         if ([renderer hasPrefix:@"libOSMesa"]) {
@@ -654,7 +708,8 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
     // Preset OpenGL libname
     const char *glLibName = headlessJar ? NULL : getenv("AME_RENDERER");
     if (glLibName) {
-        if (!strcmp(glLibName, "auto") || ame_renderer_is_vulkan_native(ame_renderer_from_name(glLibName))) {
+        if (!strcmp(glLibName, "auto") || ame_renderer_is_vulkan_native(ame_renderer_from_name(glLibName))
+                || ame_renderer_from_name(glLibName) == AME_RENDERER_METALLUM) {
             // workaround only applies to 1.20.2+, MoltenVK games that ask for GL land here too
             glLibName = RENDERER_NAME_MTL_ANGLE;
         }
@@ -690,6 +745,22 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
         NSLog(@"[ForgeInstaller] skipping game javaagents for headless install");
     } else {
         margv[++margc] = [NSString stringWithFormat:@"-javaagent:%@/patchjna_agent.jar=", librariesPath].UTF8String;
+        if (getenv("AME_METALLUM")) {
+            // vanilla path: agent injects the Metal backend. Fabric installs
+            // use the MetalUniversal mod in the profile mods folder instead;
+            // only log its presence here, never copy/delete player files.
+            NSString *agent = [NSString stringWithFormat:@"%@/metallum_agent.jar", librariesPath];
+            if ([fm fileExistsAtPath:agent]) {
+                margv[++margc] = [NSString stringWithFormat:@"-javaagent:%@", agent].UTF8String;
+                NSLog(@"[Metallum] javaagent added: %@", agent);
+            }
+            NSString *modsDir = [gameDir stringByAppendingPathComponent:@"mods"];
+            for (NSString *name in [fm contentsOfDirectoryAtPath:modsDir error:nil]) {
+                if ([name hasPrefix:@"MetalUniversal"]) {
+                    NSLog(@"[Metallum] Fabric mod present in profile: %@", name);
+                }
+            }
+        }
         if(getPrefBool(@"general.cosmetica")) {
             margv[++margc] = [NSString stringWithFormat:@"-javaagent:%@/arc_dns_injector.jar=23.95.137.176", librariesPath].UTF8String;
         }

@@ -2,6 +2,7 @@
 #import "LauncherPreferences.h"
 #import "PLProfiles.h"
 #import "utils.h"
+#include "FPSImprovements.h"
 
 #import <sys/utsname.h>
 #import <UIKit/UIKit.h>
@@ -418,7 +419,7 @@ static AppleGPUGeneration _cachedGPUGeneration = AppleGPUGenerationUnknown;
     NSString *glThreadStr = glThread ? ([glThread boolValue] ? @"YES" : @"NO") : @"YES";
 
     id cacheSize = getPrefObject(@"zink.glsl_cache_size");
-    NSString *cacheStr = cacheSize ? [NSString stringWithFormat:@"%ld MB", (long)[cacheSize integerValue]] : @"32 MB";
+    NSString *cacheStr = [NSString stringWithFormat:@"%ld MB", ame_mesa_cache_size_mb(cacheSize ? [cacheSize integerValue] : 0)];
 
     id apiFeatures = getPrefObject(@"zink.api_features");
     NSString *apiStr;
@@ -504,10 +505,21 @@ static AppleGPUGeneration _cachedGPUGeneration = AppleGPUGenerationUnknown;
         setenv("MVK_CONFIG_PREFILL_METAL_COMMAND_BUFFERS", "0", 0);
     }
 
-    // Set shader cache to a writable path (Documents/.mesa_shader_cache)
+    // A/B toggle (default off = current behaviour): lazy descriptors can cut
+    // CPU overhead on some scenes and stutter on others; device-test it.
+    if (getPrefBool(@"video.zink_descriptors_lazy")) {
+        setenv("ZINK_DESCRIPTORS", "lazy", 1);
+    } else {
+        unsetenv("ZINK_DESCRIPTORS");
+    }
+    NSLog(@"[FPS] ZINK_DESCRIPTORS=%s", getenv("ZINK_DESCRIPTORS") ?: "(auto)");
+
+    // Shader disk cache in a versioned dir so a stale cache from an older
+    // Mesa build cannot poison this one. Bump the suffix when Mesa changes.
     NSArray *docPaths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    NSString *cacheDir = nil;
     if (docPaths.count > 0) {
-        NSString *cacheDir = [docPaths[0] stringByAppendingPathComponent:@".mesa_shader_cache"];
+        cacheDir = [docPaths[0] stringByAppendingPathComponent:@".mesa_shader_cache/mesa25-v1"];
         NSError *err = nil;
         [[NSFileManager defaultManager] createDirectoryAtPath:cacheDir
                                   withIntermediateDirectories:YES
@@ -520,12 +532,15 @@ static AppleGPUGeneration _cachedGPUGeneration = AppleGPUGenerationUnknown;
     }
 
     id cacheSize = getPrefObject(@"zink.glsl_cache_size");
-    if (cacheSize && [cacheSize integerValue] > 0) {
+    long cacheMB = ame_mesa_cache_size_mb(cacheSize ? [cacheSize integerValue] : 0);
+    {
         char buf[16];
-        snprintf(buf, sizeof(buf), "%ld", (long)[cacheSize integerValue]);
+        snprintf(buf, sizeof(buf), "%ld", cacheMB);
         setenv("MESA_GLSL_CACHE_MAX_SIZE", buf, 1);
         setenv("MESA_SHADER_CACHE_MAX_SIZE", buf, 1);
+        setenv("MESA_SHADER_CACHE_DISABLE", "false", 1);
     }
+    NSLog(@"[FPS] mesa disk cache enabled dir=%@ max=%ldMB", cacheDir ?: @"(unavailable)", cacheMB);
 
     id customAPIOverride = getPrefObject(@"zink.api_features");
     if (customAPIOverride) {

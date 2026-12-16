@@ -194,6 +194,16 @@
 "preference.title.resolution" = "Resolution (%)";
 "preference.detail.resolution" = "Allows you to decrease the game resolution.";
 "preference.title.max_framerate" = "Maximum framerate";
+"preference.title.dynamic_resolution" = "Dynamic resolution";
+"preference.description.dynamic_resolution" = "Lower the internal resolution (down to 50% of the slider above) when frames run slow, and raise it back when there is headroom.";
+"preference.title.dynamic_resolution_target" = "Dynamic resolution target (FPS)";
+"preference.title.vsync" = "Vsync";
+"preference.title.frame_pacing" = "Frame pacing";
+"preference.description.frame_pacing" = "Stable pins frame delivery to the target refresh rate. Low latency lets it float, which can feel smoother when frames miss vsync.";
+"preference.title.zink_descriptors_lazy" = "Zink: lazy descriptors (A/B test)";
+"preference.description.zink_descriptors_lazy" = "Sets ZINK_DESCRIPTORS=lazy. Test on your device; turn it off if it stutters.";
+"preference.title.mvk_sync_submits_off" = "MoltenVK: async queue submits (A/B test)";
+"preference.description.mvk_sync_submits_off" = "Sets MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS=0. Test on your device; turn it off if anything glitches.";
 "preference.detail.max_framerate" = "Allows you to limit the game framerate to 60FPS on ProMotion displays.";
 
 "preference.title.performance_hud" = "Show Performance HUD";

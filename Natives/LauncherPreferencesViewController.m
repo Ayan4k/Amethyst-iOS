@@ -183,6 +183,45 @@
                   return whenNotInGame() && (UIScreen.mainScreen.maximumFramesPerSecond > 60);
               }
             },
+            @{@"key": @"dynamic_resolution",
+              @"hasDetail": @YES,
+              @"icon": @"arrow.up.left.and.arrow.down.right",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame
+            },
+            @{@"key": @"dynamic_resolution_target",
+              @"hasDetail": @YES,
+              @"icon": @"gauge",
+              @"type": self.typeSlider,
+              @"min": @(30),
+              @"max": @(120)
+            },
+            @{@"key": @"vsync",
+              @"hasDetail": @YES,
+              @"icon": @"rectangle.on.rectangle",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame
+            },
+            @{@"key": @"frame_pacing",
+              @"hasDetail": @YES,
+              @"icon": @"metronome",
+              @"type": self.typePickField,
+              @"enableCondition": whenNotInGame,
+              @"pickKeys": @[@"stable", @"low_latency"],
+              @"pickList": @[@"Stable (FIFO)", @"Low latency (mailbox-style)"]
+            },
+            @{@"key": @"zink_descriptors_lazy",
+              @"hasDetail": @YES,
+              @"icon": @"flask",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame
+            },
+            @{@"key": @"mvk_sync_submits_off",
+              @"hasDetail": @YES,
+              @"icon": @"flask",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame
+            },
             @{@"key": @"performance_hud",
               @"hasDetail": @YES,
               @"icon": @"waveform.path.ecg",

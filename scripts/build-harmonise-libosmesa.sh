@@ -865,12 +865,8 @@ patch -p1 -F0 <<'MESA_PATCH'
  static bool
  disk_cache_init(struct zink_screen *screen)
  {
--   if (zink_debug & ZINK_DEBUG_SHADERDB)
--      return true;
-+   /* The isolated shape test always starts without Mesa disk-cache reads. */
-+   mesa_logi("ZINK: shape test Mesa disk cache bypassed for this run");
-+   return true;
-+
+    if (zink_debug & ZINK_DEBUG_SHADERDB)
+       return true;
  
  #ifdef ENABLE_SHADER_CACHE
     struct mesa_blake3 ctx;
@@ -2102,7 +2098,7 @@ if [[ -s "$work/missing-exports.txt" ]]; then cat "$work/missing-exports.txt"; e
 strings "$lib" > "$work/strings.txt"
 grep -Fx '@loader_path/libMoltenVK.dylib' "$work/strings.txt"
 grep -F 'draw will be skipped' "$work/strings.txt"
-grep -F 'Mesa disk cache bypassed' "$work/strings.txt"
+# disk cache is enabled (no bypass string to check); runtime logs the cache dir/size
 grep -F 'varying synthesis %s' "$work/strings.txt"
 grep -F 'synthesised varying last-vs=' "$work/strings.txt"
 grep -F 'synthesis=%s separable=' "$work/strings.txt"
