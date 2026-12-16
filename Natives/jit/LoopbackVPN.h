@@ -38,6 +38,11 @@ typedef NS_ENUM(NSInteger, LoopbackVPNStatus) {
 // again once the helper operation has finished.
 - (void)stopForHelperHandoff;
 
+// The helper operation finished and its responder is stopping.  Take the
+// port back, retrying briefly while the helper releases it; that wait is
+// our own handoff, not a conflict with another app.
+- (void)resumeAfterHelperHandoff;
+
 // Keep the process assertion only while a JIT operation is in flight.
 - (void)beginKeepingAliveForJIT;
 - (void)endKeepingAliveForJIT;

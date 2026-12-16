@@ -580,7 +580,7 @@
 "jit.loopback.status.wireguard_waiting" = "WireGuard tunnel is on. Amethyst is waiting for its first Loopback handshake.";
 "jit.loopback.status.wireguard_connected" = "WireGuard Loopback is connected to Amethyst.";
 "jit.loopback.status.localdev_connected" = "LocalDevVPN is connected.";
-"jit.loopback.status.conflict" = "Another loopback app is using the WireGuard responder port. Close SideStore, SideInstaller, or siboot if JIT cannot connect, then return here.";
+"jit.loopback.status.conflict" = "Another loopback app is using the WireGuard responder port. Close it if JIT cannot connect, then return here.";
 "jit.loopback.status.error" = "Amethyst could not start its WireGuard responder: %@";
 "jit.loopback.step1.title" = "Step 1: Download WireGuard";
 "jit.loopback.step1.detail" = "Install the official WireGuard app from the App Store. It is free.";

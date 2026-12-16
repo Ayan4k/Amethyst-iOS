@@ -8,6 +8,9 @@ import StikJIT
 @_silgen_name("AmethystStartHelperLoopbackResponder")
 func AmethystStartHelperLoopbackResponder()
 
+@_silgen_name("AmethystStopHelperLoopbackResponder")
+func AmethystStopHelperLoopbackResponder()
+
 // Blocking StikJIT calls must remain ordered on a dedicated queue, separate
 // from the host process that participates in the Universal JIT protocol.
 @objc(AmethystJITHelperHandler)
@@ -18,6 +21,11 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
         let request = (context.inputItems.first as? NSExtensionItem)?.userInfo?["amethyst-jit-request"] as? [String: Any]
         Self.queue.async {
             let response = Self.handle(request)
+            // The request is over (for enable, the JIT session has
+            // ended), so release UDP 51820.  This process stays warm
+            // after completing, and a responder left running here makes
+            // the host report its own helper as a port conflict.
+            AmethystStopHelperLoopbackResponder()
             let item = NSExtensionItem()
             item.userInfo = ["amethyst-jit-response": response]
             context.completeRequest(returningItems: [item], completionHandler: nil)

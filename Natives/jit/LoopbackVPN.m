@@ -39,6 +39,8 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
 @property(nonatomic) int socketFD;
 @property(nonatomic) BOOL threadRunning;
 @property(nonatomic) BOOL stoppedForHandoff;
+@property(nonatomic) BOOL helperOwnsResponder;
+@property(nonatomic, strong) NSDate *reclaimDeadline;
 @property(nonatomic) UIBackgroundTaskIdentifier backgroundTask;
 @property(nonatomic) NSInteger keepAliveCount;
 @property(nonatomic, strong) dispatch_queue_t queue;
@@ -105,8 +107,22 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
     return result;
 }
 
+// While the helper owns the responder the port being held is our own
+// handoff, never a conflict.  The tunnel interface alone decides the
+// status then: WireGuard up means the helper is carrying it.
+- (LoopbackVPNStatus)helperOwnedStatus {
+    LoopbackVPNStatus interface = [self interfaceStatus];
+    if (interface == LoopbackVPNStatusWireGuardWaiting)
+        return LoopbackVPNStatusWireGuardConnected;
+    return interface;
+}
+
 - (void)refreshStatus {
     dispatch_async(self.queue, ^{
+        if (self.helperOwnsResponder) {
+            [self publishStatus:[self helperOwnedStatus]];
+            return;
+        }
         LoopbackVPNStatus interface = [self interfaceStatus];
         BOOL recentHandshake = self.lastWireGuardHandshakeDate &&
             [NSDate.date timeIntervalSinceDate:self.lastWireGuardHandshakeDate] < 180;
@@ -130,6 +146,12 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
 
 - (void)start {
     dispatch_async(self.queue, ^{
+        if (self.helperOwnsResponder) {
+            // Our helper holds 51820 for the JIT session.  Trying to
+            // bind here only manufactures a false port conflict.
+            [self refreshStatusLocked];
+            return;
+        }
         self.stoppedForHandoff = NO;
         if (self.threadRunning) {
             [self refreshStatusLocked];
@@ -148,7 +170,18 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
         if (bind(fd, (struct sockaddr *)&address, sizeof(address)) != 0) {
             int error = errno;
             close(fd);
-            if (error == EADDRINUSE) {
+            if (error == EADDRINUSE &&
+                self.reclaimDeadline &&
+                [self.reclaimDeadline timeIntervalSinceNow] > 0) {
+                // The helper is still releasing the port after our own
+                // handoff.  Retry quietly instead of blaming another app.
+                NSLog(@"[LoopbackVPN] reclaiming port 51820 from helper");
+                [self publishStatus:[self helperOwnedStatus]];
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                    (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    [self start];
+                });
+            } else if (error == EADDRINUSE) {
                 NSLog(@"[LoopbackVPN] port 51820 is held by another loopback app");
                 [self publishStatus:LoopbackVPNStatusPortConflict];
             } else {
@@ -163,6 +196,7 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
         setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &bufferSize, sizeof(bufferSize));
         setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &bufferSize, sizeof(bufferSize));
         self.socketFD = fd;
+        self.reclaimDeadline = nil;
         self.responderRunning = YES;
         self.threadRunning = YES;
         self.lastErrorDescription = nil;
@@ -174,6 +208,10 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
 
 // refreshStatus without re-dispatching onto the serial queue.
 - (void)refreshStatusLocked {
+    if (self.helperOwnsResponder) {
+        [self publishStatus:[self helperOwnedStatus]];
+        return;
+    }
     LoopbackVPNStatus interface = [self interfaceStatus];
     BOOL recentHandshake = self.lastWireGuardHandshakeDate &&
         [NSDate.date timeIntervalSinceDate:self.lastWireGuardHandshakeDate] < 180;
@@ -352,6 +390,8 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
     // debugger at any point after that.
     dispatch_sync(self.queue, ^{
         self.stoppedForHandoff = YES;
+        self.helperOwnsResponder = YES;
+        self.reclaimDeadline = nil;
         if (self.socketFD >= 0) {
             close(self.socketFD);
             self.socketFD = -1;
@@ -360,6 +400,19 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
         self.responderRunning = NO;
         NSLog(@"[LoopbackVPN] responder stopped for helper handoff");
     });
+}
+
+- (void)resumeAfterHelperHandoff {
+    dispatch_async(self.queue, ^{
+        self.helperOwnsResponder = NO;
+        // The helper stops its responder as its request completes, but
+        // the extension process may take a moment to let go of the
+        // socket.  Give reclaiming a short grace window before the
+        // port being held counts as another app's conflict.
+        self.reclaimDeadline = [NSDate dateWithTimeIntervalSinceNow:15];
+        NSLog(@"[LoopbackVPN] taking responder back from helper");
+    });
+    [self start];
 }
 
 - (void)beginKeepingAliveForJIT {

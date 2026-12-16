@@ -370,11 +370,11 @@ static NSError *JITUserFacingError(NSString *message) {
     if (!self.loopbackKeepAliveHeld) return;
     self.loopbackKeepAliveHeld = NO;
     // The helper operation is over, so take the responder back for status
-    // detection.  The helper may need a moment to release the port after
-    // its request completes, hence the short delay; start also retries
-    // from the foreground/JIT-setup paths.
+    // detection.  The helper stops its responder as its request
+    // completes; resume retries briefly while it releases the port and
+    // does not report our own handoff as a port conflict.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)),
-        dispatch_get_main_queue(), ^{ [LoopbackVPN.shared start]; });
+        dispatch_get_main_queue(), ^{ [LoopbackVPN.shared resumeAfterHelperHandoff]; });
 }
 
 - (void)deliverReady {

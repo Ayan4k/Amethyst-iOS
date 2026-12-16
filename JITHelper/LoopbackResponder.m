@@ -20,6 +20,7 @@
 #include <errno.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <pthread.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -60,11 +61,25 @@ static BOOL HelperReflectPacket(uint8_t *packet, size_t *lengthPtr) {
     return YES;
 }
 
+// The responder must stop when the helper request completes.  The
+// system keeps this extension process warm afterwards, so a responder
+// thread that runs forever keeps UDP 51820 bound and the host then
+// reports its own helper as another app holding the port.
+static pthread_mutex_t HelperResponderLock = PTHREAD_MUTEX_INITIALIZER;
+static BOOL HelperResponderRunning = NO;
+static volatile BOOL HelperResponderStop = NO;
+static dispatch_semaphore_t HelperResponderExited = NULL;
+
 static void HelperResponderThread(void) {
     @autoreleasepool {
         int fd = socket(AF_INET, SOCK_DGRAM, 0);
         if (fd < 0) {
             NSLog(@"[LoopbackVPN] helper responder socket failed (%s)", strerror(errno));
+            pthread_mutex_lock(&HelperResponderLock);
+            HelperResponderRunning = NO;
+            dispatch_semaphore_t exited = HelperResponderExited;
+            pthread_mutex_unlock(&HelperResponderLock);
+            if (exited) dispatch_semaphore_signal(exited);
             return;
         }
         struct sockaddr_in address = {0};
@@ -77,6 +92,11 @@ static void HelperResponderThread(void) {
             NSLog(@"[LoopbackVPN] helper responder could not bind 51820 (%s); continuing",
                 strerror(errno));
             close(fd);
+            pthread_mutex_lock(&HelperResponderLock);
+            HelperResponderRunning = NO;
+            dispatch_semaphore_t exited = HelperResponderExited;
+            pthread_mutex_unlock(&HelperResponderLock);
+            if (exited) dispatch_semaphore_signal(exited);
             return;
         }
         int bufferSize = 4 << 20;
@@ -91,9 +111,9 @@ static void HelperResponderThread(void) {
         uint8_t output[2048];
         uint8_t packet[2048];
         long reflected = 0;
-        while (YES) {
+        while (!HelperResponderStop) {
             struct pollfd pfd = {.fd = fd, .events = POLLIN};
-            int ready = poll(&pfd, 1, 1000);
+            int ready = poll(&pfd, 1, 200);
             if (ready <= 0) continue;
             struct sockaddr_in source = {0};
             socklen_t sourceLength = sizeof(source);
@@ -127,14 +147,45 @@ static void HelperResponderThread(void) {
                 }
             }
         }
+        close(fd);
+        pthread_mutex_lock(&HelperResponderLock);
+        HelperResponderRunning = NO;
+        dispatch_semaphore_t exited = HelperResponderExited;
+        pthread_mutex_unlock(&HelperResponderLock);
+        NSLog(@"[LoopbackVPN] helper responder stopped, port 51820 released");
+        if (exited) dispatch_semaphore_signal(exited);
     }
 }
 
 void AmethystStartHelperLoopbackResponder(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            HelperResponderThread();
-        });
+    pthread_mutex_lock(&HelperResponderLock);
+    if (HelperResponderRunning) {
+        pthread_mutex_unlock(&HelperResponderLock);
+        return;
+    }
+    HelperResponderRunning = YES;
+    HelperResponderStop = NO;
+    HelperResponderExited = dispatch_semaphore_create(0);
+    pthread_mutex_unlock(&HelperResponderLock);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        HelperResponderThread();
     });
+}
+
+// Stop the responder and wait until the socket is closed, so the host
+// can bind 51820 again for status detection.  A later request starts a
+// fresh responder with AmethystStartHelperLoopbackResponder.
+void AmethystStopHelperLoopbackResponder(void) {
+    pthread_mutex_lock(&HelperResponderLock);
+    if (!HelperResponderRunning) {
+        pthread_mutex_unlock(&HelperResponderLock);
+        return;
+    }
+    HelperResponderStop = YES;
+    dispatch_semaphore_t exited = HelperResponderExited;
+    pthread_mutex_unlock(&HelperResponderLock);
+    if (exited) {
+        dispatch_semaphore_wait(exited,
+            dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)));
+    }
 }
