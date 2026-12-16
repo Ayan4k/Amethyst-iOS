@@ -12,17 +12,17 @@
 
 NSNotificationName const LoopbackVPNStatusDidChangeNotification = @"LoopbackVPNStatusDidChange";
 
-// These keys are intentionally public: they only authenticate a tunnel whose
-// endpoint is 127.0.0.1 on the same device, exactly like other loopback
-// setups. They must never be reused for a real network VPN.
+// These are em_proxy's keys, shared with SideStore/SideInstaller on purpose:
+// the same Loopback.conf works in all of them. They are intentionally
+// public and only authenticate a tunnel whose endpoint is 127.0.0.1 on
+// the same device. They must never be reused for a real network VPN.
 static const uint8_t kResponderPrivateKey[32] = {
-    173, 199, 32, 244, 14, 142, 233, 159, 194, 136, 248, 182, 19, 79, 35, 160,
-    52, 250, 142, 230, 38, 160, 255, 70, 176, 30, 2, 66, 142, 41, 70, 122
+    80, 143, 172, 8, 49, 36, 122, 213, 195, 171, 171, 206, 2, 39, 75, 123,
+    73, 152, 136, 122, 32, 50, 29, 83, 3, 108, 224, 220, 42, 165, 196, 64
 };
 static const uint8_t kClientPublicKey[32] = {
-    0x8e, 0xe1, 0x71, 0xef, 0x5a, 0x85, 0xc2, 0x30, 0x65, 0x63, 0x6c, 0x2a,
-    0xbd, 0x99, 0x8a, 0xde, 0x7d, 0xc7, 0x8f, 0xe5, 0x56, 0x2e, 0xb1, 0x2b,
-    0x39, 0xb2, 0x7b, 0x05, 0x1b, 0x9f, 0xd7, 0x6b
+    0xa3, 0x0d, 0x35, 0x74, 0x6c, 0xab, 0x81, 0x14, 0xab, 0x8e, 0x59, 0xfd, 0x6c, 0x66, 0xfa, 0x7f,
+    0x1d, 0x05, 0xc1, 0x8e, 0x57, 0x29, 0x25, 0x4c, 0x4d, 0xaa, 0x0a, 0x43, 0x61, 0x83, 0x4a, 0x43
 };
 
 static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
@@ -451,11 +451,11 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
     // that packet before it reaches the local stack, so the SYN is
     // reflected but no SYN-ACK ever comes back.  em_proxy uses /24.
     return @"[Interface]\n"
-        "PrivateKey = 0qKaY7MXeq1wZgs6CODDxhvdfh5lb7gCZFwR9650BFU=\n"
+        "PrivateKey = AIIeeUDvk3NeAFJ9BWCQvPJize/9WZibMnGJ/0rt5k4=\n"
         "Address = 10.7.0.10/24\n"
         "\n"
         "[Peer]\n"
-        "PublicKey = lkuDmjJKvhML5MD9cwLv1iXbVxNtCeyifvf/7AzT+x8=\n"
+        "PublicKey = kHDoekeYhBvfW9a9UQ+UCmpbG423eejTjcjW+DT+JF0=\n"
         "Endpoint = 127.0.0.1:51820\n"
         "AllowedIPs = 10.7.0.0/24\n";
 }

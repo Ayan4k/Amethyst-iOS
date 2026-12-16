@@ -5,6 +5,7 @@
 #import "ios_uikit_bridge.h"
 #import "utils.h"
 #include <dlfcn.h>
+#include <stdlib.h>
 
 @interface ForgeVersionCell : UITableViewCell
 @property (nonatomic, strong) UILabel *versionLabel;
@@ -880,7 +881,21 @@
                 [self switchToReadyState];
                 [self.tableView reloadRowsAtIndexPaths:@[indexPath]
                                       withRowAnimation:UITableViewRowAnimationNone];
-                showDialog(success ? @"Installation Complete" : @"Installation Failed", message);
+                if (success) {
+                    // A restart is required before playing (the installer
+                    // JVM stays alive in this process), so OK closes the
+                    // app instead of leaving the player to do it manually.
+                    UIAlertController *alert = [UIAlertController
+                        alertControllerWithTitle:@"Installation Complete"
+                        message:message
+                        preferredStyle:UIAlertControllerStyleAlert];
+                    [alert addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil)
+                        style:UIAlertActionStyleDefault
+                        handler:^(UIAlertAction *action) { exit(0); }]];
+                    [self presentViewController:alert animated:YES completion:nil];
+                } else {
+                    showDialog(@"Installation Failed", message);
+                }
             }];
         });
     }];
