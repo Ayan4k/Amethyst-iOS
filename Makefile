@@ -366,7 +366,7 @@ jre: native
 	echo '[Amethyst v$(VERSION)] jre - end'
 
 dep_mg:
-	@if [ -f $(WORKINGDIR)/libmobileglues.dylib ]; then echo '[Amethyst] dep_mg cached, skipping'; else $(MAKE) dep_mg_real; fi
+	@if python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(WORKINGDIR)/libmobileglues.dylib; then echo '[Amethyst] dep_mg cached, skipping'; else $(MAKE) dep_mg_real; fi
 
 dep_mg_real:
 	echo '[Amethyst v$(VERSION)] dep_mg - start'
@@ -388,7 +388,7 @@ dep_mg_real:
 	echo '[Amethyst v$(VERSION)] dep_mg - end'
 
 dep_mobilegl:
-	@if [ -f $(WORKINGDIR)/libMobileGL.dylib ]; then echo '[Amethyst] dep_mobilegl cached, skipping'; else $(MAKE) dep_mobilegl_real; fi
+	@if python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(WORKINGDIR)/libMobileGL.dylib; then echo '[Amethyst] dep_mobilegl cached, skipping'; else $(MAKE) dep_mobilegl_real; fi
 
 dep_mobilegl_real:
 	echo '[Amethyst v$(VERSION)] dep_mobilegl - start'
@@ -434,7 +434,7 @@ dep_mobilegl_real:
 
 # mcopt's metal lib for ios, main_hook.m swaps it in
 dep_mcmetal:
-	@if [ -f $(WORKINGDIR)/libmcmetal.dylib ]; then echo '[Amethyst] dep_mcmetal cached, skipping'; else $(MAKE) dep_mcmetal_real; fi
+	@if python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(WORKINGDIR)/libmcmetal.dylib; then echo '[Amethyst] dep_mcmetal cached, skipping'; else $(MAKE) dep_mcmetal_real; fi
 
 dep_mcmetal_real:
 	echo '[Amethyst v$(VERSION)] dep_mcmetal - start'
@@ -448,7 +448,7 @@ dep_mcmetal_real:
 	echo '[Amethyst v$(VERSION)] dep_mcmetal - end'
 
 dep_ame_vulkan:
-	@if [ -f $(WORKINGDIR)/libame_vulkan.dylib ]; then echo '[Amethyst] dep_ame_vulkan cached, skipping'; else $(MAKE) dep_ame_vulkan_real; fi
+	@if python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(WORKINGDIR)/libame_vulkan.dylib; then echo '[Amethyst] dep_ame_vulkan cached, skipping'; else $(MAKE) dep_ame_vulkan_real; fi
 
 dep_ame_vulkan_real:
 	echo '[Amethyst v$(VERSION)] dep_ame_vulkan - start'
@@ -478,6 +478,9 @@ assets:
 dep_lwjgl343:
 	echo '[Amethyst v$(VERSION)] dep_lwjgl343 - start'
 	mkdir -p $(SOURCEDIR)/JavaApp/libs/lwjgl-3.4.3
+	@for f in $(SOURCEDIR)/JavaApp/libs/lwjgl-3.4.3/*.jar; do \
+		if [ -f "$$f" ] && ! python3 $(SOURCEDIR)/scripts/check-cached-artifact.py "$$f"; then rm -f "$$f"; fi; \
+	done
 	for m in $(LWJGL343_MODULES); do \
 		v=$(LWJGL343_VERSION); \
 		if [ "$$m" = 'lwjgl-freetype' ]; then v=$(LWJGL343_FREETYPE_VERSION); fi; \
@@ -489,7 +492,7 @@ dep_lwjgl343:
 	echo '[Amethyst v$(VERSION)] dep_lwjgl343 - end'
 
 dep_jna:
-	@if [ -f $(WORKINGDIR)/libjnidispatch.dylib ] && [ -f $(WORKINGDIR)/libjnidispatch.jnilib ]; then echo '[Amethyst] dep_jna cached, skipping'; else $(MAKE) dep_jna_real; fi
+	@if python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(WORKINGDIR)/libjnidispatch.dylib $(WORKINGDIR)/libjnidispatch.jnilib; then echo '[Amethyst] dep_jna cached, skipping'; else $(MAKE) dep_jna_real; fi
 
 dep_jna_real:
 	echo '[Amethyst v$(VERSION)] dep_jna - start'
@@ -505,7 +508,7 @@ dep_jna_real:
 	echo '[Amethyst v$(VERSION)] dep_jna - end'
 
 dep_dh:
-	@if [ -f $(WORKINGDIR)/$(ZSTD_JNI_LIB) ] && [ -f $(WORKINGDIR)/$(DH_SQLITE_LIB) ] && [ -f $(WORKINGDIR)/$(DH_LZ4_LIB) ]; then echo '[Amethyst] dep_dh cached, skipping'; else $(MAKE) dep_dh_real; fi
+	@if python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(WORKINGDIR)/$(ZSTD_JNI_LIB) $(WORKINGDIR)/$(DH_SQLITE_LIB) $(WORKINGDIR)/$(DH_LZ4_LIB); then echo '[Amethyst] dep_dh cached, skipping'; else $(MAKE) dep_dh_real; fi
 
 dep_dh_real:
 	echo '[Amethyst v$(VERSION)] dep_dh - start'
@@ -536,6 +539,9 @@ dep_sidesign:
 dep_metallum:
 	echo '[Amethyst v$(VERSION)] dep_metallum - start'
 	mkdir -p $(WORKINGDIR)/metallum
+	@for f in metallum_agent.jar MetalUniversal-1.0.4.jar libmetallum.dylib libmetallum_iris.dylib libspvc.dylib; do \
+		if [ -f $(WORKINGDIR)/metallum/$$f ] && ! python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(WORKINGDIR)/metallum/$$f; then rm -f $(WORKINGDIR)/metallum/$$f; fi; \
+	done
 	@if [ ! -s $(WORKINGDIR)/metallum/metallum_agent.jar ]; then curl -fsSL --retry 3 -o $(WORKINGDIR)/metallum/metallum_agent.jar '$(METALLUM_BASE)/JavaApp/libs/others/metallum_agent.jar' || exit 1; fi
 	@if [ ! -s $(WORKINGDIR)/metallum/MetalUniversal-1.0.4.jar ]; then curl -fsSL --retry 3 -o $(WORKINGDIR)/metallum/MetalUniversal-1.0.4.jar '$(METALLUM_BASE)/Natives/resources/mods_preload/MetalUniversal-1.0.4.jar' || exit 1; fi
 	@if [ ! -s $(WORKINGDIR)/metallum/libmetallum.dylib ]; then curl -fsSL --retry 3 -o $(WORKINGDIR)/metallum/libmetallum.dylib '$(METALLUM_BASE)/Natives/resources/Frameworks/libmetallum.dylib' || exit 1; fi
