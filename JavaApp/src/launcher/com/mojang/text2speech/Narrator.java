@@ -12,7 +12,9 @@ public interface Narrator {
 
     void clear();
 
-    boolean active();
+    default boolean active() {
+        return false;
+    }
 
     void destroy();
 
