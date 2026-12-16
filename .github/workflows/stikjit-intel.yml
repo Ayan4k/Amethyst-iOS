@@ -60,6 +60,45 @@ jobs:
           git submodule sync --recursive
           git submodule update --init --recursive
 
+      - name: Cache iOS shaderc
+        id: cache-shaderc
+        uses: actions/cache@v4
+        with:
+          path: lwjgl-ios/out/libshaderc.dylib
+          key: shaderc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lwjgl-ios/build-shaderc-ios-cmake.bash') }}
+
+      - name: Cache patched gl4es
+        id: cache-gl4es
+        uses: actions/cache@v4
+        with:
+          path: Natives/resources/Frameworks/libgl4es_114.dylib
+          key: gl4es-144d0dc79855-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/gl4es-patches/**') }}
+
+      - name: Cache toolchain downloads
+        id: cache-toolchain
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/tools
+          key: toolchain-${{ runner.os }}-${{ runner.arch }}-cmake3.31.10-xcodegen2.49.0-ldid2.1.5-jdk8-make4.4.1
+
+      - name: Cache downloaded dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            depends
+            JavaApp/libs/lwjgl-3.4.3
+            Natives/build/metallum
+            Natives/build/libjnidispatch.dylib
+            Natives/build/libjnidispatch.jnilib
+            Natives/build/libzstd-jni_dh-1.6.0-1.dylib
+            Natives/build/libsqlitejdbc.dylib
+            Natives/build/liblz4-java.dylib
+            Natives/build/libmobileglues.dylib
+            Natives/build/libMobileGL.dylib
+            Natives/build/libmcmetal.dylib
+            Natives/build/libame_vulkan.dylib
+          key: deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'Natives/patch_mobilegl.py', 'Natives/ame_overrides.cmake', 'Natives/external/mcmetal/**', 'Natives/ctxbridges/vk_loader_shim.c', 'scripts/build-stikjit-helper.sh', 'scripts/build-ondevice-pairing.sh', 'Natives/external/MobileGlues/**', 'Natives/external/MobileGL/**') }}
+
       - name: Pick the installed Xcode
         run: |
           set -euo pipefail
@@ -75,6 +114,7 @@ jobs:
           xcodebuild -version
 
       - name: Install toolchain without Homebrew
+        if: steps.cache-toolchain.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           case "$(uname -m)" in
@@ -128,7 +168,16 @@ jobs:
           "$TOOLS/bin/make" --version | head -1
           ldid -h 2>&1 | head -1 || true
 
+
+      - name: Toolchain environment
+        run: |
+          TOOLS="$RUNNER_TEMP/tools"
+          for b in cmake ctest cpack; do ln -sf "$TOOLS/CMake.app/Contents/bin/$b" "$TOOLS/bin/$b"; done
+          echo "$TOOLS/bin" >> "$GITHUB_PATH"
+          echo "BOOTJDK=$TOOLS/jdk8/Contents/Home/bin" >> "$GITHUB_ENV"
+
       - name: Build iOS shaderc
+        if: steps.cache-shaderc.outputs.cache-hit != 'true'
         run: |
           export PATH="$RUNNER_TEMP/tools/bin:/usr/local/bin:$PATH"
           bash lwjgl-ios/build-shaderc-ios-cmake.bash
@@ -151,6 +200,7 @@ jobs:
           xcrun nm -gU Natives/resources/Frameworks/lwjgl34/libshaderc.dylib | grep -E 'spvSoftwareVersionString|spvContextCreate|shaderc_compile_into_spv'
 
       - name: Build patched gl4es
+        if: steps.cache-gl4es.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           export PATH="$RUNNER_TEMP/tools/bin:/usr/local/bin:$PATH"
