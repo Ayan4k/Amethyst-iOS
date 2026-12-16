@@ -77,6 +77,7 @@
 @property(nonatomic) NSDate *lastUpdateCheckDate;
 - (UIBarButtonItem *)drawUpdateButton;
 - (void)refreshUpdateButton;
+- (UIViewController *)amethystTopViewController;
 - (void)checkForAmethystUpdateManual:(BOOL)manual;
 @end
 
@@ -280,6 +281,7 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
                                                              action:@selector(updateButtonTapped:)];
     item.tintColor = color;
     item.accessibilityLabel = label;
+    item.tag = 0x414D5550; // 'AMUP': identifies update icons for replacement
     if (!self.updateBtnItems) {
         self.updateBtnItems = [NSHashTable weakObjectsHashTable];
     }
@@ -297,28 +299,82 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
     return self.updateBtnItem;
 }
 
+- (void)collectViewControllersFrom:(UIViewController *)vc into:(NSMutableSet<UIViewController *> *)set {
+    if (!vc || [set containsObject:vc]) return;
+    [set addObject:vc];
+    for (UIViewController *child in vc.childViewControllers) {
+        [self collectViewControllersFrom:child into:set];
+    }
+    if ([vc isKindOfClass:UINavigationController.class]) {
+        for (UIViewController *child in ((UINavigationController *)vc).viewControllers) {
+            [self collectViewControllersFrom:child into:set];
+        }
+    }
+    if ([vc isKindOfClass:UISplitViewController.class]) {
+        for (UIViewController *child in ((UISplitViewController *)vc).viewControllers) {
+            [self collectViewControllersFrom:child into:set];
+        }
+    }
+    [self collectViewControllersFrom:vc.presentedViewController into:set];
+}
+
 - (void)refreshUpdateButton {
-    // Mutate every live icon in place instead of swapping items in the
-    // screens we can enumerate. The previous swap reported replaced=2 in
-    // the log while the visible Profiles bar kept the grey checking
-    // symbol until tapped: the screen on display at app open was not one
-    // of the enumerated screens, so its item was never replaced. An item
-    // already in a navigation bar redraws when its image/tint change, so
-    // updating the registered instances reaches the visible bar directly.
+    // Build #11 proved in-place mutation is not enough: the log showed
+    // state=1 updated=4, yet the visible Profiles bar stayed grey until
+    // tapped. Liquid Glass snapshots bar button items, so changing
+    // image/tint on an item already in the bar does not redraw it.
+    // Replace the item itself in every reachable screen, including the
+    // actually visible top view controller (which the earlier swap in
+    // build #81 missed because it only enumerated options/content).
+    NSMutableSet<UIViewController *> *screens = [NSMutableSet set];
+    [self collectViewControllersFrom:self.splitViewController ?: self into:screens];
+    [self collectViewControllersFrom:self into:screens];
+    UIViewController *top = [self amethystTopViewController];
+    [self collectViewControllersFrom:top into:screens];
+    for (LauncherMenuCustomItem *option in self.options) {
+        for (UIViewController *vc in option.vcArray) {
+            [self collectViewControllersFrom:vc into:screens];
+        }
+    }
+
+    NSUInteger replaced = 0;
+    BOOL visibleReplaced = NO;
+    for (UIViewController *vc in screens) {
+        for (int side = 0; side < 2; side++) {
+            NSArray<UIBarButtonItem *> *items = side == 0
+                ? vc.navigationItem.rightBarButtonItems
+                : vc.navigationItem.leftBarButtonItems;
+            if (!items.count) continue;
+            NSMutableArray<UIBarButtonItem *> *next = [NSMutableArray arrayWithCapacity:items.count];
+            BOOL changed = NO;
+            for (UIBarButtonItem *item in items) {
+                if (item.tag == 0x414D5550) {
+                    [next addObject:[self makeUpdateButtonItem]];
+                    changed = YES;
+                    replaced++;
+                    if (vc == top) visibleReplaced = YES;
+                } else {
+                    [next addObject:item];
+                }
+            }
+            if (changed) {
+                if (side == 0) vc.navigationItem.rightBarButtonItems = next;
+                else vc.navigationItem.leftBarButtonItems = next;
+            }
+        }
+    }
+    // Keep any registered item we could not reach consistent too.
     UIBarButtonItem *probe = [self makeUpdateButtonItem];
-    NSUInteger updated = 0;
     for (UIBarButtonItem *item in self.updateBtnItems.allObjects) {
         if (item == probe) continue;
         item.image = probe.image;
         item.tintColor = probe.tintColor;
         item.accessibilityLabel = probe.accessibilityLabel;
-        updated++;
     }
     [self.updateBtnItems removeObject:probe];
-    self.updateBtnItem = [self makeUpdateButtonItem];
-    self.navigationItem.rightBarButtonItem = [self makeUpdateButtonItem];
-    NSLog(@"[UpdateCheck] icon refreshed state=%ld updated=%lu",
-          (long)self.updateState, (unsigned long)updated);
+    NSLog(@"[UpdateCheck] icon refreshed state=%ld replaced=%lu visible=%@ screens=%lu",
+          (long)self.updateState, (unsigned long)replaced,
+          visibleReplaced ? @"YES" : @"NO", (unsigned long)screens.count);
 }
 
 // The menu itself is not on screen in portrait/collapsed split view, so
