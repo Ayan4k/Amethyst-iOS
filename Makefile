@@ -42,6 +42,12 @@ LWJGL343_VERSION ?= 3.4.3-mojang
 LWJGL343_FREETYPE_VERSION ?= 3.4.3-mojang-2.15.0
 LWJGL343_MODULES := lwjgl lwjgl-freetype lwjgl-jemalloc lwjgl-openal lwjgl-opengl lwjgl-sdl lwjgl-shaderc lwjgl-spvc lwjgl-stb lwjgl-vma lwjgl-vulkan
 
+# metallum (Metal backend for Minecraft 26.x, from herbrine8403/Amethyst-iOS-MyRemastered,
+# GPL-3.0 like this repo). Pinned to an exact upstream commit; fetched at build time like
+# the JNA/DH jars above, so the binaries are never committed here.
+METALLUM_COMMIT ?= 76baae8bb3bd2bef1cd8a92428bfadd0ecfd0fca
+METALLUM_BASE ?= https://raw.githubusercontent.com/herbrine8403/Amethyst-iOS-MyRemastered/$(METALLUM_COMMIT)
+
 # Release vs Debug
 RELEASE ?= 0
 
@@ -509,10 +515,23 @@ endif
 dep_sidesign:
 	@if [ "$$(uname -s)" = "Darwin" ]; then bash $(SOURCEDIR)/scripts/build-sidesign-bridge.sh $(SOURCEDIR) $(WORKINGDIR) "$(SDKPATH)"; else echo '[Amethyst] skipping SideSign bridge build outside macOS'; fi
 
+dep_metallum:
+	echo '[Amethyst v$(VERSION)] dep_metallum - start'
+	mkdir -p $(WORKINGDIR)/metallum
+	curl -fsSL --retry 3 -o $(WORKINGDIR)/metallum/metallum_agent.jar '$(METALLUM_BASE)/JavaApp/libs/others/metallum_agent.jar' || exit 1
+	curl -fsSL --retry 3 -o $(WORKINGDIR)/metallum/MetalUniversal-1.0.4.jar '$(METALLUM_BASE)/Natives/resources/mods_preload/MetalUniversal-1.0.4.jar' || exit 1
+	curl -fsSL --retry 3 -o $(WORKINGDIR)/metallum/libmetallum.dylib '$(METALLUM_BASE)/Natives/resources/Frameworks/libmetallum.dylib' || exit 1
+	curl -fsSL --retry 3 -o $(WORKINGDIR)/metallum/libmetallum_iris.dylib '$(METALLUM_BASE)/Natives/resources/Frameworks/libmetallum_iris.dylib' || exit 1
+	curl -fsSL --retry 3 -o $(WORKINGDIR)/metallum/libspvc.dylib '$(METALLUM_BASE)/Natives/resources/Frameworks/libspvc.dylib' || exit 1
+	for f in metallum_agent.jar MetalUniversal-1.0.4.jar libmetallum.dylib libmetallum_iris.dylib libspvc.dylib; do \
+		test -s $(WORKINGDIR)/metallum/$$f || exit 1; \
+	done
+	echo '[Amethyst v$(VERSION)] dep_metallum - end'
+
 dep_zink_harmonise:
 	@if [ "$$GITHUB_ACTIONS" = "true" ]; then bash scripts/build-harmonise-libosmesa.sh; else echo '[Amethyst] skipping harmonise zink build outside CI'; fi
 
-payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan dep_jna dep_dh dep_zink_harmonise java jre assets stikjit
+payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan dep_jna dep_dh dep_metallum dep_zink_harmonise java jre assets stikjit
 	echo '[Amethyst v$(VERSION)] payload - start'
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs)
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs_caciocavallo)
@@ -537,6 +556,10 @@ else
 	rm -rf $(WORKINGDIR)/AngelAuraAmethyst.app/PlugIns/AmethystJITHelper.appex $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/StikJIT.framework $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/AmethystPairing.framework
 endif
 	cp -R $(SOURCEDIR)/JavaApp/libs/others/* $(WORKINGDIR)/AngelAuraAmethyst.app/libs/ || exit 1
+	cp $(WORKINGDIR)/metallum/metallum_agent.jar $(WORKINGDIR)/AngelAuraAmethyst.app/libs/ || exit 1
+	mkdir -p $(WORKINGDIR)/AngelAuraAmethyst.app/mods_preload || exit 1
+	cp $(WORKINGDIR)/metallum/MetalUniversal-1.0.4.jar $(WORKINGDIR)/AngelAuraAmethyst.app/mods_preload/ || exit 1
+	cp $(WORKINGDIR)/metallum/libmetallum.dylib $(WORKINGDIR)/metallum/libmetallum_iris.dylib $(WORKINGDIR)/metallum/libspvc.dylib $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1
 	for sub in $(LWJGL_SUBS); do mkdir -p $(WORKINGDIR)/AngelAuraAmethyst.app/libs/$$sub || exit 1; done
 	$(call METHOD_LWJGL_JARS,cp,$(WORKINGDIR)/AngelAuraAmethyst.app)
 	cp -R $(SOURCEDIR)/JavaApp/libs/caciocavallo/* $(WORKINGDIR)/AngelAuraAmethyst.app/libs_caciocavallo || exit 1

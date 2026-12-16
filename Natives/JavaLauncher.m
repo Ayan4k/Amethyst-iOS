@@ -373,6 +373,7 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
         // jar and native libs packaged in the bundle. Until they are, or on
         // an older game, fall back to Zink loudly instead of failing obscure.
         unsetenv("AME_METALLUM");
+        unsetenv("AMETHYST_METAL");
         if (ame_renderer_from_name(renderer.UTF8String) == AME_RENDERER_METALLUM) {
             NSString *bundle = NSBundle.mainBundle.bundlePath;
             NSString *agent = [bundle stringByAppendingPathComponent:@"libs/metallum_agent.jar"];
@@ -398,6 +399,7 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
                 renderer = @RENDERER_NAME_VK_ZINK;
             } else {
                 setenv("AME_METALLUM", "1", 1);
+                setenv("AMETHYST_METAL", "1", 1);
                 setenv("METALLUM_NATIVE_PATH",
                        [bundle stringByAppendingPathComponent:@"Frameworks"].UTF8String, 1);
                 NSLog(@"[Metallum] active for 26.x (JIT required); PreferredGraphicsApi injection via agent/mod");
@@ -745,19 +747,40 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
         NSLog(@"[ForgeInstaller] skipping game javaagents for headless install");
     } else {
         margv[++margc] = [NSString stringWithFormat:@"-javaagent:%@/patchjna_agent.jar=", librariesPath].UTF8String;
+        if (!getenv("AME_METALLUM")) {
+            NSString *staleMod = [[gameDir stringByAppendingPathComponent:@"mods"]
+                stringByAppendingPathComponent:@"MetalUniversal-1.0.4.jar"];
+            if ([fm fileExistsAtPath:staleMod]) {
+                [fm removeItemAtPath:staleMod error:nil];
+                NSLog(@"[Metallum] removed bundled Fabric mod (renderer is not Metal): %@", staleMod);
+            }
+        }
         if (getenv("AME_METALLUM")) {
             // vanilla path: agent injects the Metal backend. Fabric installs
             // use the MetalUniversal mod in the profile mods folder instead;
             // only log its presence here, never copy/delete player files.
             NSString *agent = [NSString stringWithFormat:@"%@/metallum_agent.jar", librariesPath];
             if ([fm fileExistsAtPath:agent]) {
+                // without add-opens the agent cannot define its classes and
+                // the game silently stays on OpenGL
+                margv[++margc] = "--add-opens=java.base/java.lang=ALL-UNNAMED";
                 margv[++margc] = [NSString stringWithFormat:@"-javaagent:%@", agent].UTF8String;
                 NSLog(@"[Metallum] javaagent added: %@", agent);
             }
+            // Fabric: the agent detects Fabric Loader and steps aside for the
+            // MetalUniversal mod, so ship it into the profile mods folder.
+            // Vanilla ignores the mods folder, so this is harmless there.
             NSString *modsDir = [gameDir stringByAppendingPathComponent:@"mods"];
-            for (NSString *name in [fm contentsOfDirectoryAtPath:modsDir error:nil]) {
-                if ([name hasPrefix:@"MetalUniversal"]) {
-                    NSLog(@"[Metallum] Fabric mod present in profile: %@", name);
+            NSString *preloadMod = [NSBundle.mainBundle.bundlePath
+                stringByAppendingPathComponent:@"mods_preload/MetalUniversal-1.0.4.jar"];
+            NSString *installedMod = [modsDir stringByAppendingPathComponent:@"MetalUniversal-1.0.4.jar"];
+            if ([fm fileExistsAtPath:preloadMod]) {
+                [fm createDirectoryAtPath:modsDir withIntermediateDirectories:YES attributes:nil error:nil];
+                [fm removeItemAtPath:installedMod error:nil];
+                if ([fm copyItemAtPath:preloadMod toPath:installedMod error:nil]) {
+                    NSLog(@"[Metallum] Fabric mod installed: %@", installedMod);
+                } else {
+                    NSLog(@"[Metallum] Fabric mod copy failed: %@", installedMod);
                 }
             }
         }
