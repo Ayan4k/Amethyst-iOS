@@ -286,12 +286,15 @@ static NSError *JITUserFacingError(NSString *message) {
     id helper = [extensionClass extensionWithIdentifier:identifier error:&error];
     if (!helper) { completion(error ?: JITHelperStartError()); return; }
 
-    // The WireGuard responder must be listening before the helper tries to
-    // reach 10.7.0.1. LocalDevVPN needs no responder; starting ours is
-    // harmless there and lets status detection see either tunnel.
+    // Hand the WireGuard responder to the helper process.  Attaching the
+    // debugger suspends every thread in this process, so a responder
+    // living here dies mid-Prepare/Enable and the helper's connection to
+    // 10.7.0.1 resets (the tunnel itself is fine; reflect logs prove it).
+    // The helper binds its own responder on the freed port and is not
+    // suspended when it attaches to us.  LocalDevVPN needs no responder;
+    // the helper binding one anyway is harmless there.
     if (![operation isEqualToString:@"resetDDI"]) {
-        [LoopbackVPN.shared start];
-        [LoopbackVPN.shared beginKeepingAliveForJIT];
+        [LoopbackVPN.shared stopForHelperHandoff];
         self.loopbackKeepAliveHeld = YES;
     }
     self.helper = helper;
@@ -366,14 +369,21 @@ static NSError *JITUserFacingError(NSString *message) {
 - (void)endLoopbackKeepAlive {
     if (!self.loopbackKeepAliveHeld) return;
     self.loopbackKeepAliveHeld = NO;
-    [LoopbackVPN.shared endKeepingAliveForJIT];
+    // The helper operation is over, so take the responder back for status
+    // detection.  The helper may need a moment to release the port after
+    // its request completes, hence the short delay; start also retries
+    // from the foreground/JIT-setup paths.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)),
+        dispatch_get_main_queue(), ^{ [LoopbackVPN.shared start]; });
 }
 
 - (void)deliverReady {
     if (self.deliveredReady) return;
     self.deliveredReady = YES;
     [self stopReadinessTimer];
-    [self endLoopbackKeepAlive];
+    // Do not take the responder back yet: the helper's debugger session
+    // can stay attached for the whole game, and its responder owns the
+    // port until finish:.
     [self publishStatus:localize(@"jit.status.attached", nil)];
     void (^completion)(NSError *) = self.completion;
     self.completion = nil;

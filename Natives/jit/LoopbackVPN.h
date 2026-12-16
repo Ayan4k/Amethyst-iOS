@@ -30,9 +30,15 @@ typedef NS_ENUM(NSInteger, LoopbackVPNStatus) {
 - (void)start;
 - (void)refreshStatus;
 
-// Keep the process assertion only while a JIT operation is in flight. The
-// responder socket itself stays open for the rest of the process lifetime so
-// an attached debugger session does not lose its loopback path.
+// Synchronously stop the responder and free UDP 51820 so the JIT helper
+// process can bind its own responder before it attaches a debugger to
+// this process.  Attaching suspends every thread here, including the
+// responder, so a responder living in this process cannot carry the
+// tunnel through Prepare/Enable; the helper's copy can.  Call start
+// again once the helper operation has finished.
+- (void)stopForHelperHandoff;
+
+// Keep the process assertion only while a JIT operation is in flight.
 - (void)beginKeepingAliveForJIT;
 - (void)endKeepingAliveForJIT;
 

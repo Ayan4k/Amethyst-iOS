@@ -1,6 +1,13 @@
 import Foundation
 import StikJIT
 
+// The WireGuard loopback responder runs in this helper process, not in
+// the host app: attaching the debugger suspends every host thread, so a
+// host-side responder dies mid-Prepare/Enable and the connection to
+// 10.7.0.1 resets.  This process is not suspended when it attaches.
+@_silgen_name("AmethystStartHelperLoopbackResponder")
+func AmethystStartHelperLoopbackResponder()
+
 // Blocking StikJIT calls must remain ordered on a dedicated queue, separate
 // from the host process that participates in the Universal JIT protocol.
 @objc(AmethystJITHelperHandler)
@@ -53,6 +60,10 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
             let pairingURL = manager.temporaryDirectory.appendingPathComponent("amethyst-jit-pairing-\(UUID().uuidString).plist")
             defer { try? manager.removeItem(at: pairingURL) }
             try pairing.write(to: pairingURL, options: [.atomic, .completeFileProtection])
+            // Bind the loopback responder before touching 10.7.0.1.  The
+            // host stopped its own responder to free the port; if another
+            // app holds it (or LocalDevVPN is in use) this is a no-op.
+            AmethystStartHelperLoopbackResponder()
             if operation == "prepare" {
                 switch StikJIT.prepareDevice(pairingFile: pairingURL, paths: paths, progress: report) {
                 case .ready:

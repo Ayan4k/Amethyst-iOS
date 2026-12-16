@@ -38,6 +38,7 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
 @property(nonatomic, copy) NSString *lastErrorDescription;
 @property(nonatomic) int socketFD;
 @property(nonatomic) BOOL threadRunning;
+@property(nonatomic) BOOL stoppedForHandoff;
 @property(nonatomic) UIBackgroundTaskIdentifier backgroundTask;
 @property(nonatomic) NSInteger keepAliveCount;
 @property(nonatomic, strong) dispatch_queue_t queue;
@@ -129,6 +130,7 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
 
 - (void)start {
     dispatch_async(self.queue, ^{
+        self.stoppedForHandoff = NO;
         if (self.threadRunning) {
             [self refreshStatusLocked];
             return;
@@ -187,9 +189,11 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
         uint8_t input[2048];
         uint8_t output[2048];
         uint8_t packet[2048];
-        while (YES) {
-            struct pollfd pfd = {.fd = self.socketFD, .events = POLLIN};
+        int fd = self.socketFD;
+        while (!self.stoppedForHandoff) {
+            struct pollfd pfd = {.fd = fd, .events = POLLIN};
             int ready = poll(&pfd, 1, 1000);
+            if (self.stoppedForHandoff) return;
             if (ready < 0 && errno != EINTR) {
                 // iOS can take the socket while the app is backgrounded;
                 // bind a fresh one instead of polling a dead fd forever.
@@ -207,7 +211,7 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
             if (ready <= 0) continue;
             struct sockaddr_in source = {0};
             socklen_t sourceLength = sizeof(source);
-            ssize_t received = recvfrom(self.socketFD, input, sizeof(input), 0,
+            ssize_t received = recvfrom(fd, input, sizeof(input), 0,
                 (struct sockaddr *)&source, &sourceLength);
             if (received <= 0) continue;
             // The responder only ever talks to the WireGuard app on this
@@ -340,6 +344,22 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
     memcpy(packet + 16, &source, 4);
     *lengthPtr = totalLength;
     return YES;
+}
+
+- (void)stopForHelperHandoff {
+    // Synchronous: the helper must be able to bind 51820 before it starts
+    // talking to 10.7.0.1, and this process may be suspended by the
+    // debugger at any point after that.
+    dispatch_sync(self.queue, ^{
+        self.stoppedForHandoff = YES;
+        if (self.socketFD >= 0) {
+            close(self.socketFD);
+            self.socketFD = -1;
+        }
+        self.threadRunning = NO;
+        self.responderRunning = NO;
+        NSLog(@"[LoopbackVPN] responder stopped for helper handoff");
+    });
 }
 
 - (void)beginKeepingAliveForJIT {
