@@ -38,6 +38,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 @property(nonatomic) PickTextField* versionTextField;
 @property(nonatomic) UIButton* buttonInstall;
 @property(nonatomic) UIBarButtonItem* buttonInstallItem;
+@property(nonatomic) NSLayoutConstraint* profileSelectorWidthConstraint;
 @property(nonatomic) int profileSelectedAt;
 
 @end
@@ -94,6 +95,17 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     UIView *textFieldContainer = nil;
     if(hasLiquidGlass) {
         textFieldContainer = [[UIView alloc] initWithFrame:self.versionTextField.frame];
+        // iOS 27.3's Liquid Glass toolbar stretches a custom-view item to
+        // fill the bar, pushing Play off-screen even though the frame was
+        // capped. Pin the selector to a fixed width with a required
+        // constraint so the toolbar cannot expand it over Play.
+        textFieldContainer.translatesAutoresizingMaskIntoConstraints = NO;
+        self.profileSelectorWidthConstraint = [textFieldContainer.widthAnchor constraintEqualToConstant:[self profileSelectorWidth]];
+        self.profileSelectorWidthConstraint.priority = UILayoutPriorityRequired;
+        [NSLayoutConstraint activateConstraints:@[
+            self.profileSelectorWidthConstraint,
+            [textFieldContainer.heightAnchor constraintEqualToConstant:36],
+        ]];
         [textFieldContainer addSubview:self.progressViewMain];
         self.buttonInstallItem = [[UIBarButtonItem alloc] initWithTitle:localize(@"Play", nil)
                                                                   style:UIBarButtonItemStylePlain
@@ -104,9 +116,20 @@ static void *ProgressObserverContext = &ProgressObserverContext;
             self.buttonInstallItem.buttonGlassView.backgroundColor = [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:0.5];
         });
         [textFieldContainer addSubview:self.versionTextField];
+        self.versionTextField.translatesAutoresizingMaskIntoConstraints = NO;
+        [NSLayoutConstraint activateConstraints:@[
+            [self.versionTextField.leadingAnchor constraintEqualToAnchor:textFieldContainer.leadingAnchor],
+            [self.versionTextField.trailingAnchor constraintEqualToAnchor:textFieldContainer.trailingAnchor],
+            [self.versionTextField.topAnchor constraintEqualToAnchor:textFieldContainer.topAnchor],
+            [self.versionTextField.bottomAnchor constraintEqualToAnchor:textFieldContainer.bottomAnchor],
+        ]];
         UIBarButtonItem *textFieldItem = [[UIBarButtonItem alloc] initWithCustomView:textFieldContainer];
+        // Flexible space anchors Play to the trailing edge so it stays
+        // visible instead of being squeezed out by the selector.
+        UIBarButtonItem *flexibleSpace = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
         self.globalToolbarItems = @[
             textFieldItem,
+            flexibleSpace,
             self.buttonInstallItem,
         ];
     } else {
@@ -763,12 +786,17 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         if (!self.viewControllers.firstObject.toolbarItems) {
             self.viewControllers.firstObject.toolbarItems = self.globalToolbarItems;
         }
-        // resize textFieldContainer to fit, need dispatch queue or it freezes for some reason...
-        dispatch_async(dispatch_get_main_queue(), ^{
-            CGFloat selectorWidth = [self profileSelectorWidth];
-            self.versionTextField.superview.frame = CGRectMake(0, 0, selectorWidth, 36);
-            self.versionTextField.frame = CGRectMake(0, 0, selectorWidth, 36);
-        });
+        // Keep the selector at its capped width via the constraint (the
+        // toolbar ignores frame changes on custom-view items). Only touch
+        // it when the width actually changed to avoid a layout loop.
+        CGFloat selectorWidth = [self profileSelectorWidth];
+        if (self.profileSelectorWidthConstraint &&
+            fabs(self.profileSelectorWidthConstraint.constant - selectorWidth) > 0.5) {
+            self.profileSelectorWidthConstraint.constant = selectorWidth;
+            NSLog(@"[PlayBar] selectorWidth=%.0f viewWidth=%.0f items=%lu",
+                  selectorWidth, self.view.frame.size.width,
+                  (unsigned long)self.globalToolbarItems.count);
+        }
     }
 }
 
