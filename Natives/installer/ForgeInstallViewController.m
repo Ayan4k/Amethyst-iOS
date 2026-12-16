@@ -35,7 +35,7 @@
         
         [NSLayoutConstraint activateConstraints:@[
             [self.versionLabel.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
-            [self.versionLabel.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:8],
+            [self.versionLabel.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:6],
             [self.versionLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.contentView.trailingAnchor constant:-16]
         ]];
         
@@ -43,7 +43,7 @@
             [self.subtitleLabel.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
             [self.subtitleLabel.topAnchor constraintEqualToAnchor:self.versionLabel.bottomAnchor constant:2],
             [self.subtitleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.contentView.trailingAnchor constant:-16],
-            [self.subtitleLabel.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-8]
+            [self.subtitleLabel.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-6]
         ]];
     }
     return self;
@@ -190,6 +190,19 @@
     self.searchController.searchBar.placeholder = @"Search versions";
     self.navigationItem.searchController = self.searchController;
     self.navigationItem.hidesSearchBarWhenScrolling = NO;
+    if (@available(iOS 16.0, *)) {
+        // Keep search stacked under the navigation bar. On iOS 26+ the
+        // default placement floats it over the bottom of the list,
+        // covering the last rows.
+        self.navigationItem.preferredSearchBarPlacement =
+            UINavigationItemSearchBarPlacementStacked;
+    }
+    // Belt and braces for the floating placement: let the last rows
+    // scroll clear of anything overlaying the bottom of the list.
+    UIEdgeInsets insets = self.tableView.contentInset;
+    insets.bottom = 88;
+    self.tableView.contentInset = insets;
+    self.tableView.verticalScrollIndicatorInsets = insets;
     self.definesPresentationContext = YES;
     
     self.refreshControl = [[UIRefreshControl alloc] init];
@@ -709,11 +722,11 @@
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
-    return 60.0; 
+    return 44.0;
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
-    return 56.0; 
+    return 50.0;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
