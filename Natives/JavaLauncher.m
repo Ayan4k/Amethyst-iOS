@@ -165,29 +165,54 @@ static NSString *AMGameGraphicsApi(NSString *gameDir, NSString *fallback) {
     return fallback;
 }
 
-int AMRequiredJavaVersionForJar(NSString *path, NSString **errorMessage) {
+// The Main-Class an installer jar declares for itself. The headless installer
+// runs this class directly instead of going through the game launcher
+// bootstrap (PojavLauncher/UIKit/LWJGL), which an install does not need and
+// which crashes the installer JVM on Java 25.
+static NSString *AMMainClassForJar(NSString *path, NSString **errorMessage) {
     NSError *error;
     UZKArchive *archive = [[UZKArchive alloc] initWithPath:path error:&error];
     if (error) {
         if (errorMessage) *errorMessage = error.localizedDescription;
-        return 0;
+        return nil;
     }
     NSData *manifestData = [archive extractDataFromFile:@"META-INF/MANIFEST.MF" error:&error];
     if (error) {
         if (errorMessage) *errorMessage = error.localizedDescription;
-        return 0;
+        return nil;
     }
     NSString *manifest = [[NSString alloc] initWithData:manifestData encoding:NSUTF8StringEncoding];
-    NSString *mainClass;
-    for (NSString *line in [manifest componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
-        if ([line hasPrefix:@"Main-Class: "]) {
-            mainClass = [line substringFromIndex:12];
-            break;
+    manifest = [manifest stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"];
+    manifest = [manifest stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"];
+    // Manifest values can wrap onto continuation lines starting with a space.
+    NSMutableArray<NSString *> *logicalLines = [NSMutableArray array];
+    for (NSString *line in [manifest componentsSeparatedByString:@"\n"]) {
+        if ([line hasPrefix:@" "] && logicalLines.count > 0) {
+            logicalLines[logicalLines.count - 1] =
+                [logicalLines.lastObject stringByAppendingString:[line substringFromIndex:1]];
+        } else {
+            [logicalLines addObject:line];
         }
     }
-    if (!mainClass) {
-        if (errorMessage) *errorMessage = [NSString stringWithFormat:
-            localize(@"java.error.missing_main_class", nil), path.lastPathComponent];
+    for (NSString *line in logicalLines) {
+        if ([line hasPrefix:@"Main-Class:"]) {
+            NSString *mainClass = [[line substringFromIndex:@"Main-Class:".length]
+                stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+            if (mainClass.length > 0) return mainClass;
+        }
+    }
+    if (errorMessage) *errorMessage = [NSString stringWithFormat:
+        localize(@"java.error.missing_main_class", nil), path.lastPathComponent];
+    return nil;
+}
+
+int AMRequiredJavaVersionForJar(NSString *path, NSString **errorMessage) {
+    NSString *mainClass = AMMainClassForJar(path, errorMessage);
+    if (!mainClass) return 0;
+    NSError *error;
+    UZKArchive *archive = [[UZKArchive alloc] initWithPath:path error:&error];
+    if (error) {
+        if (errorMessage) *errorMessage = error.localizedDescription;
         return 0;
     }
     NSString *classPath = [NSString stringWithFormat:@"%@.class",
@@ -297,6 +322,7 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
     NSString *gameDir;
     NSString *defaultJRETag;
     AMLWJGLVersion *lwjgl = nil;
+    NSString *installerMainClass = nil;
     BOOL vulkanUnavailable = NO;
     BOOL gameHasVulkanBackend = NO;
     BOOL lwjglVersionMismatch = NO;
@@ -404,15 +430,33 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
         defaultJRETag = @"execute_jar";
         gameDir = @(getenv("GAME_DIR"));
         launchJar = YES;
-        // same default a game without lwjglVersion gets
-        lwjgl = [AMLWJGLVersions selectForRequiredVersion:nil versionId:nil].version;
+        if (headlessJar) {
+            // Run the installer's own main class on a classpath containing
+            // only the installer jar. Routing it through PojavLauncher pulls
+            // in launcher.jar (UIKit native registration) and LWJGL 3.3.3,
+            // neither of which a console install needs, and the UIKit
+            // RegisterNatives call segfaults the installer on Java 25.
+            NSString *mainClassError = nil;
+            installerMainClass = AMMainClassForJar(launchTarget, &mainClassError);
+            if (!installerMainClass) {
+                showDialog(localize(@"Error", nil), mainClassError ?: @"Invalid installer jar");
+                return 1;
+            }
+            NSLog(@"[ForgeInstaller] running installer main class %@ directly, skipping launcher/LWJGL bootstrap",
+                  installerMainClass);
+            unsetenv("AME_RENDERER");
+            unsetenv("AME_LWJGL_NATIVE_SUBFOLDER");
+        } else {
+            // same default a game without lwjglVersion gets
+            lwjgl = [AMLWJGLVersions selectForRequiredVersion:nil versionId:nil].version;
+        }
     }
-    if (!lwjgl) {
-        if (!headlessJar) UIKit_returnToSplitView();
+    if (!lwjgl && !headlessJar) {
+        UIKit_returnToSplitView();
         showDialog(localize(@"Error", nil), @"No LWJGL versions are listed in lwjgl_versions.txt, the app bundle is incomplete.");
         return 1;
     }
-    NSLog(@"[JavaLauncher] Using LWJGL from %@", lwjgl.folder);
+    if (lwjgl) NSLog(@"[JavaLauncher] Using LWJGL from %@", lwjgl.folder);
     NSLog(@"[JavaLauncher] Looking for Java %d or later", minVersion);
     NSString *javaHome = getSelectedJavaHome(defaultJRETag, minVersion);
 
@@ -424,8 +468,8 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
         showDialog(localize(@"Error", nil), [NSString stringWithFormat:localize(@"java.error.missing_runtime", nil),
             isExecuteJar ? [launchTarget lastPathComponent] : (selectedVersion ?: @"-"), minVersion]);
         return 1;
-    } else if ([javaHome hasPrefix:@(getenv("AME_HOME"))]) {
-        // Copy libawt_xawt.dylib
+    } else if (!headlessJar && [javaHome hasPrefix:@(getenv("AME_HOME"))]) {
+        // Copy libawt_xawt.dylib (the headless installer never opens AWT)
         NSString *dest = [NSString stringWithFormat:@"%@/lib/libawt_xawt.dylib", javaHome];
         NSString *source = [NSString stringWithFormat:@"%@/Frameworks/libawt_xawt.dylib", NSBundle.mainBundle.bundlePath];
         NSError *error;
@@ -489,8 +533,9 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
      * What the game itself asks for decides how a GL context is served. MinecraftOptionUtils only
      * fills a missing graphicsApi, so a saved "opengl" survives a Vulkan-only renderer preference.
      */
-    NSString *gameApi = AMGameGraphicsApi(gameDir, graphicsBackend ?: @"default");
-    setenv("AME_GAME_GRAPHICS_API", gameApi.UTF8String, 1);
+    NSString *gameApi = headlessJar ? nil : AMGameGraphicsApi(gameDir, graphicsBackend ?: @"default");
+    if (gameApi) setenv("AME_GAME_GRAPHICS_API", gameApi.UTF8String, 1);
+    else unsetenv("AME_GAME_GRAPHICS_API");
     BOOL gameWantsOpenGL = [gameApi caseInsensitiveCompare:@"opengl"] == NSOrderedSame;
     BOOL rendererIsVulkanDriver = ame_renderer_is_vulkan_native(ame_renderer_from_name(getenv("AME_RENDERER")));
     if (gameWantsOpenGL && rendererIsVulkanDriver) {
@@ -511,7 +556,7 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
     const char *margv[1000];
 
     margv[++margc] = [NSString stringWithFormat:@"%@/bin/java", javaHome].UTF8String;
-    margv[++margc] = "-XstartOnFirstThread";
+    if (!headlessJar) margv[++margc] = "-XstartOnFirstThread";
     if (!launchJar) {
         margv[++margc] = "-Djava.system.class.loader=net.kdt.pojavlaunch.PojavClassLoader";
     }
@@ -550,7 +595,7 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
     // Distant Horizons shades three native libraries and unpacks them into tmp at runtime, which iOS
     // refuses to dlopen for the same reason as JNA above. The app ships iOS builds of all three in
     // Frameworks, so point every loader at the bundled copy and nothing gets extracted.
-    for (NSString *candidate in [fm contentsOfDirectoryAtPath:frameworksPath error:nil]) {
+    for (NSString *candidate in headlessJar ? @[] : [fm contentsOfDirectoryAtPath:frameworksPath error:nil]) {
         if ([candidate hasPrefix:@"libzstd-jni_dh-"] && [candidate hasSuffix:@".dylib"]) {
             margv[++margc] = [NSString stringWithFormat:@"-DZstdNativePath=%@/%@", frameworksPath, candidate].UTF8String;
             NSLog(@"[JavaLauncher] zstd-jni loads %@ from Frameworks", candidate);
@@ -558,17 +603,19 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
         }
     }
     // dh_sqlite is a repackaged sqlite-jdbc loader and honours the same lib.path/lib.name properties
-    if ([fm fileExistsAtPath:[frameworksPath stringByAppendingPathComponent:@"libsqlitejdbc.dylib"]]) {
+    if (!headlessJar && [fm fileExistsAtPath:[frameworksPath stringByAppendingPathComponent:@"libsqlitejdbc.dylib"]]) {
         margv[++margc] = [NSString stringWithFormat:@"-Ddh_sqlite.lib.path=%@", frameworksPath].UTF8String;
         margv[++margc] = "-Ddh_sqlite.lib.name=libsqlitejdbc.dylib";
         NSLog(@"[JavaLauncher] dh_sqlite loads libsqlitejdbc.dylib from Frameworks");
     }
     // lz4-java only asks System.loadLibrary("lz4-java"), and Frameworks is already on java.library.path
 
+    if (!headlessJar) {
     // video.resolution (percent) for the SDL path, java shrinks the pixel size it reports to minecraft
     margv[++margc] = [NSString stringWithFormat:@"-Damethyst.resolutionScale=%.3f", getPrefFloat(@"video.resolution") / 100.0].UTF8String;
 
     margv[++margc] = "-Damethyst.noUpcalls=true";
+    }
 
     if (lwjglNativeSubfolder) {
         NSString *sdlDylibPath = [[frameworksPath stringByAppendingPathComponent:lwjglNativeSubfolder] stringByAppendingPathComponent:@"libSDL3_controlify.dylib"];
@@ -576,13 +623,15 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
             margv[++margc] = [NSString stringWithFormat:@"-Ddev.isxander.sdl.library=%@", sdlDylibPath].UTF8String;
         }
     }
-    margv[++margc] = [NSString stringWithFormat:@"-Dpojav.lwjglVersion=%@", lwjgl.folder].UTF8String;
+    if (!headlessJar) margv[++margc] = [NSString stringWithFormat:@"-Dpojav.lwjglVersion=%@", lwjgl.folder].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Duser.dir=%@", gameDir].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Duser.home=%s", getenv("AME_HOME")].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Duser.timezone=%@", NSTimeZone.localTimeZone.name].UTF8String;
-    margv[++margc] = [NSString stringWithFormat:@"-DUIScreen.maximumFramesPerSecond=%d", (int)UIScreen.mainScreen.maximumFramesPerSecond].UTF8String;
-    margv[++margc] = "-Dorg.lwjgl.glfw.checkThread0=false";
-    margv[++margc] = "-Dorg.lwjgl.system.allocator=system";
+    if (!headlessJar) {
+        margv[++margc] = [NSString stringWithFormat:@"-DUIScreen.maximumFramesPerSecond=%d", (int)UIScreen.mainScreen.maximumFramesPerSecond].UTF8String;
+        margv[++margc] = "-Dorg.lwjgl.glfw.checkThread0=false";
+        margv[++margc] = "-Dorg.lwjgl.system.allocator=system";
+    }
     //margv[++margc] = "-Dorg.lwjgl.util.NoChecks=true";
     margv[++margc] = "-Dlog4j2.formatMsgNoLookups=true";
 
@@ -603,7 +652,7 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
     }
 
     // Preset OpenGL libname
-    const char *glLibName = getenv("AME_RENDERER");
+    const char *glLibName = headlessJar ? NULL : getenv("AME_RENDERER");
     if (glLibName) {
         if (!strcmp(glLibName, "auto") || ame_renderer_is_vulkan_native(ame_renderer_from_name(glLibName))) {
             // workaround only applies to 1.20.2+, MoltenVK games that ask for GL land here too
@@ -614,9 +663,9 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
 
     // DEFAULT can select Vulkan at runtime. The bridge also checks the SDL
     // window flags and the actual loader before binding a host surface.
-    BOOL allowHostSurface = gameHasVulkanBackend && !vulkanUnavailable &&
+    BOOL allowHostSurface = !headlessJar && gameHasVulkanBackend && !vulkanUnavailable &&
         ame_renderer_from_name(getenv("AME_RENDERER")) != AME_RENDERER_KOSMICKRISP;
-    AMConfigureVulkanSurface(allowHostSurface);
+    if (!headlessJar) AMConfigureVulkanSurface(allowHostSurface);
     if (allowHostSurface) margv[++margc] = "-Damethyst.vulkanGeometry=true";
     // read by GLFWVulkan.glfwVulkanSupported, absent means yes
     if (vulkanUnavailable) margv[++margc] = "-Dame.vulkan.available=false";
@@ -625,7 +674,7 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
     ame_renderer_t lwjglVulkanKind = ame_renderer_from_name(getenv("AME_RENDERER"));
     NSString *bundledVulkan = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:
                                [@"Frameworks/" stringByAppendingString:[NSString stringWithUTF8String:ame_vulkan_library_file(lwjglVulkanKind)]]];
-    if ([fm fileExistsAtPath:bundledVulkan]) {
+    if (!headlessJar && [fm fileExistsAtPath:bundledVulkan]) {
         margv[++margc] = [NSString stringWithFormat:@"-Dame.vulkan.libpath=%@", bundledVulkan].UTF8String;
     }
 
@@ -746,7 +795,11 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
         }
     }
 
-    init_loadCustomJvmFlags(&margc, (const char **)margv);
+    if (headlessJar) {
+        NSLog(@"[ForgeInstaller] skipping custom JVM flags for headless install");
+    } else {
+        init_loadCustomJvmFlags(&margc, (const char **)margv);
+    }
     // Fabric 0.20.1 filters disabled IDs before discovering nested mods.
     // Preserve the effective user list and leave the instance files untouched.
     if ([launchTarget isKindOfClass:NSDictionary.class] &&
@@ -775,32 +828,44 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
     }
     NSLog(@"[Init] Found JLI lib");
 
-    NSString *classpath;
-    if (lwjglNativeSubfolder) {
-        classpath = [NSString stringWithFormat:@"%@/%@/*:%@/*",
-                     librariesPath, lwjglNativeSubfolder, librariesPath];
-    } else {
-        classpath = [NSString stringWithFormat:@"%@/*", librariesPath];
-    }
-    if (launchJar) {
-        classpath = [classpath stringByAppendingFormat:@":%@", launchTarget];
-    }
-    margv[++margc] = "-cp";
-    margv[++margc] = classpath.UTF8String;
-    margv[++margc] = "net.kdt.pojavlaunch.PojavLauncher";
-
-    if (launchJar) {
-        margv[++margc] = "-jar";
-    } else {
-        margv[++margc] = username.UTF8String;
-    }
-
-    if (targetInfo) {
-        margv[++margc] = [targetInfo[@"id"] UTF8String];
-    } else {
+    if (headlessJar) {
+        // Installer jar only on the classpath, its own main class, and just
+        // the install arguments (--installClient <gameDir>). No libs/*
+        // (launcher.jar/LWJGL) and no PojavLauncher in between.
+        margv[++margc] = "-cp";
         margv[++margc] = [launchTarget UTF8String];
+        margv[++margc] = installerMainClass.UTF8String;
         for (NSString *argument in jarArguments) {
             margv[++margc] = argument.UTF8String;
+        }
+    } else {
+        NSString *classpath;
+        if (lwjglNativeSubfolder) {
+            classpath = [NSString stringWithFormat:@"%@/%@/*:%@/*",
+                         librariesPath, lwjglNativeSubfolder, librariesPath];
+        } else {
+            classpath = [NSString stringWithFormat:@"%@/*", librariesPath];
+        }
+        if (launchJar) {
+            classpath = [classpath stringByAppendingFormat:@":%@", launchTarget];
+        }
+        margv[++margc] = "-cp";
+        margv[++margc] = classpath.UTF8String;
+        margv[++margc] = "net.kdt.pojavlaunch.PojavLauncher";
+
+        if (launchJar) {
+            margv[++margc] = "-jar";
+        } else {
+            margv[++margc] = username.UTF8String;
+        }
+
+        if (targetInfo) {
+            margv[++margc] = [targetInfo[@"id"] UTF8String];
+        } else {
+            margv[++margc] = [launchTarget UTF8String];
+            for (NSString *argument in jarArguments) {
+                margv[++margc] = argument.UTF8String;
+            }
         }
     }
     //margv[++margc] = "ghidra.GhidraRun";

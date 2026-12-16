@@ -38,6 +38,35 @@ class ForgeHeadlessInstallerTests(unittest.TestCase):
         self.assertLess(agents, launcher.index("patchjna_agent.jar"))
         self.assertLess(agents, launcher.index("arc_dns_injector.jar"))
 
+    def test_installer_runs_its_own_main_class_without_launcher_bootstrap(self):
+        launcher = read("Natives/JavaLauncher.m")
+        # Routing the installer through PojavLauncher loads launcher.jar
+        # (UIKit RegisterNatives) and LWJGL 3.3.3, which segfaults the
+        # installer JVM on Java 25. The headless path must run the jar's
+        # own Main-Class on a classpath containing only the installer jar.
+        self.assertIn("AMMainClassForJar", launcher)
+        self.assertIn(
+            "running installer main class %@ directly, "
+            "skipping launcher/LWJGL bootstrap",
+            launcher,
+        )
+        headless_cp = launcher.index("Installer jar only on the classpath")
+        game_block = launcher.index("NSString *classpath;", headless_cp)
+        pojav = launcher.index('"net.kdt.pojavlaunch.PojavLauncher"')
+        self.assertLess(headless_cp, game_block)
+        self.assertLess(game_block, pojav)
+        headless_block = launcher[headless_cp:game_block]
+        self.assertIn("installerMainClass.UTF8String", headless_block)
+        self.assertNotIn("librariesPath", headless_block)
+        # No LWJGL selection or game properties on the headless path.
+        self.assertIn("if (!lwjgl && !headlessJar)", launcher)
+        self.assertIn(
+            'if (!headlessJar) margv[++margc] = '
+            '[NSString stringWithFormat:@"-Dpojav.lwjglVersion=%@"',
+            launcher,
+        )
+        self.assertIn("skipping custom JVM flags for headless install", launcher)
+
     def test_installer_java_comes_from_target_minecraft_version(self):
         forge = read("Natives/installer/ForgeInstallViewController.m")
         nav = read("Natives/LauncherNavigationController.m")
