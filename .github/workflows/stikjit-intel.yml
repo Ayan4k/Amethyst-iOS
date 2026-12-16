@@ -43,6 +43,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@main
 
+      - name: Cache harmonise Mesa libOSMesa
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/harmonise-libOSMesa.8.dylib
+          key: harmonise-libosmesa-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-harmonise-libosmesa.sh') }}
+
       - name: Checkout repository submodules
         env:
           GIT_LFS_SKIP_SMUDGE: 1
