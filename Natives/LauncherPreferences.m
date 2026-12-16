@@ -104,6 +104,21 @@ NSString* getSelectedJavaHome(NSString* defaultJRETag, int minVersion) {
     NSDictionary<NSString *, NSString *> *selected = pref[@"0"];
     NSString *selectedVer = selected[defaultJRETag];
     if (minVersion > selectedVer.intValue) {
+        // Existing profiles may predate a bundled runtime or never have opened
+        // Manage Runtimes; supplement the configured map with bundled runtimes.
+        NSMutableDictionary *available = [pref mutableCopy] ?: [NSMutableDictionary dictionary];
+        NSString *root = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"java_runtimes"];
+        NSFileManager *files = NSFileManager.defaultManager;
+        for (NSString *name in [files contentsOfDirectoryAtPath:root error:NULL]) {
+            if (![name hasPrefix:@"java-"]) continue;
+            int version = [name substringFromIndex:5].intValue;
+            if (version < minVersion || ![name isEqualToString:[NSString stringWithFormat:@"java-%d-openjdk", version]]) continue;
+            NSString *key = @(version).stringValue;
+            if (!available[key] && [files fileExistsAtPath:[[root stringByAppendingPathComponent:name] stringByAppendingPathComponent:@"lib/server/libjvm.dylib"]]) {
+                available[key] = @"internal";
+            }
+        }
+        pref = available;
         NSArray *sortedVersions = [pref.allKeys valueForKeyPath:@"self.integerValue"];
         sortedVersions = [sortedVersions sortedArrayUsingSelector:@selector(compare:)];
         NSString *foundVer = nil;
