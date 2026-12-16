@@ -675,7 +675,7 @@
 "memory.enable.confirm" = "Enable Increased Memory Limit on %@? Existing capabilities of this App ID are preserved. Afterwards you must reinstall or refresh Amethyst from SideStore/AltStore for the new provisioning profile to take effect.";
 "memory.enable.action" = "Enable Increased Memory Limit";
 "memory.enable.done" = "Done";
-"memory.enable.reinstall" = "Now reinstall or refresh Amethyst from SideStore/AltStore so the new provisioning profile is applied. Your data stays in place when you update the app. Then reopen this section and check that Increased Memory Limit shows Enabled.";
+"memory.enable.reinstall" = "Now reinstall Amethyst so the new memory limit applies. Your data stays in place.";
 
 "game.menu.touch_keyboard" = "Toggle keyboard";
 "preference.title.touch_input_mode" = "Touch input mode";

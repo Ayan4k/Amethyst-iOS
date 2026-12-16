@@ -241,9 +241,7 @@ extern size_t os_proc_available_memory(void);
                     return;
                 }
                 weakSelf.busy = NO;
-                NSString *message = [NSString stringWithFormat:@"%@\n\n%@",
-                    result[@"message"] ?: @"",
-                    localize(@"memory.enable.reinstall", nil)];
+                NSString *message = localize(@"memory.enable.reinstall", nil);
                 weakSelf.statusText = message;
                 [weakSelf.tableView reloadData];
                 showDialog(localize(@"memory.enable.done", nil), message);
