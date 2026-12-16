@@ -366,7 +366,7 @@ jre: native
 	echo '[Amethyst v$(VERSION)] jre - end'
 
 dep_mg:
-	@if python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(WORKINGDIR)/libmobileglues.dylib; then echo '[Amethyst] dep_mg cached, skipping'; else $(MAKE) dep_mg_real; fi
+	@if python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(WORKINGDIR)/libmobileglues.dylib; then echo '[Amethyst] dep_mg cached, skipping'; else $(MAKE) dep_mg_real || { echo '[Amethyst] dep_mg FAILED'; exit 1; }; fi
 
 dep_mg_real:
 	echo '[Amethyst v$(VERSION)] dep_mg - start'
@@ -388,7 +388,7 @@ dep_mg_real:
 	echo '[Amethyst v$(VERSION)] dep_mg - end'
 
 dep_mobilegl:
-	@if python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(WORKINGDIR)/libMobileGL.dylib; then echo '[Amethyst] dep_mobilegl cached, skipping'; else $(MAKE) dep_mobilegl_real; fi
+	@if python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(WORKINGDIR)/libMobileGL.dylib; then echo '[Amethyst] dep_mobilegl cached, skipping'; else $(MAKE) dep_mobilegl_real || { echo '[Amethyst] dep_mobilegl FAILED'; exit 1; }; fi
 
 dep_mobilegl_real:
 	echo '[Amethyst v$(VERSION)] dep_mobilegl - start'
@@ -434,7 +434,7 @@ dep_mobilegl_real:
 
 # mcopt's metal lib for ios, main_hook.m swaps it in
 dep_mcmetal:
-	@if python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(WORKINGDIR)/libmcmetal.dylib; then echo '[Amethyst] dep_mcmetal cached, skipping'; else $(MAKE) dep_mcmetal_real; fi
+	@if python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(WORKINGDIR)/libmcmetal.dylib; then echo '[Amethyst] dep_mcmetal cached, skipping'; else $(MAKE) dep_mcmetal_real || { echo '[Amethyst] dep_mcmetal FAILED'; exit 1; }; fi
 
 dep_mcmetal_real:
 	echo '[Amethyst v$(VERSION)] dep_mcmetal - start'
@@ -448,7 +448,7 @@ dep_mcmetal_real:
 	echo '[Amethyst v$(VERSION)] dep_mcmetal - end'
 
 dep_ame_vulkan:
-	@if python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(WORKINGDIR)/libame_vulkan.dylib; then echo '[Amethyst] dep_ame_vulkan cached, skipping'; else $(MAKE) dep_ame_vulkan_real; fi
+	@if python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(WORKINGDIR)/libame_vulkan.dylib; then echo '[Amethyst] dep_ame_vulkan cached, skipping'; else $(MAKE) dep_ame_vulkan_real || { echo '[Amethyst] dep_ame_vulkan FAILED'; exit 1; }; fi
 
 dep_ame_vulkan_real:
 	echo '[Amethyst v$(VERSION)] dep_ame_vulkan - start'
@@ -492,7 +492,7 @@ dep_lwjgl343:
 	echo '[Amethyst v$(VERSION)] dep_lwjgl343 - end'
 
 dep_jna:
-	@if python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(WORKINGDIR)/libjnidispatch.dylib $(WORKINGDIR)/libjnidispatch.jnilib; then echo '[Amethyst] dep_jna cached, skipping'; else $(MAKE) dep_jna_real; fi
+	@if python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(WORKINGDIR)/libjnidispatch.dylib $(WORKINGDIR)/libjnidispatch.jnilib; then echo '[Amethyst] dep_jna cached, skipping'; else $(MAKE) dep_jna_real || { echo '[Amethyst] dep_jna FAILED'; exit 1; }; fi
 
 dep_jna_real:
 	echo '[Amethyst v$(VERSION)] dep_jna - start'
@@ -508,7 +508,7 @@ dep_jna_real:
 	echo '[Amethyst v$(VERSION)] dep_jna - end'
 
 dep_dh:
-	@if python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(WORKINGDIR)/$(ZSTD_JNI_LIB) $(WORKINGDIR)/$(DH_SQLITE_LIB) $(WORKINGDIR)/$(DH_LZ4_LIB); then echo '[Amethyst] dep_dh cached, skipping'; else $(MAKE) dep_dh_real; fi
+	@if python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(WORKINGDIR)/$(ZSTD_JNI_LIB) $(WORKINGDIR)/$(DH_SQLITE_LIB) $(WORKINGDIR)/$(DH_LZ4_LIB); then echo '[Amethyst] dep_dh cached, skipping'; else $(MAKE) dep_dh_real || { echo '[Amethyst] dep_dh FAILED'; exit 1; }; fi
 
 dep_dh_real:
 	echo '[Amethyst v$(VERSION)] dep_dh - start'
@@ -555,6 +555,13 @@ dep_metallum:
 dep_zink_harmonise:
 	@if [ "$$GITHUB_ACTIONS" = "true" ]; then bash scripts/build-harmonise-libosmesa.sh; else echo '[Amethyst] skipping harmonise zink build outside CI'; fi
 
+# The payload prerequisites share $(WORKINGDIR) (the native cmake build dir
+# is Natives/build itself and every dep writes dylibs or subdirs into it) and
+# Natives/resources (assets + harmonise). Running them under the workflow's
+# make -j raced those writes and the build died with a silent exit 2 right
+# after dep_mobilegl (Intel #9, macOS 27 #33). Serialize this target's
+# prerequisites; each dep still parallelizes internally with -j$(JOBS).
+.NOTPARALLEL: payload
 payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan dep_jna dep_dh dep_metallum dep_zink_harmonise java jre assets stikjit
 	echo '[Amethyst v$(VERSION)] payload - start'
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs)
