@@ -4,7 +4,7 @@
 
 # Amethyst Setup
 
-[![Latest release](https://img.shields.io/github/v/release/Ayan4k/Amethyst-iOS?style=for-the-badge&color=8b5cf6)](https://github.com/Ayan4k/Amethyst-iOS/releases)
+[![Latest release](https://img.shields.io/github/v/release/Ayan4k/Amethyst-iOS?style=for-the-badge&color=8b5cf6&label=release&cacheSeconds=3600)](https://github.com/Ayan4k/Amethyst-iOS/releases)
 ![iOS](https://img.shields.io/badge/iOS-supported-black?style=for-the-badge&logo=apple)
 ![Minecraft Java](https://img.shields.io/badge/Minecraft-Java_Edition-44bd32?style=for-the-badge)
 
