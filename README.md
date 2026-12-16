@@ -53,7 +53,7 @@
 Amethyst needs a loopback VPN so it can talk to your own device. Set it up once:
 
 1. 📥 In **Setup → JIT setup**, tap **Step 1** to download the official **WireGuard** app from the App Store. It's free.
-2. 📄 Tap **Step 2** and share **Loopback.conf** to WireGuard, or save it to Files and choose **Create from file or archive** in WireGuard. Tap **Allow** if iOS asks to add a VPN configuration.
+2. 📄 Tap **Step 2** and share **Loopback.conf** to WireGuard. Tap **Allow** if iOS asks to add a VPN configuration.
 3. 🔛 Open WireGuard, switch on the **Loopback** tunnel, then come back to Amethyst. The VPN status should show **connected**.
 4. ✅ Finish the built-in StikJIT steps on the same screen, then press **Play**.
 
