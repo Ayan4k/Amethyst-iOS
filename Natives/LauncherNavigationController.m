@@ -14,6 +14,7 @@
 #import "PickTextField.h"
 #import "PLPickerView.h"
 #import "PLProfiles.h"
+#import "UZKArchive.h"
 #import "UIKit+AFNetworking.h"
 #import "UIKit+hook.h"
 #import "ios_uikit_bridge.h"
@@ -270,6 +271,103 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     }];
 }
 
+
+// Forge installers for Minecraft 1.12 and older predate the console
+// --installClient action (it arrived with the 1.13 installer rewrite):
+// SimpleInstaller only knows --installServer, and client install was
+// GUI-only, so passing --installClient dies with UnrecognizedOptionException.
+// Those jars are self-contained though: install_profile.json carries the
+// full versionInfo and the universal jar, so install natively here. The
+// launcher downloads the version's libraries itself on first Play.
+- (BOOL)isLegacyForgeMinecraftVersion:(NSString *)minecraftVersion {
+    NSArray<NSString *> *parts = [minecraftVersion componentsSeparatedByString:@"."];
+    if (parts.count < 2 || ![parts[0] isEqualToString:@"1"]) return NO;
+    return parts[1].integerValue <= 12;
+}
+
+- (void)installLegacyForgeWithPath:(NSString *)path
+                            vendor:(NSString *)vendor
+                        completion:(void (^)(BOOL success, NSString *message))completion {
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        NSString *failMessage = nil;
+        NSError *error = nil;
+        UZKArchive *archive = [[UZKArchive alloc] initWithPath:path error:&error];
+        NSData *profileData = archive ? [archive extractDataFromFile:@"install_profile.json" error:&error] : nil;
+        NSDictionary *installProfile = profileData ?
+            [NSJSONSerialization JSONObjectWithData:profileData options:0 error:&error] : nil;
+        NSDictionary *versionInfo = installProfile[@"versionInfo"];
+        NSString *versionId = versionInfo[@"id"];
+        if (![versionId isKindOfClass:NSString.class] || versionId.length == 0) {
+            failMessage = @"Could not read install_profile.json from the Forge installer.";
+        }
+        NSString *gameDir = @(getenv("GAME_DIR") ?: "");
+        if (!failMessage) {
+            NSString *jsonPath = [NSString stringWithFormat:@"%@/versions/%@/%@.json",
+                gameDir, versionId, versionId];
+            [NSFileManager.defaultManager createDirectoryAtPath:jsonPath.stringByDeletingLastPathComponent
+                withIntermediateDirectories:YES attributes:nil error:nil];
+            NSError *saveError = saveJSONToFile(versionInfo, jsonPath);
+            if (saveError) failMessage = saveError.localizedDescription;
+        }
+        if (!failMessage) {
+            // The universal jar ships inside the installer; ClientInstall
+            // copies it to its library path, and no download URL serves it.
+            NSString *filePath = installProfile[@"install"][@"filePath"];
+            NSData *universal = filePath.length ?
+                [archive extractDataFromFile:filePath error:&error] : nil;
+            NSString *libraryPath = nil;
+            for (NSDictionary *library in versionInfo[@"libraries"]) {
+                NSString *name = library[@"name"];
+                if (![name hasPrefix:@"net.minecraftforge:forge:"]) continue;
+                NSArray<NSString *> *coords = [name componentsSeparatedByString:@":"];
+                if (coords.count < 3) continue;
+                NSString *fileName = coords.count > 3 ?
+                    [NSString stringWithFormat:@"%@-%@-%@.jar", coords[1], coords[2], coords[3]] :
+                    [NSString stringWithFormat:@"%@-%@.jar", coords[1], coords[2]];
+                libraryPath = [NSString stringWithFormat:@"%@/libraries/%@/%@/%@/%@",
+                    gameDir, [coords[0] stringByReplacingOccurrencesOfString:@"." withString:@"/"],
+                    coords[1], coords[2], fileName];
+                break;
+            }
+            if (!universal || !libraryPath) {
+                failMessage = @"Could not extract the Forge universal jar from the installer.";
+            } else {
+                [NSFileManager.defaultManager createDirectoryAtPath:libraryPath.stringByDeletingLastPathComponent
+                    withIntermediateDirectories:YES attributes:nil error:nil];
+                if (![universal writeToFile:libraryPath atomically:YES]) {
+                    failMessage = @"Could not write the Forge universal jar.";
+                }
+            }
+        }
+        if (!failMessage) {
+            NSString *profileName = installProfile[@"install"][@"profileName"] ?: versionId;
+            PLProfiles *profiles = PLProfiles.current;
+            NSMutableDictionary *allProfiles = profiles.profiles;
+            if (![allProfiles isKindOfClass:NSMutableDictionary.class]) {
+                allProfiles = allProfiles.mutableCopy ?: [NSMutableDictionary dictionary];
+                profiles.profileDict[@"profiles"] = allProfiles;
+            }
+            allProfiles[profileName] = @{
+                @"name": profileName,
+                @"lastVersionId": versionId,
+                @"type": @"custom",
+            }.mutableCopy;
+            [profiles save];
+            NSLog(@"[ForgeInstaller] legacy install wrote version %@ and profile %@", versionId, profileName);
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (failMessage) {
+                completion(NO, [NSString stringWithFormat:
+                    @"%@ installation failed: %@", vendor, failMessage]);
+            } else {
+                [self reloadProfileList];
+                completion(YES, [NSString stringWithFormat:
+                    @"%@ was installed successfully.", vendor]);
+            }
+        });
+    });
+}
+
 - (void)installForgeHeadlessWithPath:(NSString *)path
                               vendor:(NSString *)vendor
                     minecraftVersion:(NSString *)minecraftVersion
@@ -277,6 +375,12 @@ static void *ProgressObserverContext = &ProgressObserverContext;
                           completion:(void (^)(BOOL success, NSString *message))completion {
     if (AMHeadlessInstallerIsActive()) {
         completion(NO, @"Another installation is already running. Restart Amethyst before trying again.");
+        return;
+    }
+    if ([vendor isEqualToString:@"Forge"] &&
+        [self isLegacyForgeMinecraftVersion:minecraftVersion]) {
+        NSLog(@"[ForgeInstaller] Minecraft %@ uses the legacy installer format, installing natively", minecraftVersion);
+        [self installLegacyForgeWithPath:path vendor:vendor completion:completion];
         return;
     }
     NSString *errorMessage;

@@ -90,6 +90,22 @@ class ForgeHeadlessInstallerTests(unittest.TestCase):
         self.assertIn("AMFinishHeadlessInstaller(code)", hook)
         self.assertIn("parkHeadlessInstallerThread", hook)
 
+    def test_legacy_forge_installs_natively_without_install_client(self):
+        nav = read("Natives/LauncherNavigationController.m")
+        # Pre-1.13 SimpleInstaller has no --installClient (client install
+        # was GUI-only); it dies with UnrecognizedOptionException. Legacy
+        # Forge must install from install_profile.json inside the launcher,
+        # while modern Forge keeps the console action.
+        self.assertIn("isLegacyForgeMinecraftVersion", nav)
+        self.assertIn("parts[1].integerValue <= 12", nav)
+        self.assertIn("installLegacyForgeWithPath", nav)
+        self.assertIn('extractDataFromFile:@"install_profile.json"', nav)
+        self.assertIn('@"versionInfo"', nav)
+        self.assertIn('"--installClient"', nav)
+        legacy = nav.index("installLegacyForgeWithPath:path vendor:vendor completion:completion")
+        console = nav.index('"--installClient"')
+        self.assertLess(legacy, console)
+
 
 if __name__ == "__main__":
     unittest.main()
