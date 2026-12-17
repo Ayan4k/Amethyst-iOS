@@ -7,6 +7,7 @@
 #import "LauncherProfilesViewController.h"
 //#import "NSFileManager+NRFileManager.h"
 #import "PLProfiles.h"
+#import "ideas/AMIdeas.h"
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunguarded-availability-new"
 #import "UIKit+AFNetworking.h"
@@ -180,7 +181,18 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
     NSMutableDictionary *profile = PLProfiles.current.profiles.allValues[row];
 
     cell.textLabel.text = profile[@"name"];
-    cell.detailTextLabel.text = profile[@"lastVersionId"];
+    // Ideas/100 #32: the card used to show lastVersionId and nothing else. The
+    // loader and the mod count are what actually tell two profiles apart.
+    NSString *versionId = profile[@"lastVersionId"] ?: @"?";
+    NSString *modsDir = [AMIdeasCurrentInstanceDir() stringByAppendingPathComponent:@"mods"];
+    NSUInteger mods = 0;
+    for (NSString *entry in [NSFileManager.defaultManager contentsOfDirectoryAtPath:modsDir error:nil]) {
+        if ([entry.lowercaseString hasSuffix:@".jar"]) mods++;
+    }
+    NSString *renderer = profile[@"renderer"];
+    cell.detailTextLabel.text = renderer.length
+        ? [NSString stringWithFormat:@"%@ · %lu mods · %@", versionId, (unsigned long)mods, renderer]
+        : [NSString stringWithFormat:@"%@ · %lu mods", versionId, (unsigned long)mods];
     cell.imageView.layer.magnificationFilter = kCAFilterNearest;
 
     [PLProfiles loadIconForProfile:profile intoImageView:cell.imageView size:CGSizeMake(40, 40)];
@@ -229,6 +241,52 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
 }
 
 #pragma mark Context Menu configuration
+
+// Ideas/100 #37: a long press on a profile is the fast path to the things you
+// do to one without opening the editor first.
+- (UIContextMenuConfiguration *)tableView:(UITableView *)tableView
+    contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath point:(CGPoint)point {
+    if (indexPath.section != kProfiles) return nil;
+    NSMutableDictionary *profile = PLProfiles.current.profiles.allValues[indexPath.row];
+    NSString *name = profile[@"name"] ?: @"";
+
+    UIAction *edit = [UIAction actionWithTitle:localize(@"Edit", nil)
+        image:[UIImage systemImageNamed:@"pencil"] identifier:nil
+        handler:^(UIAction *action) { [self actionEditProfile:profile]; }];
+
+    UIAction *duplicate = [UIAction actionWithTitle:localize(@"ideas.profile.duplicate", nil)
+        image:[UIImage systemImageNamed:@"plus.square.on.square"] identifier:nil
+        handler:^(UIAction *action) {
+        NSString *copyName = [NSString stringWithFormat:@"%@ copy", name];
+        NSMutableDictionary *copy = [profile mutableCopy];
+        copy[@"name"] = copyName;
+        PLProfiles.current.profiles[copyName] = copy;
+        [PLProfiles.current save];
+        [self.tableView reloadData];
+        AMIdeasShowToast([NSString stringWithFormat:localize(@"ideas.profile.duplicated", nil), copyName], nil, nil);
+    }];
+
+    UIAction *remove = [UIAction actionWithTitle:localize(@"Delete", nil)
+        image:[UIImage systemImageNamed:@"trash"] identifier:nil
+        handler:^(UIAction *action) {
+        if (PLProfiles.current.profiles.count <= 1) return;
+        [PLProfiles.current.profiles removeObjectForKey:name];
+        if ([PLProfiles.current.selectedProfileName isEqualToString:name]) {
+            PLProfiles.current.selectedProfileName = PLProfiles.current.profiles.allKeys.firstObject;
+            [self.navigationController performSelector:@selector(reloadProfileList)];
+        } else {
+            [PLProfiles.current save];
+        }
+        [self.tableView reloadData];
+        AMIdeasShowToast([NSString stringWithFormat:localize(@"ideas.profile.deleted", nil), name], nil, nil);
+    }];
+    remove.attributes = UIMenuElementAttributesDestructive;
+
+    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil
+        actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggestedActions) {
+        return [UIMenu menuWithTitle:name children:@[edit, duplicate, remove]];
+    }];
+}
 
 - (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath
 {

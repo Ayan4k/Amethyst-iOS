@@ -895,3 +895,6 @@
 "ideas.instance.note" = "ملاحظة";
 "ideas.instance.note.detail" = "بتظهر تحت اسم الإنستانس، لحاجات زي \"بيشتغل على Zink بس\".";
 "ideas.instance.note.placeholder" = "مثلاً: Zink بس، 1.12.2 مع DH";
+"ideas.profile.duplicate" = "اعمل نسخة من البروفايل";
+"ideas.profile.duplicated" = "اتعمل \"%@\"";
+"ideas.profile.deleted" = "اتشال \"%@\"";

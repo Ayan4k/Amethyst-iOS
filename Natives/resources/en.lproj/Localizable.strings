@@ -909,3 +909,6 @@
 "ideas.instance.note" = "Note";
 "ideas.instance.note.detail" = "Shown under the instance name, for things like \"only runs on Zink\".";
 "ideas.instance.note.placeholder" = "e.g. Zink only, 1.12.2 with DH";
+"ideas.profile.duplicate" = "Duplicate profile";
+"ideas.profile.duplicated" = "Created \"%@\"";
+"ideas.profile.deleted" = "Deleted \"%@\"";
