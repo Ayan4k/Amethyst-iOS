@@ -832,8 +832,29 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         [BuiltinJIT.shared cancelPendingEnable];
     }]];
     [presenter presentViewController:alert animated:YES completion:^{
-        [BuiltinJIT.shared enableWithReadyHandler:^(NSError *error) {
-            if ([error.domain isEqualToString:NSCocoaErrorDomain] && error.code == NSUserCancelledError) {
+        // Ideas/100 #1: the JIT handshake fails intermittently (a reset on the
+        // loopback tunnel is the usual one), so the same request is retried with
+        // a short backoff before the user is told it failed.
+        __block NSInteger attempt = 0;
+        __block void (^startAttempt)(void);
+        startAttempt = ^{
+            NSDate *startedAt = NSDate.date;
+            [BuiltinJIT.shared enableWithReadyHandler:^(NSError *error) {
+                [AMDiagnostics recordJITAttempt:(error == nil)
+                                       duration:[NSDate.date timeIntervalSinceDate:startedAt]
+                                           note:error.localizedDescription];
+                BOOL cancelled = [error.domain isEqualToString:NSCocoaErrorDomain] && error.code == NSUserCancelledError;
+                if (error && !cancelled && getPrefBool(@"ideas.jit_retry") && attempt < 2) {
+                    attempt++;
+                    double delay = attempt == 1 ? 1.0 : 3.0;
+                    NSLog(@"[StikJIT] attempt %ld failed (%@), retrying in %.0fs",
+                          (long)attempt, error.localizedDescription, delay);
+                    alert.message = [NSString stringWithFormat:localize(@"ideas.jit.retry", nil), (long)attempt + 1];
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
+                                   dispatch_get_main_queue(), startAttempt);
+                    return;
+                }
+                if (cancelled) {
                 // UIAlertController dismisses itself for the Cancel action.
                 [self setInteractionEnabled:YES forDownloading:YES];
                 if (failure) failure(@"Installation cancelled before JIT was enabled.");
@@ -851,7 +872,9 @@ static void *ProgressObserverContext = &ProgressObserverContext;
             };
             if (alert.presentingViewController) [alert dismissViewControllerAnimated:YES completion:finished];
             else finished();
-        }];
+            };
+        };
+        startAttempt();
     }];
 }
 

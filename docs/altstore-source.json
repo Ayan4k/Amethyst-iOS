@@ -1,0 +1,74 @@
+{
+  "name": "Amethyst (Ayan4k)",
+  "subtitle": "Minecraft Java on iPhone and iPad",
+  "description": "The Ayan4k build of Amethyst: Minecraft Java Edition on iOS with built-in StikJIT, Zink and gl4es renderers, Fabric and Forge instances, and the Distant Horizons compatibility layer.\n\nRequires a JIT enabler (SideStore, LiveContainer or StikDebug) and iOS 17.4 or later for the built-in JIT.",
+  "iconURL": "https://raw.githubusercontent.com/Ayan4k/Amethyst-iOS/main/Natives/Assets.xcassets/AppIcon-Light.appiconset/1024x1024.png",
+  "headerURL": "https://raw.githubusercontent.com/Ayan4k/Amethyst-iOS/main/Natives/Assets.xcassets/AppIcon-Light.appiconset/1024x1024.png",
+  "website": "https://github.com/Ayan4k/Amethyst-iOS",
+  "tintColor": "#5CA399",
+  "featuredApps": [
+    "org.angelauramc.amethyst"
+  ],
+  "apps": [
+    {
+      "name": "Amethyst",
+      "bundleIdentifier": "org.angelauramc.amethyst",
+      "developerName": "Ayan4k",
+      "subtitle": "Minecraft Java on iOS",
+      "localizedDescription": "Minecraft Java Edition on iOS. Bring your own account and a JIT enabler; instances, mods, resource packs and shaders are managed inside the app.",
+      "iconURL": "https://raw.githubusercontent.com/Ayan4k/Amethyst-iOS/main/Natives/Assets.xcassets/AppIcon-Light.appiconset/1024x1024.png",
+      "tintColor": "#5CA399",
+      "category": "utilities",
+      "versions": [
+        {
+          "version": "5.1",
+          "date": "2026-12-16T12:50:14Z",
+          "downloadURL": "https://github.com/Ayan4k/Amethyst-iOS/releases/download/5.1/org.angelauramc.amethyst-ios-5.1.ipa",
+          "size": 229201250,
+          "minOSVersion": "14.0",
+          "localizedDescription": "Hotfix for 26.x"
+        },
+        {
+          "version": "5.0",
+          "date": "2026-12-16T03:56:41Z",
+          "downloadURL": "https://github.com/Ayan4k/Amethyst-iOS/releases/download/5.0/org.angelauramc.amethyst-ios-5.0.ipa",
+          "size": 229200300,
+          "minOSVersion": "14.0",
+          "localizedDescription": "Amethyst 5.0 is here\r\n\r\nFeatures:\r\n- No more LocalDevVPN needed. Set up WireGuard once from Setup and you're done. LocalDevVPN still works if you have it.\r\n- Forge installs quietly in the background, just like Fabric. Old and new versions.\r\n- Smoother gameplay with ProMotion 120Hz support.\r\n- TouchController mod support for newer Minecraft versions.\r\n- See if you're on the latest version right from the top bar, with update notifications.\r\n- Custom profile icons, pick a built-in one or use your own photo.\r\n- Installed tab for resource packs and shaders.\r\n- Report crashes straight to GitHub.\r\n\r\nFixes:\r\n- Minecraft 1.21.11 no longer crashes on launch.\r\n- The Play button no longer disappears in portrait.\r\n- The game no longer crashes when you close it on 1.12.2.\r\n- Mods install properly even if another mod has a broken dependency, and you can choose Install anyway.\r\n- Cancel a version download directly from the bottom bar.\r\n- Send your logs now sends the actual latest log.\r\n- Cleaner interface, News removed."
+        },
+        {
+          "version": "4.0",
+          "date": "2026-12-13T21:14:39Z",
+          "downloadURL": "https://github.com/Ayan4k/Amethyst-iOS/releases/download/4.0/org.angelauramc.amethyst-1.2.0-M-ios.ipa",
+          "size": 229235214,
+          "minOSVersion": "14.0",
+          "localizedDescription": "This is a big update\r\n\r\n(Recommended) Always use Zink render as your default render\r\n\r\nNew features:\r\n\r\n- Distant Horizons now works with Essential\r\n- CurseForge search and downloads work out of the box\r\n- New Setup section with Memory Limit and JIT setup\r\n- Enable Increased Memory Limit inside the launcher, no extra apps needed\r\n- Open folder button in Mods, Resource packs and Shaderpacks\r\n- Customize the virtual mouse cursor: shape, color, size, or your own image (Settings > Control > Virtual mouse cursor)\r\n- New, clearer sidebar icons, each with its own color\r\n\r\nFixes:\r\n\r\n- Fix Zink renderer crash on older versions\r\n- Fix profile icon not persisting after restart\r\n- Forge profile install fixed\r\n- Version numbers for Forge and NeoForge fixed"
+        },
+        {
+          "version": "3.0",
+          "date": "2026-12-10T12:26:51Z",
+          "downloadURL": "https://github.com/Ayan4k/Amethyst-iOS/releases/download/3.0/org.angelauramc.amethyst-1.2.0-ios.ipa",
+          "size": 228142531,
+          "minOSVersion": "14.0",
+          "localizedDescription": "Features:\r\n- Built in StikJIT\r\n- Remove support for local accounts\r\n- Fix for CurseForge not showing\r\n- Fix for downloading mods"
+        },
+        {
+          "version": "2.0",
+          "date": "2026-12-10T01:22:13Z",
+          "downloadURL": "https://github.com/Ayan4k/Amethyst-iOS/releases/download/2.0/org.angelauramc.amethyst-1.2.0-ios.ipa",
+          "size": 219666134,
+          "minOSVersion": "14.0",
+          "localizedDescription": "Features:\r\n- Fix for Distant Horizons mod"
+        },
+        {
+          "version": "1.0",
+          "date": "2026-12-09T17:53:26Z",
+          "downloadURL": "https://github.com/Ayan4k/Amethyst-iOS/releases/download/1.0/org.angelauramc.amethyst-1.2.0-ios.ipa",
+          "size": 218756880,
+          "minOSVersion": "14.0",
+          "localizedDescription": "Features:\r\n- Minecraft Java iOS support up to 26.4\r\n- Minecraft now works with local accounts\r\n- Minecraft now works up to iOS 27\r\n"
+        }
+      ]
+    }
+  ]
+}

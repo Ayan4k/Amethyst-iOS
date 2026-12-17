@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import "PLLogOutputView.h"
 #import "SurfaceViewController.h"
+#import "ideas/AMDiagnostics.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
 #import "mach_excServer.h"
@@ -61,6 +62,13 @@ void handle_fatal_exit(int code) {
         return;
     }
 
+    // The game died with a non-zero status: close the journal entry so the
+    // diagnostics screen and the crash-loop guard see it.
+    [AMDiagnostics endSessionWithExitCode:code];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIApplication.sharedApplication.idleTimerDisabled = NO;
+    });
+
     if (![PLLogOutputView handleExitCode:code]) {
         return;
     }
@@ -101,7 +109,9 @@ void hooked_exit(int code) {
         return;
     }
     if (code == 0) {
+        [AMDiagnostics endSessionWithExitCode:0];
         dispatch_async(dispatch_get_main_queue(), ^{
+            UIApplication.sharedApplication.idleTimerDisabled = NO;
             [UIApplication.sharedApplication performSelector:@selector(suspend)];
         });
         usleep(100*1000);

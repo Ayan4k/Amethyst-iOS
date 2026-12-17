@@ -20,6 +20,10 @@
 #include "ctxbridges/vk_preflight.h"
 
 #import "ios_uikit_bridge.h"
+#import "ideas/AMDiagnostics.h"
+#import "ideas/AMModsAudit.h"
+#import "ideas/AMWorlds.h"
+#import "RendererCrashTracker.h"
 #import "JavaLauncher.h"
 #import "LauncherPreferences.h"
 #import "LWJGLVersions.h"
@@ -271,6 +275,7 @@ int AMRequiredJavaVersionForMinecraftVersion(NSString *minecraftVersion) {
 
 static int launchJVMInternal(NSString *username, id launchTarget, int width, int height, int minVersion,
                              NSArray<NSString *> *jarArguments, BOOL headlessJar) {
+    NSDate *launchStartedAt = NSDate.date;
     NSLog(@"[JavaLauncher] Beginning JVM launch");
 
     init_loadDefaultEnv();
@@ -428,6 +433,35 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
         NSLog(@"[JavaLauncher] RENDERER is set to %@\n", renderer);
         setenv("AME_RENDERER", renderer.UTF8String, 1);
 
+        // Ideas/100 #59: a renderer that already failed to reach a running game
+        // does not get picked again silently. The tracker records one attempt per
+        // launch and clears it once the game has been up for a while, so only a
+        // renderer that never made it is treated as broken.
+        if (!headlessJar) {
+            NSUInteger failures = [RendererCrashTracker consecutiveFailuresForRenderer:renderer];
+            if (failures > 0 && getPrefBool(@"ideas.renderer_auto_fallback")) {
+                NSString *fallback = nil;
+                if (![renderer isEqualToString:@RENDERER_NAME_VK_ZINK]) {
+                    fallback = @RENDERER_NAME_VK_ZINK;
+                } else {
+                    fallback = @"libgl4es_114.dylib";
+                }
+                NSLog(@"[RendererCrashTracker] %@ failed %lu time(s) before, launching on %@ instead",
+                      renderer, (unsigned long)failures, fallback);
+                renderer = fallback;
+                setenv("AME_RENDERER", renderer.UTF8String, 1);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    showDialog(localize(@"ideas.renderer.fallback.title", nil),
+                        [NSString stringWithFormat:localize(@"ideas.renderer.fallback.body", nil), renderer]);
+                });
+            }
+            [RendererCrashTracker recordLaunchAttemptForRenderer:renderer];
+            NSString *stableRenderer = renderer;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 90 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                [RendererCrashTracker markLaunchStableForRenderer:stableRenderer];
+            });
+        }
+
         // A/B toggle (default off = current MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS=1)
         if (getPrefBool(@"video.mvk_sync_submits_off")) {
             setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", "0", 1);
@@ -559,6 +593,30 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
     setenv("JAVA_HOME", javaHome.UTF8String, 1);
     NSLog(@"[JavaLauncher] JAVA_HOME has been set to %@", javaHome);
 
+    // Ideas/100: world backups, the mods audit and the session journal run here,
+    // once the instance directory is known and before the JVM starts.
+    if (!headlessJar && gameDir.length) {
+        [AMWorlds backupAllWorldsForInstance:gameDir];
+        NSString *rendererName = getenv("AME_RENDERER") ? @(getenv("AME_RENDERER")) : @"";
+        AMModsAuditResult *audit = [AMModsAudit auditInstance:gameDir mcVersion:nil renderer:rendererName];
+        if (getPrefBool(@"ideas.mod_check_on_launch")) {
+            for (AMModIssue *issue in audit.issues) {
+                if (issue.severity != AMModIssueSeverityBlocking) continue;
+                NSLog(@"[AMModsAudit] blocking: %@ — %@", issue.title, issue.detail);
+            }
+        }
+        if (getPrefBool(@"ideas.session_journal")) {
+            [AMDiagnostics beginSessionForInstance:gameDir renderer:rendererName
+                                        mcVersion:audit.mcVersion modCount:audit.mods.count];
+        }
+        // Ideas/100 #94: keep the screen on through the launch and the game.
+        if (getPrefBool(@"ideas.screen_awake")) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                UIApplication.sharedApplication.idleTimerDisabled = YES;
+            });
+        }
+    }
+
     int allocmem;
     if (getPrefBool(@"java.auto_ram")) {
         CGFloat autoRatio = getEntitlementValue(@"com.apple.private.memorystatus") ? 0.4 : 0.25;
@@ -567,6 +625,15 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
         allocmem = getPrefInt(@"java.allocated_memory");
     }
     NSLog(@"[JavaLauncher] Max RAM allocation is set to %d MB", allocmem);
+    NSString *ramGuard = [AMDiagnostics ramGuardMessageForAllocatedMB:allocmem];
+    if (ramGuard.length && !headlessJar) {
+        // A warning rather than a block: the virtual-memory check below is the
+        // hard limit, and this one names the numbers so the fix is obvious.
+        NSLog(@"[AMDiagnostics] RAM guard: %@", ramGuard);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            showDialog(localize(@"ideas.ram_guard.title", nil), ramGuard);
+        });
+    }
     if (!validateVirtualMemorySpace(allocmem)) {
         if (!headlessJar) UIKit_returnToSplitView();
         if (getEntitlementValue(@"com.apple.developer.kernel.increased-memory-limit")) {
@@ -638,6 +705,28 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
     }
     margv[++margc] = "-Xms128M";
     margv[++margc] = [NSString stringWithFormat:@"-Xmx%dM", allocmem].UTF8String;
+
+    // Ideas/100 #5 and #6: the code cache can fill up and stall the game, and the
+    // garbage collector is a real choice on this platform (ZGC needs the extended
+    // virtual addressing entitlement, which a free account does not have).
+    NSInteger codeCacheMB = getPrefInt(@"ideas.code_cache_mb");
+    if (codeCacheMB > 0) {
+        margv[++margc] = [NSString stringWithFormat:@"-XX:ReservedCodeCacheSize=%ldm", (long)codeCacheMB].UTF8String;
+        NSLog(@"[JavaLauncher] ReservedCodeCacheSize=%ldm", (long)codeCacheMB);
+    }
+    NSString *gcChoice = getPrefObject(@"ideas.gc") ?: @"default";
+    if ([gcChoice isEqualToString:@"shenandoah"]) {
+        margv[++margc] = "-XX:+UseShenandoahGC";
+        NSLog(@"[JavaLauncher] GC: Shenandoah");
+    } else if ([gcChoice isEqualToString:@"zgc"]) {
+        NSLog(@"[JavaLauncher] GC: ZGC requested but not used, it needs extended virtual addressing");
+    }
+    // Ideas/100 #54: the Distant Horizons + Essential coremod is on unless the
+    // instance switched it off; the Java side reads this property in Tools.
+    if (!getPrefBool(@"ideas.dh_compat")) {
+        margv[++margc] = "-Damethyst.dhCompat=off";
+        NSLog(@"[JavaLauncher] DH compat coremod disabled by preference");
+    }
     
     NSString *frameworksPath = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks"];
     NSString *lwjglNativeSubfolder = lwjgl.nativeSubfolder;
@@ -1055,7 +1144,8 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
         return -2;
     }
 
-    NSLog(@"[Init] Calling JLI_Launch");
+    NSLog(@"[Init] Calling JLI_Launch (%.1fs since launch began)",
+          [NSDate.date timeIntervalSinceDate:launchStartedAt]);
 
     // Cr4shed known issue: exit after crash dump,
     // reset signal handler so that JVM can catch them

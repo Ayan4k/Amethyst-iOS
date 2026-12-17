@@ -46,7 +46,7 @@
     self.hasDetail = YES;
     self.prefDetailVisible = self.navigationController == nil;
     
-    self.prefSections = @[@"general", @"video", @"control", @"java", @"debug"];
+    self.prefSections = @[@"general", @"video", @"control", @"java", @"ideas", @"debug"];
 
     self.rendererKeys = getRendererKeys(NO);
     self.rendererList = getRendererNames(NO);
@@ -462,6 +462,63 @@
                     return view.value >= NSProcessInfo.processInfo.physicalMemory / 1048576 * 0.37;
                 },
                 @"warnKey": @"mem_warn"
+            }
+        ], @[
+            // Ideas/100 settings
+            @{@"icon": @"lightbulb"},
+            @{@"key": @"mod_check_on_launch",
+              @"hasDetail": @YES,
+              @"icon": @"checklist",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame
+            },
+            @{@"key": @"renderer_auto_fallback",
+              @"hasDetail": @YES,
+              @"icon": @"arrow.uturn.backward.circle",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame
+            },
+            @{@"key": @"auto_world_backup",
+              @"hasDetail": @YES,
+              @"icon": @"externaldrive.badge.timemachine",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame
+            },
+            @{@"key": @"dh_compat",
+              @"hasDetail": @YES,
+              @"icon": @"square.stack.3d.forward.dottedline",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame
+            },
+            @{@"key": @"code_cache_mb",
+              @"hasDetail": @YES,
+              @"icon": @"memorychip",
+              @"type": self.typeSlider,
+              @"min": @(0),
+              @"max": @(512),
+              @"enableCondition": whenNotInGame
+            },
+            @{@"key": @"gc",
+              @"hasDetail": @YES,
+              @"icon": @"trash.slash",
+              @"type": self.typePickField,
+              @"enableCondition": whenNotInGame,
+              @"pickKeys": @[@"default", @"shenandoah", @"zgc"],
+              @"pickList": @[localize(@"ideas.pref.gc.default", nil),
+                             localize(@"ideas.pref.gc.shenandoah", nil),
+                             localize(@"ideas.pref.gc.zgc", nil)]
+            },
+            @{@"key": @"screen_awake",
+              @"hasDetail": @YES,
+              @"icon": @"sun.max",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame
+            },
+            @{@"key": @"session_journal",
+              @"hasDetail": @YES,
+              @"icon": @"clock.arrow.circlepath",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame
             }
         ], @[
             // Debug settings - only recommended for developer use

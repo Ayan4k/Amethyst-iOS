@@ -58,7 +58,11 @@ public final class Tools {
             // Installs/removes the DH connector coremod jar in mods/ and
             // seeds DH's config; see DhCompat. A coremod is used because
             // Essential's relaunch drops injected --tweakClass tweakers.
-            DhCompat.prepare(new File(Tools.DIR_GAME_PROFILE));
+            // The switch in Settings can turn this off for an instance that
+            // wants to run without the coremod.
+            if (!"off".equalsIgnoreCase(System.getProperty("amethyst.dhCompat", "on"))) {
+                DhCompat.prepare(new File(Tools.DIR_GAME_PROFILE));
+            }
         } catch (Throwable t) {
             log("[Amethyst] DH compat preparation failed (continuing): " + t);
         }

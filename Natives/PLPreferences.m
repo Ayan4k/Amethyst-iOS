@@ -86,6 +86,20 @@
         @"internal": @{
             @"isolated": @NO,
             @"latest_version": [NSDictionary new]
+        }.mutableCopy,
+        @"ideas": @{
+            @"auto_world_backup": @YES,
+            @"mod_check_on_launch": @YES,
+            @"renderer_auto_fallback": @YES,
+            @"safe_mode": @NO,
+            @"dh_compat": @YES,
+            @"code_cache_mb": @(0),
+            @"gc": @"default",
+            @"channel": @"development",
+            @"screen_awake": @YES,
+            @"session_journal": @YES,
+            @"keyboard_shortcuts": @YES,
+            @"jit_retry": @YES
         }.mutableCopy
     }.mutableCopy;
 

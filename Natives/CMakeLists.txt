@@ -156,6 +156,15 @@ add_executable(AngelAuraAmethyst
   input/GyroInput.m
   input/KeyboardInput.m
 
+  ideas/AMIdeas.m
+  ideas/AMModsAudit.m
+  ideas/AMDiagnostics.m
+  ideas/AMWorlds.m
+  ideas/AMModsAuditViewController.m
+  ideas/AMDiagnosticsViewController.m
+  ideas/AMWorldsViewController.m
+  ideas/AMAboutViewController.m
+
   AccountListViewController.m
   AppDelegate.m
   CustomControlsViewController.m

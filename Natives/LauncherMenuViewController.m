@@ -3,6 +3,11 @@
 #import "AFNetworking.h"
 #import "ALTServerConnection.h"
 #import "HostManagerBridge.h"
+#import "ideas/AMAboutViewController.h"
+#import "ideas/AMDiagnosticsViewController.h"
+#import "ideas/AMIdeas.h"
+#import "ideas/AMModsAuditViewController.h"
+#import "ideas/AMWorldsViewController.h"
 #import "LauncherNavigationController.h"
 #import "LauncherMenuViewController.h"
 #import "LauncherPreferences.h"
@@ -95,14 +100,28 @@
     self.navigationItem.titleView = titleView;
     [titleView sizeToFit];
     
-    self.options = @[
-        [LauncherMenuCustomItem vcClass:LauncherSetupViewController.class],
-        [LauncherMenuCustomItem vcClass:LauncherProfilesViewController.class],
-        [LauncherMenuCustomItem vcClass:LauncherPreferencesViewController.class],
-        [LauncherMenuCustomItem vcClass:ModrinthModsViewController.class],
-        [LauncherMenuCustomItem vcClass:LauncherResourcePacksViewController.class],
-        [LauncherMenuCustomItem vcClass:LauncherShaderPacksViewController.class],
-    ].mutableCopy;
+    // Ideas/100 #36: the setup checklist only stays at the top while something
+    // in it is still unfinished; once memory, JIT and the first instance are
+    // done it moves to the end of the sidebar instead of leading it forever.
+    BOOL setupComplete = getEntitlementValue(@"com.apple.developer.kernel.increased-memory-limit")
+        && [(getPrefObject(@"general.jit_setup") ?: @"") length] > 0
+        && AMIdeasInstanceNames().count > 0;
+
+    NSMutableArray<LauncherMenuCustomItem *> *items = [NSMutableArray new];
+    LauncherMenuCustomItem *setupItem = [LauncherMenuCustomItem vcClass:LauncherSetupViewController.class];
+    if (!setupComplete) [items addObject:setupItem];
+    [items addObject:[LauncherMenuCustomItem vcClass:LauncherProfilesViewController.class]];
+    [items addObject:[LauncherMenuCustomItem vcClass:LauncherPreferencesViewController.class]];
+    [items addObject:[LauncherMenuCustomItem vcClass:ModrinthModsViewController.class]];
+    [items addObject:[LauncherMenuCustomItem vcClass:LauncherResourcePacksViewController.class]];
+    [items addObject:[LauncherMenuCustomItem vcClass:LauncherShaderPacksViewController.class]];
+    // Ideas/100: the screens the launcher was missing.
+    [items addObject:[LauncherMenuCustomItem vcClass:AMModsAuditViewController.class]];
+    [items addObject:[LauncherMenuCustomItem vcClass:AMWorldsViewController.class]];
+    [items addObject:[LauncherMenuCustomItem vcClass:AMDiagnosticsViewController.class]];
+    [items addObject:[LauncherMenuCustomItem vcClass:AMAboutViewController.class]];
+    if (setupComplete) [items addObject:setupItem];
+    self.options = items;
     if (realUIIdiom != UIUserInterfaceIdiomTV) {
         [self.options addObject:(id)[LauncherMenuCustomItem
                                      title:localize(@"launcher.menu.custom_controls", nil)
@@ -178,11 +197,20 @@
     
     [self updateAccountInfo];
     
-    // Setup is first in the sidebar; Profiles (the initial screen) is row 1.
-    NSIndexPath *indexPath = [NSIndexPath indexPathForRow:1 inSection:0];
+    // Setup is first in the sidebar while it is unfinished; Profiles (the initial
+    // screen) is whatever row it landed on.
+    NSInteger profilesRow = 0;
+    for (NSUInteger i = 0; i < self.options.count; i++) {
+        id controller = self.options[i].vcArray.firstObject;
+        if ([controller isKindOfClass:LauncherProfilesViewController.class]) {
+            profilesRow = (NSInteger)i;
+            break;
+        }
+    }
+    NSIndexPath *indexPath = [NSIndexPath indexPathForRow:profilesRow inSection:0];
     [self.tableView selectRowAtIndexPath:indexPath animated:YES scrollPosition:UITableViewScrollPositionNone];
     [self tableView:self.tableView didSelectRowAtIndexPath:indexPath];
-    self.lastSelectedIndex = 1;
+    self.lastSelectedIndex = profilesRow;
     
     if (getEntitlementValue(@"get-task-allow")) {
         [self displayProgress:localize(@"login.jit.checking", nil)];
