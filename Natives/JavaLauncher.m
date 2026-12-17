@@ -777,9 +777,19 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
         }
         if (getenv("AME_METALLUM")) {
             // vanilla path: agent injects the Metal backend. Fabric installs
-            // use the MetalUniversal mod in the profile mods folder instead;
-            // only log its presence here, never copy/delete player files.
+            // use the MetalUniversal mod in the profile mods folder instead
+            // (26.2 only, handled below).
             NSString *agent = [NSString stringWithFormat:@"%@/metallum_agent.jar", librariesPath];
+            // Derived once: the agent picks its class set from it, and
+            // the Fabric mod below is gated on it.
+            NSString *mcVersion = nil;
+            for (NSString *candidate in @[targetInfo[@"inheritsFrom"] ?: @"", targetInfo[@"id"] ?: @""]) {
+                NSRange r = [candidate rangeOfString:@"26\\.[0-9]+" options:NSRegularExpressionSearch];
+                if (r.location != NSNotFound) {
+                    mcVersion = [candidate substringWithRange:r];
+                    break;
+                }
+            }
             if ([fm fileExistsAtPath:agent]) {
                 // without add-opens the agent cannot define its classes and
                 // the game silently stays on OpenGL
@@ -789,14 +799,6 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
                 // classloader, falls back to the 26.2 set, its Metal
                 // classes fail to define (NoClassDefFoundError
                 // GpuSurfaceBackend etc.) and the game boots on Vulkan.
-                NSString *mcVersion = nil;
-                for (NSString *candidate in @[targetInfo[@"inheritsFrom"] ?: @"", targetInfo[@"id"] ?: @""]) {
-                    NSRange r = [candidate rangeOfString:@"26\\.[0-9]+" options:NSRegularExpressionSearch];
-                    if (r.location != NSNotFound) {
-                        mcVersion = [candidate substringWithRange:r];
-                        break;
-                    }
-                }
                 if (mcVersion) {
                     margv[++margc] = [NSString stringWithFormat:@"-Dmetallum.mc.version=%@", mcVersion].UTF8String;
                     NSLog(@"[Metallum] metallum.mc.version=%@", mcVersion);
@@ -842,18 +844,30 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
             // Fabric: the agent detects Fabric Loader and steps aside for the
             // MetalUniversal mod, so ship it into the profile mods folder.
             // Vanilla ignores the mods folder, so this is harmless there.
+            // MetalUniversal 1.0.4 only supports 26.2: its fabric.mod.json
+            // requires ~26.2 and it is built against the old blaze3d API,
+            // so on 26.3/26.4 Fabric stops at a dependency error before
+            // the game opens. Install it on 26.2 only; on anything else
+            // remove a stale copy a previous 26.2 launch left behind and
+            // let the agent path carry Metal.
             NSString *modsDir = [gameDir stringByAppendingPathComponent:@"mods"];
             NSString *preloadMod = [NSBundle.mainBundle.bundlePath
                 stringByAppendingPathComponent:@"mods_preload/MetalUniversal-1.0.4.jar"];
             NSString *installedMod = [modsDir stringByAppendingPathComponent:@"MetalUniversal-1.0.4.jar"];
-            if ([fm fileExistsAtPath:preloadMod]) {
-                [fm createDirectoryAtPath:modsDir withIntermediateDirectories:YES attributes:nil error:nil];
-                [fm removeItemAtPath:installedMod error:nil];
-                if ([fm copyItemAtPath:preloadMod toPath:installedMod error:nil]) {
-                    NSLog(@"[Metallum] Fabric mod installed: %@", installedMod);
-                } else {
-                    NSLog(@"[Metallum] Fabric mod copy failed: %@", installedMod);
+            if ([mcVersion isEqualToString:@"26.2"]) {
+                if ([fm fileExistsAtPath:preloadMod]) {
+                    [fm createDirectoryAtPath:modsDir withIntermediateDirectories:YES attributes:nil error:nil];
+                    [fm removeItemAtPath:installedMod error:nil];
+                    if ([fm copyItemAtPath:preloadMod toPath:installedMod error:nil]) {
+                        NSLog(@"[Metallum] Fabric mod installed (26.2): %@", installedMod);
+                    } else {
+                        NSLog(@"[Metallum] Fabric mod copy failed: %@", installedMod);
+                    }
                 }
+            } else if ([fm fileExistsAtPath:installedMod]) {
+                [fm removeItemAtPath:installedMod error:nil];
+                NSLog(@"[Metallum] removed bundled Fabric mod (only supports 26.2, this is %@): %@",
+                      mcVersion ?: @"unknown", installedMod);
             }
         }
         if(getPrefBool(@"general.cosmetica")) {

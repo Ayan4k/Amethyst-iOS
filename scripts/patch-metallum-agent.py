@@ -318,6 +318,10 @@ def patch_premain(data: bytes) -> bytes:
 
 DEVICE_CLASS = "classes264/com/metallum/client/metal/render/MetalDevice.class"
 ENCODER_CLASS = "classes264/com/metallum/client/metal/render/MetalCommandEncoder.class"
+COMPILER_CLASS = (
+    "classes264/com/metallum/client/metal/render/"
+    "MetalCrossShaderCompiler.class"
+)
 
 # Instruction lengths by opcode (0 = variable / wide / switch).
 _OPLEN = [1] * 256
@@ -1654,6 +1658,205 @@ def patch_handle_264(data: bytes) -> bytes:
     return data
 
 
+def patch_compiler_264(data: bytes) -> bytes:
+    """classes264 MetalCrossShaderCompiler: two 26.4 shader crashes.
+
+    Build #43 (Mohamed's log) got past device/surface creation and
+    compiled pipelines until Pre render, then died with a bare
+    MatchException in collectLayoutEntries. That method switches
+    exhaustively over UniformType, and shipped 26.4 added a fourth
+    constant, INPUT_ATTACHMENT (for the new RenderPass
+    setUniform(String, GpuTextureView) input attachments), which the
+    switch does not know, so it falls into the MatchException
+    default. An input attachment is bound as a sampled texture --
+    the compat helper already binds it with a nearest/clamp sampler
+    -- so the default arm now yields ResourceKind.SAMPLED_IMAGE
+    instead of throwing. The replacement is the same length as the
+    throw it replaces (getstatic, dup/pop padding, goto), so no
+    branch target or stack-map frame moves; the goto lands on the
+    same join the other arms use, with the same stack shape.
+
+    The same log shows clouds_flat failing to compile its MSL:
+    SPIRV-Cross emitted a helper function literally named `vertex`
+    (from the 26.4 clouds shader), and `vertex` is a reserved MSL
+    keyword, so Metal rejected the whole library. spirvToMsl now
+    runs its result through amethystFixMsl, which renames
+    vertex/fragment/kernel when used as a function name (followed
+    by '('); the `vertex main0_out main0(` entry point is untouched
+    because there the keyword is followed by the return type.
+    """
+    entries, _ = _constant_pool(data)
+    sampled_ref = _find_ref(
+        entries,
+        "com/metallum/client/metal/render/"
+        "MetalCompiledRenderPipeline$ResourceKind",
+        "SAMPLED_IMAGE",
+    )
+    match_ref = _find_ref(entries, "java/lang/MatchException", "<init>")
+    if sampled_ref is None or match_ref is None:
+        raise SystemExit(
+            "patch-metallum-agent: SAMPLED_IMAGE/MatchException "
+            "reference missing in MetalCrossShaderCompiler"
+        )
+    _, cs, cl = _method_code(data, entries, "collectLayoutEntries")
+    code = data[cs : cs + cl]
+    # The default arm: new MatchException; dup; aconst_null;
+    # aconst_null; invokespecial <init>; athrow  (10 bytes), reached
+    # from the tableswitch default. The join right after the three
+    # known arms is where each arm's goto lands; find it from the
+    # SAMPLED_IMAGE arm (getstatic; goto join).
+    join = None
+    for pc, op, _ in _scan_code(code):
+        if (
+            op == 0xB2
+            and struct.unpack(">H", code[pc + 1 : pc + 3])[0] == sampled_ref
+            and code[pc + 3] == 0xA7
+        ):
+            join = pc + 3 + struct.unpack(">h", code[pc + 4 : pc + 6])[0]
+            break
+    if join is None:
+        raise SystemExit(
+            "patch-metallum-agent: SAMPLED_IMAGE arm not found in "
+            "collectLayoutEntries"
+        )
+    # Locate the throw sequence (new .. athrow) if still present.
+    new_ref = None
+    for idx, entry in enumerate(entries):
+        if entry and entry[0] == 7 and _utf(entries, entry[1]) == (
+            "java/lang/MatchException"
+        ):
+            new_ref = idx
+            break
+    out = bytearray(data)
+    patched_default = False
+    for pc, op, _ in _scan_code(code):
+        if (
+            op == 0xBB
+            and struct.unpack(">H", code[pc + 1 : pc + 3])[0] == new_ref
+        ):
+            # Expect: bb idx, 59, 01, 01, b7 match_ref, bf
+            seq = code[pc : pc + 10]
+            if (
+                len(seq) == 10
+                and seq[3] == 0x59
+                and seq[4] == 0x01
+                and seq[5] == 0x01
+                and seq[6] == 0xB7
+                and struct.unpack(">H", seq[7:9])[0] == match_ref
+                and seq[9] == 0xBF
+            ):
+                # getstatic; dup; pop; dup; pop; goto join -- exactly
+                # the throw's 10 bytes, no unreachable padding (the
+                # verifier demands a stack-map frame for that).
+                replacement = (
+                    b"\xb2" + struct.pack(">H", sampled_ref)
+                    + b"\x59\x57\x59\x57"
+                    + b"\xa7" + struct.pack(">h", join - (pc + 7))
+                )
+                out[cs + pc : cs + pc + 10] = replacement
+                patched_default = True
+            break
+    if not patched_default:
+        # Already patched: the default arm is getstatic SAMPLED_IMAGE
+        # at the tableswitch default target. Verify some arm other
+        # than the known one loads SAMPLED_IMAGE, else fail loudly.
+        loads = [
+            pc for pc, op, _ in _scan_code(code)
+            if op == 0xB2
+            and struct.unpack(">H", code[pc + 1 : pc + 3])[0]
+            == sampled_ref
+        ]
+        if len(loads) < 2:
+            raise SystemExit(
+                "patch-metallum-agent: MatchException default arm "
+                "not found in collectLayoutEntries"
+            )
+        data = bytes(out)
+    else:
+        data = bytes(out)
+
+    # amethystFixMsl(String) -> String, straight-line replaceAll.
+    def fix_build(first):
+        regex = rb"\b(vertex|fragment|kernel)(\s*)\("
+        repl = rb"$1_compat$2("
+        ref_entries = [
+            (1, regex),
+            (8, 0),
+            (1, repl),
+            (8, 0),
+            (1, b"java/lang/String"),
+            (7, 0),
+            (1, b"replaceAll"),
+            (1, b"(Ljava/lang/String;Ljava/lang/String;)"
+                b"Ljava/lang/String;"),
+            (12, (0, 0)),
+            (10, (0, 0)),
+        ]
+        fixes = {
+            first + 1: first,
+            first + 3: first + 2,
+            first + 5: first + 4,
+            first + 8: (first + 6, first + 7),
+            first + 9: (first + 5, first + 8),
+        }
+        code = (
+            b"\x2a"  # aload_0
+            + b"\x13" + struct.pack(">H", first + 1)  # ldc_w regex
+            + b"\x13" + struct.pack(">H", first + 3)  # ldc_w repl
+            + b"\xb6" + struct.pack(">H", first + 9)  # invokevirtual
+            + b"\xb0"  # areturn
+        )
+        return ref_entries, fixes, code, 3, 1
+
+    data = _add_method(
+        data, 0x000A, "amethystFixMsl",
+        "(Ljava/lang/String;)Ljava/lang/String;", fix_build,
+    )
+
+    # Route spirvToMsl's memUTF8 result through amethystFixMsl.
+    entries, _ = _constant_pool(data)
+    mem_ref = _find_ref(entries, "org/lwjgl/system/MemoryUtil", "memUTF8")
+    fix_ref = _find_ref(
+        entries,
+        "com/metallum/client/metal/render/MetalCrossShaderCompiler",
+        "amethystFixMsl",
+        "(Ljava/lang/String;)Ljava/lang/String;",
+    )
+    _, cs, cl = _method_code(data, entries, "spirvToMsl")
+    code = data[cs : cs + cl]
+    if fix_ref is not None and any(
+        op == 0xB8
+        and struct.unpack(">H", code[pc + 1 : pc + 3])[0] == fix_ref
+        for pc, op, _ in _scan_code(code)
+    ):
+        return data  # already routed
+    if mem_ref is None:
+        raise SystemExit(
+            "patch-metallum-agent: memUTF8 reference missing in "
+            "spirvToMsl"
+        )
+    hits = [
+        pc for pc, op, _ in _scan_code(code)
+        if op == 0xB8
+        and struct.unpack(">H", code[pc + 1 : pc + 3])[0] == mem_ref
+    ]
+    if len(hits) != 1:
+        raise SystemExit(
+            "patch-metallum-agent: expected one memUTF8 call in "
+            f"spirvToMsl, found {len(hits)}"
+        )
+    first = len(entries)
+    ref_entries, new_idx = _ref_entries(
+        first,
+        "com/metallum/client/metal/render/MetalCrossShaderCompiler",
+        "amethystFixMsl",
+        "(Ljava/lang/String;)Ljava/lang/String;",
+    )
+    data, _ = _append_cp(data, ref_entries)
+    data = _cp_fix(data, _ref_fixes(first))
+    insertion = b"\xb8" + struct.pack(">H", new_idx)  # invokestatic
+    return _insert_code(data, "spirvToMsl", hits[0] + 3, insertion)
+
 
 def main() -> None:
     if len(sys.argv) != 2:
@@ -1692,6 +1895,8 @@ def main() -> None:
                 data = patch_render_pass_264(data)
             if info.filename == HANDLE_CLASS:
                 data = patch_handle_264(data)
+            if info.filename == COMPILER_CLASS:
+                data = patch_compiler_264(data)
             if info.filename == HELPER_CLASS:
                 data = helper_data
             # Preserve the original entry metadata (name, date, attrs).
