@@ -904,3 +904,10 @@
 "ideas.instance.delete.all" = "احذف كل حاجة";
 "ideas.instance.delete.keep_worlds" = "احذف واسيب العوالم";
 "ideas.instance.delete.keep_mods" = "احذف واسيب المودات";
+"ideas.diag.action.log" = "اقرا اللوج بفلتر";
+"ideas.log.title" = "اللوج";
+"ideas.log.filter.all" = "الكل";
+"ideas.log.filter.errors" = "الأخطاء";
+"ideas.log.filter.warnings" = "التحذيرات";
+"ideas.log.search" = "دور في اللوج";
+"ideas.log.empty" = "مفيش حاجة مطابقة للفلتر ده";

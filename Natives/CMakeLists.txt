@@ -164,6 +164,7 @@ add_executable(AngelAuraAmethyst
   ideas/AMDiagnosticsViewController.m
   ideas/AMWorldsViewController.m
   ideas/AMAboutViewController.m
+  ideas/AMLogViewController.m
 
   AccountListViewController.m
   AppDelegate.m

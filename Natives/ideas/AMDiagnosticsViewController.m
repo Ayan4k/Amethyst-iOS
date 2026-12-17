@@ -2,6 +2,7 @@
 
 #import "AMDiagnostics.h"
 #import "AMIdeas.h"
+#import "AMLogViewController.h"
 #import "LauncherPreferences.h"
 #import "utils.h"
 
@@ -52,7 +53,7 @@
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
-        case 0: return 3;
+        case 0: return 4;
         case 1: return self.findings.count;
         case 2: return self.changes.count ?: 1;
         case 3: return self.verdicts.count;
@@ -91,6 +92,8 @@
             cell.textLabel.text = localize(@"ideas.diag.action.report", nil);
         } else if (indexPath.row == 1) {
             cell.textLabel.text = localize(@"ideas.diag.action.issue", nil);
+        } else if (indexPath.row == 2) {
+            cell.textLabel.text = localize(@"ideas.diag.action.log", nil);
         } else {
             cell.textLabel.text = localize(@"ideas.diag.action.recheck", nil);
         }
@@ -135,6 +138,7 @@
     if (indexPath.section != 0) return;
     if (indexPath.row == 0) [self shareReport];
     else if (indexPath.row == 1) [self openGitHubIssue];
+    else if (indexPath.row == 2) [self.navigationController pushViewController:[AMLogViewController new] animated:YES];
     else [self reload];
 }
 

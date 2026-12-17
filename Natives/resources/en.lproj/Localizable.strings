@@ -918,3 +918,10 @@
 "ideas.instance.delete.all" = "Delete everything";
 "ideas.instance.delete.keep_worlds" = "Delete, keep the worlds";
 "ideas.instance.delete.keep_mods" = "Delete, keep the mods";
+"ideas.diag.action.log" = "Read the log with a filter";
+"ideas.log.title" = "Log";
+"ideas.log.filter.all" = "All";
+"ideas.log.filter.errors" = "Errors";
+"ideas.log.filter.warnings" = "Warnings";
+"ideas.log.search" = "Search the log";
+"ideas.log.empty" = "Nothing matches this filter";
