@@ -777,6 +777,884 @@ def patch_clear_value(data: bytes) -> bytes:
     return data
 
 
+# ---------------------------------------------------------------------------
+# Minecraft 26.4 audit fixes.
+#
+# Metallum's classes264 set was built against an earlier 26.4 snapshot.
+# Auditing every classes264 class against the shipped 26.4 client jar
+# (interface implementations, method/field references and class
+# references) found, beyond DeviceFeatures/clearValue above:
+#
+#   * GpuDevice.createSurface gained a boolean DXGI flag, so MetalDevice
+#     died with AbstractMethodError at Minecraft.<init> (Mohamed's
+#     build #42 log) even though Metal and the GPU were recognised.
+#   * GpuSurface.isDXGI() is new; MetalSurface does not implement it.
+#   * CommandEncoder.clearStencilTexture(GpuTexture, byte) is new;
+#     MetalCommandEncoder does not implement it.
+#   * RenderPass gained layout(), activeSubpass(), nextSubpass(),
+#     setViewport(int,int,int,int), setUniform(String, GpuTextureView)
+#     (input attachments) and a drawMultipleIndexed(Collection,
+#     Collection, Object) without index-buffer parameters;
+#     MetalRenderPassHandle implements none of them, and the old
+#     5-argument drawMultipleIndexed reads Draw.slot()/vertexBuffer()/
+#     indexBuffer()/indexType(), which no longer exist.
+#   * RenderPassBackend gained nextSubpass() and setViewport(...);
+#     MetalRenderPass implements neither.
+#   * RenderPassDescriptor.colorAttachments()/depthAttachment() are
+#     gone; the descriptor carries one attachments list aligned with
+#     its RenderPassLayout, so createRenderPass would have died with
+#     NoSuchMethodError on the first render pass.
+#   * MetalRenderPass.<clinit> reads SharedConstants.IS_RUNNING_IN_IDE,
+#     which no longer exists (it only feeds the VALIDATION flag).
+#
+# The fixes add the missing methods/fields/interface to the metallum
+# classes at build time. Anything with real logic delegates to a small
+# helper class, AmethystMetal264Compat, compiled against the 26.4
+# client jar and embedded below as base64; the agent collects
+# classes264 entries by scanning the jar, so the extra class is
+# defined into the game classloader with the rest of the set. Added
+# methods are straight-line delegations (no branches), so they need
+# no StackMapTable. Every step is idempotent so cached jars can be
+# patched again safely, and each step fails loudly if the expected
+# shape is not found.
+
+SURFACE_CLASS = "classes264/com/metallum/client/metal/render/MetalSurface.class"
+RENDER_PASS_CLASS = (
+    "classes264/com/metallum/client/metal/render/MetalRenderPass.class"
+)
+HANDLE_CLASS = (
+    "classes264/com/metallum/client/metal/render/"
+    "MetalCommandEncoder$MetalRenderPassHandle.class"
+)
+HELPER_CLASS = (
+    "classes264/com/metallum/client/metal/render/AmethystMetal264Compat.class"
+)
+HELPER_NAME = "com/metallum/client/metal/render/AmethystMetal264Compat"
+# AmethystMetal264Compat.class (Java 25, compiled against the official
+# 26.4 client jar and the patched classes264 set).
+HELPER_B64 = (
+    "yv66vgAAAEUBLgoAAgADBwAEDAAFAAYBABBqYXZhL2xhbmcvT2JqZWN0AQAGPGluaXQ+AQADKClW"
+    "BwAIAQAiamF2YS9sYW5nL0lsbGVnYWxBcmd1bWVudEV4Y2VwdGlvbggACgEAJU1ldGFsIGRvZXMg"
+    "bm90IHN1cHBvcnQgYSBEWEdJIHN1cmZhY2UKAAcADAwABQANAQAVKExqYXZhL2xhbmcvU3RyaW5n"
+    "OylWCgAPABAHABEMABIAEwEALGNvbS9tZXRhbGx1bS9jbGllbnQvbWV0YWwvcmVuZGVyL01ldGFs"
+    "RGV2aWNlAQANY3JlYXRlU3VyZmFjZQEAVShKTGphdmEvdXRpbC9mdW5jdGlvbi9Cb29sZWFuU3Vw"
+    "cGxpZXI7KUxjb20vbW9qYW5nL3JlbmRlcnBlYXJsL2FwaS9kZXZpY2UvR3B1U3VyZmFjZTsKABUA"
+    "FgcAFwwAGAAZAQA4Y29tL21vamFuZy9yZW5kZXJwZWFybC9hcGkvY29tbWFuZHMvUmVuZGVyUGFz"
+    "c0Rlc2NyaXB0b3IBAAthdHRhY2htZW50cwEAEigpTGphdmEvdXRpbC9MaXN0OwsAGwAcBwAdDAAe"
+    "AB8BAA5qYXZhL3V0aWwvTGlzdAEAB2lzRW1wdHkBAAMoKVoLABsAIQwAIgAZAQACb2YKABUAJAwA"
+    "JQAmAQAGbGF5b3V0AQA4KClMY29tL21vamFuZy9yZW5kZXJwZWFybC9hcGkvcGlwZWxpbmUvUmVu"
+    "ZGVyUGFzc0xheW91dDsKACgAKQcAKgwAKwAZAQA0Y29tL21vamFuZy9yZW5kZXJwZWFybC9hcGkv"
+    "cGlwZWxpbmUvUmVuZGVyUGFzc0xheW91dAEACXN1YnBhc3NlcwoAKAAtDAAuAC8BAAdzdWJwYXNz"
+    "AQBBKEkpTGNvbS9tb2phbmcvcmVuZGVycGVhcmwvYXBpL3BpcGVsaW5lL1JlbmRlclBhc3NMYXlv"
+    "dXQkU3VicGFzczsKADEAMgcAMwwANAA1AQA8Y29tL21vamFuZy9yZW5kZXJwZWFybC9hcGkvcGlw"
+    "ZWxpbmUvUmVuZGVyUGFzc0xheW91dCRTdWJwYXNzAQAQY29sb3JBdHRhY2htZW50cwEAKCgpTGl0"
+    "L3VuaW1pL2RzaS9mYXN0dXRpbC9ieXRlcy9CeXRlTGlzdDsHADcBABNqYXZhL3V0aWwvQXJyYXlM"
+    "aXN0CgA2AAMLADoAOwcAPAwAPQA+AQAkaXQvdW5pbWkvZHNpL2Zhc3R1dGlsL2J5dGVzL0J5dGVM"
+    "aXN0AQAEc2l6ZQEAAygpSQsAOgBADABBAEIBAAdnZXRCeXRlAQAEKEkpQgsAGwA7CwAbAEUMAEYA"
+    "RwEAA2dldAEAFShJKUxqYXZhL2xhbmcvT2JqZWN0OwcASQEAQ2NvbS9tb2phbmcvcmVuZGVycGVh"
+    "cmwvYXBpL2NvbW1hbmRzL1JlbmRlclBhc3NEZXNjcmlwdG9yJEF0dGFjaG1lbnQLABsASwwATABN"
+    "AQADYWRkAQAVKExqYXZhL2xhbmcvT2JqZWN0OylaCgAoAE8MAFAAGQEAEWF0dGFjaG1lbnRGb3Jt"
+    "YXRzBwBSAQAkY29tL21vamFuZy9yZW5kZXJwZWFybC9hcGkvR3B1Rm9ybWF0CgBRAFQMAFUAHwEA"
+    "Dmhhc0NvbG9yQXNwZWN0CgAxAFcMAFgAPgEAFmRlcHRoU3RlbmNpbEF0dGFjaG1lbnQKAFEAWgwA"
+    "WwAfAQAOaGFzRGVwdGhBc3BlY3QJAF0AXgcAXwwAJQBgAQBKY29tL21ldGFsbHVtL2NsaWVudC9t"
+    "ZXRhbC9yZW5kZXIvTWV0YWxDb21tYW5kRW5jb2RlciRNZXRhbFJlbmRlclBhc3NIYW5kbGUBADZM"
+    "Y29tL21vamFuZy9yZW5kZXJwZWFybC9hcGkvcGlwZWxpbmUvUmVuZGVyUGFzc0xheW91dDsJAF0A"
+    "YgwAYwBkAQATY3VycmVudFN1YnBhc3NJbmRleAEAAUkKAGYAZwcAaAwAaQBqAQAOamF2YS9sYW5n"
+    "L01hdGgBAANtaW4BAAUoSUkpSQoAZgBsDABtAGoBAANtYXgJAF0AbwwAcABxAQAIZGVsZWdhdGUB"
+    "ADJMY29tL21ldGFsbHVtL2NsaWVudC9tZXRhbC9yZW5kZXIvTWV0YWxSZW5kZXJQYXNzOwoAcwB0"
+    "BwB1DAB2AAYBADBjb20vbWV0YWxsdW0vY2xpZW50L21ldGFsL3JlbmRlci9NZXRhbFJlbmRlclBh"
+    "c3MBAAtuZXh0U3VicGFzcwoAcwB4DAB5AHoBAAtiaW5kVGV4dHVyZQEAeShMamF2YS9sYW5nL1N0"
+    "cmluZztMY29tL21vamFuZy9yZW5kZXJwZWFybC9hcGkvdGV4dHVyZXMvR3B1VGV4dHVyZVZpZXc7"
+    "TGNvbS9tb2phbmcvcmVuZGVycGVhcmwvYXBpL3RleHR1cmVzL0dwdVNhbXBsZXI7KVYJAHwAfQcA"
+    "fgwAfwCAAQA3Y29tL21ldGFsbHVtL2NsaWVudC9tZXRhbC9yZW5kZXIvQW1ldGh5c3RNZXRhbDI2"
+    "NENvbXBhdAEADklOUFVUX1NBTVBMRVJTAQAPTGphdmEvdXRpbC9NYXA7CQBzAIIMAIMAhAEABmRl"
+    "dmljZQEALkxjb20vbWV0YWxsdW0vY2xpZW50L21ldGFsL3JlbmRlci9NZXRhbERldmljZTsSAAAA"
+    "hgwAhwCIAQAFYXBwbHkBAB8oKUxqYXZhL3V0aWwvZnVuY3Rpb24vRnVuY3Rpb247CwCKAIsHAIwM"
+    "AI0AjgEADWphdmEvdXRpbC9NYXABAA9jb21wdXRlSWZBYnNlbnQBAEMoTGphdmEvbGFuZy9PYmpl"
+    "Y3Q7TGphdmEvdXRpbC9mdW5jdGlvbi9GdW5jdGlvbjspTGphdmEvbGFuZy9PYmplY3Q7BwCQAQAu"
+    "Y29tL21vamFuZy9yZW5kZXJwZWFybC9hcGkvdGV4dHVyZXMvR3B1U2FtcGxlcgsAkgCTBwCUDACV"
+    "AJYBABRqYXZhL3V0aWwvQ29sbGVjdGlvbgEACGl0ZXJhdG9yAQAWKClMamF2YS91dGlsL0l0ZXJh"
+    "dG9yOwsAmACZBwCaDACbAB8BABJqYXZhL3V0aWwvSXRlcmF0b3IBAAdoYXNOZXh0CwCYAJ0MAJ4A"
+    "nwEABG5leHQBABQoKUxqYXZhL2xhbmcvT2JqZWN0OwcAoQEAM2NvbS9tb2phbmcvcmVuZGVycGVh"
+    "cmwvYXBpL2NvbW1hbmRzL1JlbmRlclBhc3MkRHJhdwoAoACjDACkAKUBABd1bmlmb3JtVXBsb2Fk"
+    "ZXJDb25zdW1lcgEAISgpTGphdmEvdXRpbC9mdW5jdGlvbi9CaUNvbnN1bWVyOwsApwCoBwCpDACq"
+    "AKsBAB1qYXZhL3V0aWwvZnVuY3Rpb24vQmlDb25zdW1lcgEABmFjY2VwdAEAJyhMamF2YS9sYW5n"
+    "L09iamVjdDtMamF2YS9sYW5nL09iamVjdDspVgoAoACtDACuAD4BAAppbmRleENvdW50CgCgALAM"
+    "ALEAPgEACmZpcnN0SW5kZXgKAKAAswwAtAA+AQAKYmFzZVZlcnRleAoAcwC2DAC3ALgBAAtkcmF3"
+    "SW5kZXhlZAEACChJSUlJSSlWCQB8ALoMALsAvAEAEnN0ZW5jaWxDbGVhckxvZ2dlZAEAAVoJAL4A"
+    "vwcAwAwAwQDCAQAQamF2YS9sYW5nL1N5c3RlbQEAA2VycgEAFUxqYXZhL2lvL1ByaW50U3RyZWFt"
+    "OwgAxAEAV1tBbWV0aHlzdF0gTWV0YWwgY2xlYXJTdGVuY2lsVGV4dHVyZSBpZ25vcmVkIChubyBz"
+    "dGVuY2lsIGNsZWFyIGluIG1ldGFsbHVtIG5hdGl2ZSBwYXRoKQoAxgDHBwDIDADJAA0BABNqYXZh"
+    "L2lvL1ByaW50U3RyZWFtAQAHcHJpbnRsbgkAfADLDADMALwBAA52aWV3cG9ydExvZ2dlZBIAAQDO"
+    "DADPANABABdtYWtlQ29uY2F0V2l0aENvbnN0YW50cwEAGChJSUlJKUxqYXZhL2xhbmcvU3RyaW5n"
+    "OwkA0gDTBwDUDADVANYBAC9jb20vbW9qYW5nL3JlbmRlcnBlYXJsL2FwaS90ZXh0dXJlcy9BZGRy"
+    "ZXNzTW9kZQEADUNMQU1QX1RPX0VER0UBADFMY29tL21vamFuZy9yZW5kZXJwZWFybC9hcGkvdGV4"
+    "dHVyZXMvQWRkcmVzc01vZGU7CQDYANkHANoMANsA3AEALmNvbS9tb2phbmcvcmVuZGVycGVhcmwv"
+    "YXBpL3RleHR1cmVzL0ZpbHRlck1vZGUBAAdORUFSRVNUAQAwTGNvbS9tb2phbmcvcmVuZGVycGVh"
+    "cmwvYXBpL3RleHR1cmVzL0ZpbHRlck1vZGU7CgDeAN8HAOAMAOEA4gEAGGphdmEvdXRpbC9PcHRp"
+    "b25hbERvdWJsZQEABWVtcHR5AQAcKClMamF2YS91dGlsL09wdGlvbmFsRG91YmxlOwoADwDkDADl"
+    "AOYBAA1jcmVhdGVTYW1wbGVyAQEPKExjb20vbW9qYW5nL3JlbmRlcnBlYXJsL2FwaS90ZXh0dXJl"
+    "cy9BZGRyZXNzTW9kZTtMY29tL21vamFuZy9yZW5kZXJwZWFybC9hcGkvdGV4dHVyZXMvQWRkcmVz"
+    "c01vZGU7TGNvbS9tb2phbmcvcmVuZGVycGVhcmwvYXBpL3RleHR1cmVzL0ZpbHRlck1vZGU7TGNv"
+    "bS9tb2phbmcvcmVuZGVycGVhcmwvYXBpL3RleHR1cmVzL0ZpbHRlck1vZGU7SUxqYXZhL3V0aWwv"
+    "T3B0aW9uYWxEb3VibGU7KUxjb20vbW9qYW5nL3JlbmRlcnBlYXJsL2FwaS90ZXh0dXJlcy9HcHVT"
+    "YW1wbGVyOwcA6AEAFWphdmEvdXRpbC9XZWFrSGFzaE1hcAoA5wADCgDrAOwHAO0MAO4A7wEAFWph"
+    "dmEvdXRpbC9Db2xsZWN0aW9ucwEAD3N5bmNocm9uaXplZE1hcAEAIChMamF2YS91dGlsL01hcDsp"
+    "TGphdmEvdXRpbC9NYXA7AQAJU2lnbmF0dXJlAQBvTGphdmEvdXRpbC9NYXA8TGNvbS9tZXRhbGx1"
+    "bS9jbGllbnQvbWV0YWwvcmVuZGVyL01ldGFsRGV2aWNlO0xjb20vbW9qYW5nL3JlbmRlcnBlYXJs"
+    "L2FwaS90ZXh0dXJlcy9HcHVTYW1wbGVyOz47AQAEQ29kZQEAD0xpbmVOdW1iZXJUYWJsZQEAhChM"
+    "Y29tL21ldGFsbHVtL2NsaWVudC9tZXRhbC9yZW5kZXIvTWV0YWxEZXZpY2U7SkxqYXZhL3V0aWwv"
+    "ZnVuY3Rpb24vQm9vbGVhblN1cHBsaWVyO1opTGNvbS9tb2phbmcvcmVuZGVycGVhcmwvYXBpL2Rl"
+    "dmljZS9HcHVTdXJmYWNlOwEADVN0YWNrTWFwVGFibGUBAEwoTGNvbS9tb2phbmcvcmVuZGVycGVh"
+    "cmwvYXBpL2NvbW1hbmRzL1JlbmRlclBhc3NEZXNjcmlwdG9yOylMamF2YS91dGlsL0xpc3Q7AQCT"
+    "KExjb20vbW9qYW5nL3JlbmRlcnBlYXJsL2FwaS9jb21tYW5kcy9SZW5kZXJQYXNzRGVzY3JpcHRv"
+    "cjspTGphdmEvdXRpbC9MaXN0PExjb20vbW9qYW5nL3JlbmRlcnBlYXJsL2FwaS9jb21tYW5kcy9S"
+    "ZW5kZXJQYXNzRGVzY3JpcHRvciRBdHRhY2htZW50Oz47AQAPZGVwdGhBdHRhY2htZW50AQCBKExj"
+    "b20vbW9qYW5nL3JlbmRlcnBlYXJsL2FwaS9jb21tYW5kcy9SZW5kZXJQYXNzRGVzY3JpcHRvcjsp"
+    "TGNvbS9tb2phbmcvcmVuZGVycGVhcmwvYXBpL2NvbW1hbmRzL1JlbmRlclBhc3NEZXNjcmlwdG9y"
+    "JEF0dGFjaG1lbnQ7AQANYWN0aXZlU3VicGFzcwEAjChMY29tL21ldGFsbHVtL2NsaWVudC9tZXRh"
+    "bC9yZW5kZXIvTWV0YWxDb21tYW5kRW5jb2RlciRNZXRhbFJlbmRlclBhc3NIYW5kbGU7KUxjb20v"
+    "bW9qYW5nL3JlbmRlcnBlYXJsL2FwaS9waXBlbGluZS9SZW5kZXJQYXNzTGF5b3V0JFN1YnBhc3M7"
+    "AQBPKExjb20vbWV0YWxsdW0vY2xpZW50L21ldGFsL3JlbmRlci9NZXRhbENvbW1hbmRFbmNvZGVy"
+    "JE1ldGFsUmVuZGVyUGFzc0hhbmRsZTspVgEAE2JpbmRJbnB1dEF0dGFjaG1lbnQBAHsoTGNvbS9t"
+    "ZXRhbGx1bS9jbGllbnQvbWV0YWwvcmVuZGVyL01ldGFsUmVuZGVyUGFzcztMamF2YS9sYW5nL1N0"
+    "cmluZztMY29tL21vamFuZy9yZW5kZXJwZWFybC9hcGkvdGV4dHVyZXMvR3B1VGV4dHVyZVZpZXc7"
+    "KVYBABNkcmF3TXVsdGlwbGVJbmRleGVkAQCNKExjb20vbWV0YWxsdW0vY2xpZW50L21ldGFsL3Jl"
+    "bmRlci9NZXRhbENvbW1hbmRFbmNvZGVyJE1ldGFsUmVuZGVyUGFzc0hhbmRsZTtMamF2YS91dGls"
+    "L0NvbGxlY3Rpb247TGphdmEvdXRpbC9Db2xsZWN0aW9uO0xqYXZhL2xhbmcvT2JqZWN0OylWAQAM"
+    "Y2xlYXJTdGVuY2lsAQA0KExjb20vbW9qYW5nL3JlbmRlcnBlYXJsL2FwaS90ZXh0dXJlcy9HcHVU"
+    "ZXh0dXJlO0IpVgEAC3NldFZpZXdwb3J0AQA5KExjb20vbWV0YWxsdW0vY2xpZW50L21ldGFsL3Jl"
+    "bmRlci9NZXRhbFJlbmRlclBhc3M7SUlJSSlWAQAcbGFtYmRhJGJpbmRJbnB1dEF0dGFjaG1lbnQk"
+    "MAEAYChMY29tL21ldGFsbHVtL2NsaWVudC9tZXRhbC9yZW5kZXIvTWV0YWxEZXZpY2U7KUxjb20v"
+    "bW9qYW5nL3JlbmRlcnBlYXJsL2FwaS90ZXh0dXJlcy9HcHVTYW1wbGVyOwEACDxjbGluaXQ+AQAK"
+    "U291cmNlRmlsZQEAG0FtZXRoeXN0TWV0YWwyNjRDb21wYXQuamF2YQEAEEJvb3RzdHJhcE1ldGhv"
+    "ZHMQAQwBACYoTGphdmEvbGFuZy9PYmplY3Q7KUxqYXZhL2xhbmcvT2JqZWN0Ow8GAQ4KAHwBDwwB"
+    "BQEGEAEGCAESAQBYW0FtZXRoeXN0XSBNZXRhbCBzZXRWaWV3cG9ydCgBLAEsASwBKSBpZ25vcmVk"
+    "IChubyBzZXRWaWV3cG9ydCBpbiBtZXRhbGx1bSBuYXRpdmUgYnJpZGdlKQ8GARQKARUBFgcBFwwB"
+    "GAEZAQAiamF2YS9sYW5nL2ludm9rZS9MYW1iZGFNZXRhZmFjdG9yeQEAC21ldGFmYWN0b3J5AQDM"
+    "KExqYXZhL2xhbmcvaW52b2tlL01ldGhvZEhhbmRsZXMkTG9va3VwO0xqYXZhL2xhbmcvU3RyaW5n"
+    "O0xqYXZhL2xhbmcvaW52b2tlL01ldGhvZFR5cGU7TGphdmEvbGFuZy9pbnZva2UvTWV0aG9kVHlw"
+    "ZTtMamF2YS9sYW5nL2ludm9rZS9NZXRob2RIYW5kbGU7TGphdmEvbGFuZy9pbnZva2UvTWV0aG9k"
+    "VHlwZTspTGphdmEvbGFuZy9pbnZva2UvQ2FsbFNpdGU7DwYBGwoBHAEdBwEeDADPAR8BACRqYXZh"
+    "L2xhbmcvaW52b2tlL1N0cmluZ0NvbmNhdEZhY3RvcnkBAJgoTGphdmEvbGFuZy9pbnZva2UvTWV0"
+    "aG9kSGFuZGxlcyRMb29rdXA7TGphdmEvbGFuZy9TdHJpbmc7TGphdmEvbGFuZy9pbnZva2UvTWV0"
+    "aG9kVHlwZTtMamF2YS9sYW5nL1N0cmluZztbTGphdmEvbGFuZy9PYmplY3Q7KUxqYXZhL2xhbmcv"
+    "aW52b2tlL0NhbGxTaXRlOwEADElubmVyQ2xhc3NlcwEAB1N1YnBhc3MBAApBdHRhY2htZW50BwEk"
+    "AQA0Y29tL21ldGFsbHVtL2NsaWVudC9tZXRhbC9yZW5kZXIvTWV0YWxDb21tYW5kRW5jb2RlcgEA"
+    "FU1ldGFsUmVuZGVyUGFzc0hhbmRsZQcBJwEALmNvbS9tb2phbmcvcmVuZGVycGVhcmwvYXBpL2Nv"
+    "bW1hbmRzL1JlbmRlclBhc3MBAAREcmF3BwEqAQAlamF2YS9sYW5nL2ludm9rZS9NZXRob2RIYW5k"
+    "bGVzJExvb2t1cAcBLAEAHmphdmEvbGFuZy9pbnZva2UvTWV0aG9kSGFuZGxlcwEABkxvb2t1cAAx"
+    "AHwAAgAAAAMAGgB/AIAAAQDwAAAAAgDxAAoAuwC8AAAACgDMALwAAAAMAAIABQAGAAEA8gAAACEA"
+    "AQABAAAABSq3AAGxAAAAAQDzAAAACgACAAAAKQAEACoACQASAPQAAQDyAAAAPwAEAAUAAAAWFQSZ"
+    "AA27AAdZEgm3AAu/Kh8ttgAOsAAAAAIA8wAAAA4AAwAAAC8ABQAzAA8ANQD1AAAAAwABDwAJADQA"
+    "9gACAPIAAAGbAAMABwAAAOwqtgAUTCvGAAwruQAaAQCZAAe4ACCwKrYAI00sxgBvLLYAJ7kAGgEA"
+    "mgBjLAO2ACy2ADBOuwA2WbcAODoEAzYFFQUtuQA5AQCiADYtFQW5AD8CADYGFQabACEVBiu5AEMB"
+    "AKIAFhkEKxUGuQBEAgDAAEi5AEoCAFeEBQGn/8UZBLkAGgEAmgAGGQSwuwA2WbcAOE4sxwAHAacA"
+    "Byy2AE46BAM2BRUFK7kAQwEAogA+GQTGACEVBRkEuQBDAQCiABUZBBUFuQBEAgDAAFG2AFOZABUt"
+    "KxUFuQBEAgDAAEi5AEoCAFeEBQGn/70tsAAAAAIA8wAAAFoAFgAAAD8ABQBAABIAQQAWAEMAGwBE"
+    "ACsARQA0AEYAPQBHAEsASABVAEkAZQBKAHgARwB+AE0AiABOAIsAUQCTAFIAoQBTAK8AVADEAFUA"
+    "0gBWAOQAUwDqAFkA9QAAAD0ADPwAEgcAGwP/ACkABgcAFQcAGwcAKAcAOgcAGwEAADf6AAX5AAz8"
+    "AA8HABtDBwAb/QAEBwAbAS0R+gAFAPAAAAACAPcACQD4APkAAQDyAAABIQACAAUAAACgKrYAFEwr"
+    "xgAMK7kAGgEAmQAFAbAqtgAjTSzGADcstgAnuQAaAQCaACssA7YALLYAVj4dmwAYHSu5AEMBAKIA"
+    "DisduQBEAgDAAEiwHZwABQGwLMcABwGnAAcstgBOTi3GAD8DNgQVBCu5AEMBAKIAMRUELbkAQwEA"
+    "ogAmLRUEuQBEAgDAAFG2AFmZAA8rFQS5AEQCAMAASLCEBAGn/8oBsAAAAAIA8wAAAEYAEQAAAF8A"
+    "BQBgABIAYQAUAGMAGQBkACkAZQAyAGYAQABnAEsAaQBPAGoAUQBtAF4AbgBiAG8AewBwAIwAcQCY"
+    "AG8AngB1APUAAAAjAAn8ABIHABsB/QA2BwAoAfoABQdDBwAb/QAHBwAbATL6AAUACQD6APsAAQDy"
+    "AAAAawADAAMAAAA0KrQAXEwrxgAPK7YAJ7kAGgEAmQAFAbAqtABhK7YAJ7kAQwEABGS4AGU9KxwD"
+    "uABrtgAssAAAAAIA8wAAABYABQAAAHoABQB7ABUAfAAXAH4AKgB/APUAAAAJAAL8ABUHACgBAAkA"
+    "dgD8AAEA8gAAAGcAAwACAAAALSq0AFxMK8YAHyq0AGErtgAnuQBDAQAEZKIADSpZtABhBGC1AGEq"
+    "tAButgBysQAAAAIA8wAAABoABgAAAIMABQCEAA4AhQAbAIYAJQCLACwAjAD1AAAACAAB/AAlBwAo"
+    "AAkA/QD+AAEA8gAAAF4ABAAEAAAAKSzHAAsqKwEBtgB3sbIAeyq0AIG6AIUAALkAiQMAwACPTior"
+    "LC22AHexAAAAAgDzAAAAGgAGAAAAlgAEAJcACwCYAAwAmgAhAJ8AKACgAPUAAAADAAEMAAkA/wEA"
+    "AAEA8gAAALwABgAIAAAAUyu5AJEBADoEGQS5AJcBAJkAQxkEuQCcAQA6BRkFwACgOgYZBrYAojoH"
+    "GQfGAAwZBy0quQCmAwAqtABuGQa2AKwEGQa2AK8ZBrYAsgO2ALWn/7mxAAAAAgDzAAAAKgAKAAAA"
+    "rQAbAK4AIgCvACkAsAAuALEANwCzAD0AtABMALMATwC1AFIAtgD1AAAAJwAD/AAIBwCY/gAuBwAC"
+    "BwCgBwCn/wAaAAQHAF0HAJIHAJIHAAIAAAAJAQEBAgABAPIAAABAAAIAAgAAABOyALmaAA8EswC5"
+    "sgC9EsO2AMWxAAAAAgDzAAAAEgAEAAAAvwAGAMAACgDBABIAxAD1AAAAAwABEgAJAQMBBAABAPIA"
+    "AABIAAUABQAAABuyAMqaABcEswDKsgC9GxwdFQS6AM0AALYAxbEAAAACAPMAAAASAAQAAADOAAYA"
+    "zwAKANAAGgDUAPUAAAADAAEaEAoBBQEGAAEA8gAAADUABwABAAAAFSqyANGyANGyANeyANcEuADd"
+    "tgDjsAAAAAEA8wAAAA4AAwAAAJsADgCeABEAmwAIAQcABgABAPIAAAAuAAIAAAAAAA67AOdZtwDp"
+    "uADqswB7sQAAAAEA8wAAAA4AAwAAACQABwAlAA0AJAADAQgAAAACAQkBCgAAABIAAgETAAMBCwEN"
+    "ARABGgABAREBIAAAACoABQAxACgBIQAJAEgAFQEiABkAXQEjASUAGACgASYBKAAZASkBKwEtABk="
+)
+
+
+def _structure(data):
+    """Offsets of the interfaces/fields/methods tables in a class file."""
+    entries, i = _constant_pool(data)
+    i += 6  # access, this, super
+    interfaces_off = i
+    i += 2 + 2 * struct.unpack(">H", data[i : i + 2])[0]
+    fields_off = i
+    field_count = struct.unpack(">H", data[i : i + 2])[0]
+    i += 2
+    for _ in range(field_count):
+        attr_count = struct.unpack(">H", data[i + 6 : i + 8])[0]
+        i += 8
+        for _ in range(attr_count):
+            i += 6 + struct.unpack(">I", data[i + 2 : i + 6])[0]
+    methods_off = i
+    method_count = struct.unpack(">H", data[i : i + 2])[0]
+    i += 2
+    for _ in range(method_count):
+        attr_count = struct.unpack(">H", data[i + 6 : i + 8])[0]
+        i += 8
+        for _ in range(attr_count):
+            i += 6 + struct.unpack(">I", data[i + 2 : i + 6])[0]
+    return {
+        "entries": entries,
+        "interfaces_off": interfaces_off,
+        "fields_off": fields_off,
+        "methods_off": methods_off,
+        "methods_end": i,
+    }
+
+
+def _members(data, kind):
+    """[(access, name, descriptor, offset)] for fields or methods."""
+    st = _structure(data)
+    entries = st["entries"]
+    i = st["fields_off"] if kind == "fields" else st["methods_off"]
+    count = struct.unpack(">H", data[i : i + 2])[0]
+    i += 2
+    out = []
+    for _ in range(count):
+        access, name_idx, desc_idx = struct.unpack(">HHH", data[i : i + 6])
+        out.append((access, _utf(entries, name_idx), _utf(entries, desc_idx), i))
+        attr_count = struct.unpack(">H", data[i + 6 : i + 8])[0]
+        i += 8
+        for _ in range(attr_count):
+            i += 6 + struct.unpack(">I", data[i + 2 : i + 6])[0]
+    return out
+
+
+def _has_member(data, kind, name, descriptor):
+    return any(
+        m[1] == name and m[2] == descriptor for m in _members(data, kind)
+    )
+
+
+def _cp_fix(data, fixes):
+    """Rewrite constant-pool payloads in place (same sizes)."""
+    entries, _ = _constant_pool(data)
+    out = bytearray(data)
+    i = 10
+    idx = 1
+    while idx < len(entries):
+        tag = out[i]
+        i += 1
+        if tag == 1:
+            i += 2 + struct.unpack(">H", out[i : i + 2])[0]
+        elif tag in (7, 8, 16, 19, 20):
+            if idx in fixes:
+                out[i : i + 2] = struct.pack(">H", fixes[idx])
+            i += 2
+        elif tag in (9, 10, 11, 12, 17, 18):
+            if idx in fixes:
+                out[i : i + 4] = struct.pack(">HH", *fixes[idx])
+            i += 4
+        elif tag in (3, 4):
+            i += 4
+        elif tag in (5, 6):
+            i += 8
+            idx += 1
+        elif tag == 15:
+            i += 3
+        idx += 1
+    return bytes(out)
+
+
+def _ref_entries(first, owner, name, descriptor, tag=10):
+    """CP entries for a method/field reference; returns (entries, ref_idx).
+
+    The entries are appended starting at index `first`; placeholder
+    indices inside them must be fixed with _cp_fix using _ref_fixes.
+    """
+    entries = [
+        (1, owner.encode()),
+        (7, 0),
+        (1, name.encode()),
+        (1, descriptor.encode()),
+        (12, (0, 0)),
+        (tag, (0, 0)),
+    ]
+    return entries, first + 5
+
+
+def _ref_fixes(first):
+    return {
+        first + 1: first,
+        first + 4: (first + 2, first + 3),
+        first + 5: (first + 1, first + 4),
+    }
+
+
+def _add_method(data, access, name, descriptor, build):
+    """Append a method; build(first) -> (ref_entries, fixes, code,
+    max_stack, max_locals), where `first` is the index the appended
+    constant-pool entries will start at."""
+    if _has_member(data, "methods", name, descriptor):
+        return data
+    entries, _ = _constant_pool(data)
+    first = len(entries)
+    ref_entries, fixes, code, max_stack, max_locals = build(first)
+    appended = ref_entries + [
+        (1, name.encode()),
+        (1, descriptor.encode()),
+        (1, b"Code"),
+    ]
+    data, appended_first = _append_cp(data, appended)
+    if appended_first != first:
+        raise SystemExit("patch-metallum-agent: constant pool moved")
+    data = _cp_fix(data, fixes)
+    name_idx = first + len(ref_entries)
+    code_attr = (
+        struct.pack(">HIHHI", name_idx + 2, 12 + len(code),
+                    max_stack, max_locals, len(code))
+        + code
+        + struct.pack(">HH", 0, 0)  # no exceptions, no nested attributes
+    )
+    method_info = (
+        struct.pack(">HHHH", access, name_idx, name_idx + 1, 1) + code_attr
+    )
+    st = _structure(data)
+    out = bytearray(data)
+    count = struct.unpack(">H", out[st["methods_off"] : st["methods_off"] + 2])[0]
+    out[st["methods_off"] : st["methods_off"] + 2] = struct.pack(">H", count + 1)
+    out[st["methods_end"] : st["methods_end"]] = method_info
+    return bytes(out)
+
+
+def _add_field(data, access, name, descriptor):
+    if _has_member(data, "fields", name, descriptor):
+        return data
+    entries, _ = _constant_pool(data)
+    first = len(entries)
+    data, _ = _append_cp(data, [(1, name.encode()), (1, descriptor.encode())])
+    st = _structure(data)
+    out = bytearray(data)
+    count = struct.unpack(">H", out[st["fields_off"] : st["fields_off"] + 2])[0]
+    out[st["fields_off"] : st["fields_off"] + 2] = struct.pack(">H", count + 1)
+    # Fields end where the methods table begins.
+    out[st["methods_off"] : st["methods_off"]] = struct.pack(
+        ">HHHH", access, first, first + 1, 0
+    )
+    return bytes(out)
+
+
+def _add_interface(data, interface_name):
+    entries, _ = _constant_pool(data)
+    st = _structure(data)
+    count = struct.unpack(
+        ">H", data[st["interfaces_off"] : st["interfaces_off"] + 2]
+    )[0]
+    for k in range(count):
+        idx = struct.unpack(
+            ">H",
+            data[st["interfaces_off"] + 2 + 2 * k : st["interfaces_off"] + 4 + 2 * k],
+        )[0]
+        entry = entries[idx]
+        if entry and entry[0] == 7 and _utf(entries, entry[1]) == interface_name:
+            return data
+    first = len(entries)
+    data, _ = _append_cp(data, [(1, interface_name.encode()), (7, first)])
+    st = _structure(data)
+    out = bytearray(data)
+    out[st["interfaces_off"] : st["interfaces_off"] + 2] = struct.pack(
+        ">H", count + 1
+    )
+    insert_at = st["interfaces_off"] + 2 + 2 * count
+    out[insert_at:insert_at] = struct.pack(">H", first + 1)
+    return bytes(out)
+
+
+def _make_package_private(data, kind, name, descriptor):
+    """Clear the private bit so the helper (same package) can use it."""
+    for access, m_name, m_desc, offset in _members(data, kind):
+        if m_name == name and m_desc == descriptor:
+            if not access & 0x0002:
+                return data
+            out = bytearray(data)
+            out[offset : offset + 2] = struct.pack(">H", access & ~0x0002)
+            return bytes(out)
+    raise SystemExit(
+        f"patch-metallum-agent: {kind[:-1]} {name}{descriptor} not found"
+    )
+
+
+def _make_inner_package_private(data, inner_name):
+    """Clear the private bit on an InnerClasses entry (helper access)."""
+    st = _structure(data)
+    entries = st["entries"]
+    i = st["methods_end"]
+    attr_count = struct.unpack(">H", data[i : i + 2])[0]
+    i += 2
+    out = bytearray(data)
+    for _ in range(attr_count):
+        attr_name = _utf(entries, struct.unpack(">H", data[i : i + 2])[0])
+        attr_len = struct.unpack(">I", data[i + 2 : i + 6])[0]
+        if attr_name == "InnerClasses":
+            count = struct.unpack(">H", data[i + 6 : i + 8])[0]
+            for k in range(count):
+                base = i + 8 + 8 * k
+                inner_idx, outer_idx, name_idx, access = struct.unpack(
+                    ">HHHH", data[base : base + 8]
+                )
+                entry = entries[inner_idx]
+                if (
+                    entry and entry[0] == 7
+                    and _utf(entries, entry[1]) == inner_name
+                    and access & 0x0002
+                ):
+                    out[base + 6 : base + 8] = struct.pack(
+                        ">H", access & ~0x0002
+                    )
+        i += 6 + attr_len
+    return bytes(out)
+
+
+def _scan_code(code):
+    """Yield (pc, opcode, length) for each instruction."""
+    pc = 0
+    while pc < len(code):
+        op = code[pc]
+        if op in (0xAA, 0xAB):  # tableswitch / lookupswitch
+            pad = (4 - (pc + 1) % 4) % 4
+            base = pc + 1 + pad
+            if op == 0xAA:
+                low, high = struct.unpack(">ii", code[base + 4 : base + 12])
+                length = 1 + pad + 12 + 4 * (high - low + 1)
+            else:
+                pairs = struct.unpack(">i", code[base + 4 : base + 8])[0]
+                length = 1 + pad + 8 + 8 * pairs
+        elif op == 0xC4:  # wide
+            length = 6 if code[pc + 1] == 0x84 else 4
+        else:
+            length = _OPLEN[op]
+        yield pc, op, length
+        pc += length
+    if pc != len(code):
+        raise SystemExit("patch-metallum-agent: bytecode decode overran method")
+
+
+def _rewrite_invoke(data, method_name, old, new):
+    """Point one invoke in a method at a new reference.
+
+    old/new are (owner, name, descriptor); the new call is always
+    invokestatic to the helper with the same stack shape.
+    """
+    entries, _ = _constant_pool(data)
+    old_ref = _find_ref(entries, *old)
+    new_ref = _find_ref(entries, *new)
+    if old_ref is not None:
+        # The old reference stays in the constant pool after rewriting;
+        # only an actual call site counts.
+        _, cs, cl = _method_code(data, entries, method_name)
+        code0 = data[cs : cs + cl]
+        calls = [
+            pc for pc, op, _ in _scan_code(code0)
+            if op in (0xB6, 0xB8, 0xB9)
+            and struct.unpack(">H", code0[pc + 1 : pc + 3])[0] == old_ref
+        ]
+        if not calls and new_ref is not None:
+            return data  # already rewritten
+    if old_ref is None:
+        if new_ref is not None:
+            return data  # already rewritten
+        raise SystemExit(
+            f"patch-metallum-agent: {old[1]} reference missing in {method_name}"
+        )
+    first = len(entries)
+    ref_entries, new_idx = _ref_entries(first, *new)
+    data, _ = _append_cp(data, ref_entries)
+    data = _cp_fix(data, _ref_fixes(first))
+    entries, _ = _constant_pool(data)
+    _, code_start, code_len = _method_code(data, entries, method_name)
+    code = data[code_start : code_start + code_len]
+    hits = [
+        pc
+        for pc, op, _ in _scan_code(code)
+        if op in (0xB6, 0xB8, 0xB9)
+        and struct.unpack(">H", code[pc + 1 : pc + 3])[0] == old_ref
+    ]
+    if len(hits) != 1:
+        raise SystemExit(
+            f"patch-metallum-agent: expected one {old[1]} call in "
+            f"{method_name}, found {len(hits)}"
+        )
+    out = bytearray(data)
+    out[code_start + hits[0]] = 0xB8  # invokestatic
+    out[code_start + hits[0] + 1 : code_start + hits[0] + 3] = struct.pack(
+        ">H", new_idx
+    )
+    return bytes(out)
+
+
+def _replace_method_code(data, name, descriptor, build):
+    """Replace a method's Code attribute body (straight-line code)."""
+    entries, _ = _constant_pool(data)
+    first = len(entries)
+    ref_entries, fixes, code, max_stack, max_locals = build(first)
+    data, _ = _append_cp(data, ref_entries + [(1, b"Code")])
+    data = _cp_fix(data, fixes)
+    code_name_idx = first + len(ref_entries)
+    # Locate the method and its Code attribute.
+    st = _structure(data)
+    entries = st["entries"]
+    i = st["methods_off"] + 2
+    method_count = struct.unpack(
+        ">H", data[st["methods_off"] : st["methods_off"] + 2]
+    )[0]
+    for _ in range(method_count):
+        m_name = _utf(entries, struct.unpack(">H", data[i + 2 : i + 4])[0])
+        m_desc = _utf(entries, struct.unpack(">H", data[i + 4 : i + 6])[0])
+        attr_count = struct.unpack(">H", data[i + 6 : i + 8])[0]
+        i += 8
+        for _ in range(attr_count):
+            attr_name = _utf(entries, struct.unpack(">H", data[i : i + 2])[0])
+            attr_len = struct.unpack(">I", data[i + 2 : i + 6])[0]
+            if m_name == name and m_desc == descriptor and attr_name == "Code":
+                new_attr = (
+                    struct.pack(
+                        ">HIHHI", code_name_idx, 12 + len(code),
+                        max_stack, max_locals, len(code),
+                    )
+                    + code
+                    + struct.pack(">HH", 0, 0)
+                )
+                return data[:i] + new_attr + data[i + 6 + attr_len :]
+            i += 6 + attr_len
+    raise SystemExit(f"patch-metallum-agent: {name}{descriptor} Code not found")
+
+
+def _delegate_build(owner, name, descriptor, prefix, suffix=b"\xb1"):
+    """build() for _add_method: prefix bytes, invokestatic, suffix."""
+
+    def build(first):
+        ref_entries, ref_idx = _ref_entries(first, owner, name, descriptor)
+        code = prefix + b"\xb8" + struct.pack(">H", ref_idx) + suffix
+        return ref_entries, _ref_fixes(first), code, 8, 8
+
+    return build
+
+
+def patch_device_create_surface(data: bytes) -> bytes:
+    """classes264 MetalDevice: add createSurface(long, supplier, dxgi)."""
+    descriptor = (
+        "(JLjava/util/function/BooleanSupplier;Z)"
+        "Lcom/mojang/renderpearl/api/device/GpuSurface;"
+    )
+    return _add_method(
+        data, 0x0001, "createSurface", descriptor,
+        _delegate_build(
+            HELPER_NAME, "createSurface",
+            "(Lcom/metallum/client/metal/render/MetalDevice;"
+            "JLjava/util/function/BooleanSupplier;Z)"
+            "Lcom/mojang/renderpearl/api/device/GpuSurface;",
+            # aload_0, lload_1, aload_3, iload 4
+            b"\x2a\x1f\x2d\x15\x04",
+            b"\xb0",  # areturn
+        ),
+    )
+
+
+def patch_surface_is_dxgi(data: bytes) -> bytes:
+    """classes264 MetalSurface: add isDXGI() -> false."""
+    return _add_method(
+        data, 0x0001, "isDXGI", "()Z",
+        lambda first: ([], {}, b"\x03\xac", 1, 1),  # iconst_0, ireturn
+    )
+
+
+def patch_encoder_264(data: bytes) -> bytes:
+    """classes264 MetalCommandEncoder: descriptor attachments moved,
+    clearStencilTexture is new, and the render-pass handle needs the
+    descriptor's layout for layout()/activeSubpass()."""
+    data = _make_inner_package_private(
+        data,
+        "com/metallum/client/metal/render/"
+        "MetalCommandEncoder$MetalRenderPassHandle",
+    )
+    descriptor_owner = "com/mojang/renderpearl/api/commands/RenderPassDescriptor"
+    attachment = (
+        "Lcom/mojang/renderpearl/api/commands/RenderPassDescriptor$Attachment;"
+    )
+    data = _rewrite_invoke(
+        data, "createRenderPass",
+        (descriptor_owner, "colorAttachments", "()Ljava/util/List;"),
+        (HELPER_NAME, "colorAttachments",
+         f"(L{descriptor_owner};)Ljava/util/List;"),
+    )
+    data = _rewrite_invoke(
+        data, "createRenderPass",
+        (descriptor_owner, "depthAttachment", f"(){attachment}"),
+        (HELPER_NAME, "depthAttachment", f"(L{descriptor_owner};){attachment}"),
+    )
+    # Store descriptor.layout() into the handle before returning it:
+    # dup, aload_1, invokevirtual layout(), putfield handle.layout.
+    entries, _ = _constant_pool(data)
+    handle_owner = (
+        "com/metallum/client/metal/render/"
+        "MetalCommandEncoder$MetalRenderPassHandle"
+    )
+    layout_desc = "()Lcom/mojang/renderpearl/api/pipeline/RenderPassLayout;"
+    if _find_ref(entries, handle_owner, "layout",
+                 "Lcom/mojang/renderpearl/api/pipeline/RenderPassLayout;") is None:
+        first = len(entries)
+        ref_entries, layout_idx = _ref_entries(
+            first, descriptor_owner, "layout", layout_desc
+        )
+        field_entries, field_idx = _ref_entries(
+            first + len(ref_entries), handle_owner, "layout",
+            "Lcom/mojang/renderpearl/api/pipeline/RenderPassLayout;", tag=9,
+        )
+        data, _ = _append_cp(data, ref_entries + field_entries)
+        data = _cp_fix(data, _ref_fixes(first))
+        data = _cp_fix(data, _ref_fixes(first + len(ref_entries)))
+        entries, _ = _constant_pool(data)
+        _, code_start, code_len = _method_code(data, entries, "createRenderPass")
+        code = data[code_start : code_start + code_len]
+        if code[-1] != 0xB0:  # areturn
+            raise SystemExit(
+                "patch-metallum-agent: createRenderPass does not end in areturn"
+            )
+        insertion = (
+            b"\x59\x2b"  # dup, aload_1
+            + b"\xb6" + struct.pack(">H", layout_idx)
+            + b"\xb5" + struct.pack(">H", field_idx)  # putfield
+        )
+        data = _insert_code(
+            data, "createRenderPass", code_len - 1, insertion, max_stack_delta=2
+        )
+    return _add_method(
+        data, 0x0001, "clearStencilTexture",
+        "(Lcom/mojang/renderpearl/api/textures/GpuTexture;B)V",
+        _delegate_build(
+            HELPER_NAME, "clearStencil",
+            "(Lcom/mojang/renderpearl/api/textures/GpuTexture;B)V",
+            b"\x2b\x1c",  # aload_1, iload_2
+        ),
+    )
+
+
+def patch_render_pass_264(data: bytes) -> bytes:
+    """classes264 MetalRenderPass: nextSubpass/setViewport are new on
+    RenderPassBackend, and IS_RUNNING_IN_IDE no longer exists."""
+    data = _make_package_private(
+        data, "fields", "device",
+        "Lcom/metallum/client/metal/render/MetalDevice;",
+    )
+    entries, _ = _constant_pool(data)
+    ide_ref = _find_ref(
+        entries, "net/minecraft/SharedConstants", "IS_RUNNING_IN_IDE", "Z"
+    )
+    if ide_ref is not None:
+        _, code_start, code_len = _method_code(data, entries, "<clinit>")
+        code = data[code_start : code_start + code_len]
+        getstatic = b"\xb2" + struct.pack(">H", ide_ref)
+        pc = code.find(getstatic)
+        if pc < 0:
+            pass  # already replaced; the reference stays in the pool
+        elif code.find(getstatic, pc + 1) >= 0:
+            raise SystemExit(
+                "patch-metallum-agent: IS_RUNNING_IN_IDE read not unique"
+            )
+        if pc >= 0:
+            out = bytearray(data)
+            # iconst_0, nop, nop -- VALIDATION stays false, same length.
+            out[code_start + pc : code_start + pc + 3] = b"\x03\x00\x00"
+            data = bytes(out)
+    data = _add_method(
+        data, 0x0001, "nextSubpass", "()V",
+        lambda first: ([], {}, b"\xb1", 0, 1),  # return
+    )
+    return _add_method(
+        data, 0x0001, "setViewport", "(IIII)V",
+        _delegate_build(
+            HELPER_NAME, "setViewport",
+            "(Lcom/metallum/client/metal/render/MetalRenderPass;IIII)V",
+            b"\x2a\x1b\x1c\x1d\x15\x04",  # aload_0, iload_1..iload 4
+        ),
+    )
+
+
+def patch_handle_264(data: bytes) -> bytes:
+    """classes264 MetalRenderPassHandle: implement the 26.4 RenderPass
+    additions and UniformUploader, and retire the old
+    drawMultipleIndexed that reads Draw accessors 26.4 removed."""
+    handle_desc = (
+        "Lcom/metallum/client/metal/render/"
+        "MetalCommandEncoder$MetalRenderPassHandle;"
+    )
+    data = _make_inner_package_private(
+        data,
+        "com/metallum/client/metal/render/"
+        "MetalCommandEncoder$MetalRenderPassHandle",
+    )
+    data = _make_package_private(
+        data, "fields", "delegate",
+        "Lcom/metallum/client/metal/render/MetalRenderPass;",
+    )
+    data = _add_field(
+        data, 0x0000, "layout",
+        "Lcom/mojang/renderpearl/api/pipeline/RenderPassLayout;",
+    )
+    data = _add_field(data, 0x0000, "currentSubpassIndex", "I")
+    data = _add_interface(
+        data, "com/mojang/renderpearl/api/commands/RenderPass$UniformUploader"
+    )
+
+    def field_build(field_name, field_desc, suffix):
+        def build(first):
+            ref_entries, ref_idx = _ref_entries(
+                first,
+                "com/metallum/client/metal/render/"
+                "MetalCommandEncoder$MetalRenderPassHandle",
+                field_name, field_desc, tag=9,
+            )
+            code = b"\x2a\xb4" + struct.pack(">H", ref_idx) + suffix
+            return ref_entries, _ref_fixes(first), code, 1, 1
+
+        return build
+
+    data = _add_method(
+        data, 0x0001, "layout",
+        "()Lcom/mojang/renderpearl/api/pipeline/RenderPassLayout;",
+        field_build(
+            "layout",
+            "Lcom/mojang/renderpearl/api/pipeline/RenderPassLayout;",
+            b"\xb0",
+        ),
+    )
+    data = _add_method(
+        data, 0x0001, "activeSubpass",
+        "()Lcom/mojang/renderpearl/api/pipeline/RenderPassLayout$Subpass;",
+        _delegate_build(
+            HELPER_NAME, "activeSubpass",
+            f"({handle_desc})"
+            "Lcom/mojang/renderpearl/api/pipeline/RenderPassLayout$Subpass;",
+            b"\x2a", b"\xb0",
+        ),
+    )
+    data = _add_method(
+        data, 0x0001, "nextSubpass", "()V",
+        _delegate_build(
+            HELPER_NAME, "nextSubpass", f"({handle_desc})V", b"\x2a"
+        ),
+    )
+    # setViewport delegates to the backend pass.
+    def viewport_build(first):
+        ref_entries, ref_idx = _ref_entries(
+            first, "com/metallum/client/metal/render/MetalRenderPass",
+            "setViewport", "(IIII)V",
+        )
+        field_entries, field_idx = _ref_entries(
+            first + len(ref_entries),
+            "com/metallum/client/metal/render/"
+            "MetalCommandEncoder$MetalRenderPassHandle",
+            "delegate",
+            "Lcom/metallum/client/metal/render/MetalRenderPass;", tag=9,
+        )
+        code = (
+            b"\x2a\xb4" + struct.pack(">H", field_idx)
+            + b"\x1b\x1c\x1d\x15\x04"
+            + b"\xb6" + struct.pack(">H", ref_idx)
+            + b"\xb1"
+        )
+        fixes = _ref_fixes(first)
+        fixes.update(_ref_fixes(first + len(ref_entries)))
+        return ref_entries + field_entries, fixes, code, 5, 5
+
+    data = _add_method(data, 0x0001, "setViewport", "(IIII)V", viewport_build)
+    # setUniform(String, GpuTextureView): input attachment binding.
+    def uniform_build(first):
+        ref_entries, ref_idx = _ref_entries(
+            first, HELPER_NAME, "bindInputAttachment",
+            "(Lcom/metallum/client/metal/render/MetalRenderPass;"
+            "Ljava/lang/String;"
+            "Lcom/mojang/renderpearl/api/textures/GpuTextureView;)V",
+        )
+        field_entries, field_idx = _ref_entries(
+            first + len(ref_entries),
+            "com/metallum/client/metal/render/"
+            "MetalCommandEncoder$MetalRenderPassHandle",
+            "delegate",
+            "Lcom/metallum/client/metal/render/MetalRenderPass;", tag=9,
+        )
+        code = (
+            b"\x2a\xb4" + struct.pack(">H", field_idx)
+            + b"\x2b\x2c"
+            + b"\xb8" + struct.pack(">H", ref_idx)
+            + b"\xb1"
+        )
+        fixes = _ref_fixes(first)
+        fixes.update(_ref_fixes(first + len(ref_entries)))
+        return ref_entries + field_entries, fixes, code, 3, 3
+
+    data = _add_method(
+        data, 0x0001, "setUniform",
+        "(Ljava/lang/String;"
+        "Lcom/mojang/renderpearl/api/textures/GpuTextureView;)V",
+        uniform_build,
+    )
+    data = _add_method(
+        data, 0x0001, "drawMultipleIndexed",
+        "(Ljava/util/Collection;Ljava/util/Collection;Ljava/lang/Object;)V",
+        _delegate_build(
+            HELPER_NAME, "drawMultipleIndexed",
+            f"({handle_desc}Ljava/util/Collection;"
+            "Ljava/util/Collection;Ljava/lang/Object;)V",
+            b"\x2a\x2b\x2c\x2d",
+        ),
+    )
+    # The old 5-argument drawMultipleIndexed reads Draw.slot() etc.,
+    # which 26.4 removed; forward it to the new signature instead.
+    entries, _ = _constant_pool(data)
+    slot_ref = _find_ref(
+        entries, "com/mojang/renderpearl/api/commands/RenderPass$Draw",
+        "slot", "()I",
+    )
+    slot_used = False
+    if slot_ref is not None:
+        # _method_code finds by name; the old 5-argument method is the
+        # first drawMultipleIndexed in the class.
+        _, cs, cl = _method_code(data, entries, "drawMultipleIndexed")
+        code0 = data[cs : cs + cl]
+        slot_used = any(
+            op in (0xB6, 0xB8, 0xB9)
+            and struct.unpack(">H", code0[pc + 1 : pc + 3])[0] == slot_ref
+            for pc, op, _ in _scan_code(code0)
+        )
+    if slot_used:
+        def forward_build(first):
+            ref_entries, ref_idx = _ref_entries(
+                first,
+                "com/metallum/client/metal/render/"
+                "MetalCommandEncoder$MetalRenderPassHandle",
+                "drawMultipleIndexed",
+                "(Ljava/util/Collection;Ljava/util/Collection;"
+                "Ljava/lang/Object;)V",
+            )
+            # aload_0, aload_1, aload 4, aload 5, invokevirtual, return
+            code = (
+                b"\x2a\x2b\x19\x04\x19\x05"
+                + b"\xb6" + struct.pack(">H", ref_idx)
+                + b"\xb1"
+            )
+            return ref_entries, _ref_fixes(first), code, 4, 6
+
+        data = _replace_method_code(
+            data, "drawMultipleIndexed",
+            "(Ljava/util/Collection;"
+            "Lcom/mojang/renderpearl/api/buffers/GpuBuffer;"
+            "Lcom/mojang/renderpearl/api/pipeline/IndexType;"
+            "Ljava/util/Collection;Ljava/lang/Object;)V",
+            forward_build,
+        )
+    return data
+
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("usage: patch-metallum-agent.py <metallum_agent.jar>")
@@ -788,6 +1666,11 @@ def main() -> None:
         raise SystemExit(f"patch-metallum-agent: {TARGET_CLASS} missing from jar")
     if AGENT_CLASS not in names:
         raise SystemExit(f"patch-metallum-agent: {AGENT_CLASS} missing from jar")
+    import base64
+
+    helper_data = base64.b64decode(HELPER_B64)
+    if HELPER_CLASS not in names:
+        entries.append((zipfile.ZipInfo(HELPER_CLASS), helper_data))
     tmp_path = jar_path + ".patched"
     with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as zout:
         stripped = 0
@@ -800,9 +1683,17 @@ def main() -> None:
             if info.filename == AGENT_CLASS:
                 data = patch_premain(data)
             if info.filename == DEVICE_CLASS:
-                data = patch_device_features(data)
+                data = patch_device_create_surface(patch_device_features(data))
             if info.filename == ENCODER_CLASS:
-                data = patch_clear_value(data)
+                data = patch_encoder_264(patch_clear_value(data))
+            if info.filename == SURFACE_CLASS:
+                data = patch_surface_is_dxgi(data)
+            if info.filename == RENDER_PASS_CLASS:
+                data = patch_render_pass_264(data)
+            if info.filename == HANDLE_CLASS:
+                data = patch_handle_264(data)
+            if info.filename == HELPER_CLASS:
+                data = helper_data
             # Preserve the original entry metadata (name, date, attrs).
             new_info = zipfile.ZipInfo(info.filename, date_time=info.date_time)
             new_info.compress_type = zipfile.ZIP_DEFLATED
@@ -817,7 +1708,8 @@ def main() -> None:
         "[Amethyst] metallum agent patched for 26.2 (RenderSystem rewrite "
         f"skipped on 26.x, {stripped} embedded iOS natives stripped so "
         "Frameworks copies load instead of tmp extraction, premain no "
-        "longer initialises the agent copy of MetalNativeBridge)"
+        "longer initialises the agent copy of MetalNativeBridge, "
+        "classes264 audited and patched for the shipped 26.4 jar)"
     )
 
 
