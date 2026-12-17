@@ -322,6 +322,9 @@ COMPILER_CLASS = (
     "classes264/com/metallum/client/metal/render/"
     "MetalCrossShaderCompiler.class"
 )
+PIXEL_FORMAT_CLASS = (
+    "classes264/com/metallum/client/metal/render/mtl/MTLPixelFormat.class"
+)
 
 # Instruction lengths by opcode (0 = variable / wide / switch).
 _OPLEN = [1] * 256
@@ -1295,11 +1298,21 @@ def _rewrite_invoke(data, method_name, old, new):
 
 
 def _replace_method_code(data, name, descriptor, build):
-    """Replace a method's Code attribute body (straight-line code)."""
+    """Replace a method's Code attribute body.
+
+    build(first) returns (ref_entries, fixes, code, max_stack,
+    max_locals) for straight-line code, or those plus a StackMapTable
+    body (number_of_entries + frames) when the new code branches.
+    """
     entries, _ = _constant_pool(data)
     first = len(entries)
-    ref_entries, fixes, code, max_stack, max_locals = build(first)
-    data, _ = _append_cp(data, ref_entries + [(1, b"Code")])
+    built = build(first)
+    ref_entries, fixes, code, max_stack, max_locals = built[:5]
+    stackmap = built[5] if len(built) > 5 else None
+    extra = [(1, b"Code")]
+    if stackmap is not None:
+        extra.append((1, b"StackMapTable"))
+    data, _ = _append_cp(data, ref_entries + extra)
     data = _cp_fix(data, fixes)
     code_name_idx = first + len(ref_entries)
     # Locate the method and its Code attribute.
@@ -1318,13 +1331,23 @@ def _replace_method_code(data, name, descriptor, build):
             attr_name = _utf(entries, struct.unpack(">H", data[i : i + 2])[0])
             attr_len = struct.unpack(">I", data[i + 2 : i + 6])[0]
             if m_name == name and m_desc == descriptor and attr_name == "Code":
+                nested = b""
+                if stackmap is not None:
+                    nested = (
+                        struct.pack(
+                            ">HI", code_name_idx + 1, len(stackmap)
+                        )
+                        + stackmap
+                    )
                 new_attr = (
                     struct.pack(
-                        ">HIHHI", code_name_idx, 12 + len(code),
+                        ">HIHHI", code_name_idx,
+                        12 + len(code) + len(nested),
                         max_stack, max_locals, len(code),
                     )
                     + code
-                    + struct.pack(">HH", 0, 0)
+                    + struct.pack(">HH", 0, 1 if stackmap is not None else 0)
+                    + nested
                 )
                 return data[:i] + new_attr + data[i + 6 + attr_len :]
             i += 6 + attr_len
@@ -1658,6 +1681,268 @@ def patch_handle_264(data: bytes) -> bytes:
     return data
 
 
+# GpuFormat constants in shipped-26.4 ordinal order, each with the
+# MTLPixelFormat metallum's classes262 set mapped it to (that set's
+# from() covers every format; classes263/264 truncated it, see
+# patch_pixel_format_264). 26.4 added the RGB* formats, which Metal
+# has no pixel format for, and RGB10A2_UINT, which this enum has no
+# entry for; those fall back to the RGBA/RGB10A2 format of the same
+# component type, as the old default arm did for everything unknown.
+_GPU_FORMAT_264 = [
+    ("R8_UNORM", "R8Unorm"),
+    ("R8_SNORM", "R8Snorm"),
+    ("RG8_UNORM", "RG8Unorm"),
+    ("RG8_SNORM", "RG8Snorm"),
+    ("RGB8_UNORM", "RGBA8Unorm"),
+    ("RGB8_SNORM", "RGBA8Snorm"),
+    ("RGBA8_UNORM", "RGBA8Unorm"),
+    ("RGBA8_SNORM", "RGBA8Snorm"),
+    ("R16_UNORM", "R16Unorm"),
+    ("R16_SNORM", "R16Snorm"),
+    ("RG16_UNORM", "RG16Unorm"),
+    ("RG16_SNORM", "RG16Snorm"),
+    ("RGB16_UNORM", "RGBA16Unorm"),
+    ("RGB16_SNORM", "RGBA16Snorm"),
+    ("RGBA16_UNORM", "RGBA16Unorm"),
+    ("RGBA16_SNORM", "RGBA16Snorm"),
+    ("R8_UINT", "R8Uint"),
+    ("R8_SINT", "R8Sint"),
+    ("RG8_UINT", "RG8Uint"),
+    ("RG8_SINT", "RG8Sint"),
+    ("RGB8_UINT", "RGBA8Uint"),
+    ("RGB8_SINT", "RGBA8Sint"),
+    ("RGBA8_UINT", "RGBA8Uint"),
+    ("RGBA8_SINT", "RGBA8Sint"),
+    ("R16_UINT", "R16Uint"),
+    ("R16_SINT", "R16Sint"),
+    ("RG16_UINT", "RG16Uint"),
+    ("RG16_SINT", "RG16Sint"),
+    ("RGB16_UINT", "RGBA16Uint"),
+    ("RGB16_SINT", "RGBA16Sint"),
+    ("RGBA16_UINT", "RGBA16Uint"),
+    ("RGBA16_SINT", "RGBA16Sint"),
+    ("R32_UINT", "R32Uint"),
+    ("R32_SINT", "R32Sint"),
+    ("RG32_UINT", "RG32Uint"),
+    ("RG32_SINT", "RG32Sint"),
+    ("RGB32_UINT", "RGBA32Uint"),
+    ("RGB32_SINT", "RGBA32Sint"),
+    ("RGBA32_UINT", "RGBA32Uint"),
+    ("RGBA32_SINT", "RGBA32Sint"),
+    ("R16_FLOAT", "R16Float"),
+    ("RG16_FLOAT", "RG16Float"),
+    ("RGB16_FLOAT", "RGBA16Float"),
+    ("RGBA16_FLOAT", "RGBA16Float"),
+    ("R32_FLOAT", "R32Float"),
+    ("RG32_FLOAT", "RG32Float"),
+    ("RGB32_FLOAT", "RGBA32Float"),
+    ("RGBA32_FLOAT", "RGBA32Float"),
+    ("RGB10A2_UNORM", "RGB10A2Unorm"),
+    ("RGB10A2_UINT", "RGB10A2Unorm"),
+    ("RG11B10_FLOAT", "RG11B10Float"),
+    ("D32_FLOAT", "Depth32Float"),
+    ("D32_FLOAT_S8_UINT", "Depth32Float_Stencil8"),
+    ("D24_UNORM_S8_UINT", "Depth24Unorm_Stencil8"),
+    ("D16_UNORM", "Depth16Unorm"),
+    ("S8_UINT", "Stencil8"),
+]
+
+
+def patch_pixel_format_264(data: bytes) -> bytes:
+    """classes264 MTLPixelFormat.from: restore the full format map.
+
+    Build #44 booted to the title screen and died joining a world
+    (Mohamed's log): IllegalStateException "Failed to create Metal
+    texel buffer texture for CloudFaces" in
+    MetalRenderPass.pushTexelBufferDescriptor, i.e. the native
+    buffer-texture-view creation returned null. CloudFaces is a
+    TEXEL_BUFFER with format R8_SINT (BindGroupLayouts.CLOUD_INFO in
+    the shipped 26.4 jar), but classes264's from() only maps
+    RGBA8_UNORM, R8_UNORM, R8_UINT and D32_FLOAT and defaults
+    everything else to RGBA8Unorm. The texel count is the buffer
+    length in bytes (1 byte per R8_SINT texel), so the native side
+    was asked for an RGBA8 texture four times wider than the buffer
+    backing it and refused. classes262's from() maps every format
+    (R8_SINT -> R8Sint, RGBA32_UINT -> RGBA32Uint for the terrain
+    vertex texel buffer, R32_FLOAT -> R32Float, ...); the 263/264
+    sets truncated it to four entries. This restores the full map
+    for the shipped 26.4 GpuFormat ordinal order (verified against
+    the client jar; classes264 only ever runs on 26.4), keeping
+    RGBA8Unorm as the default for anything out of range.
+    """
+    owner = "com/metallum/client/metal/render/mtl/MTLPixelFormat"
+    entries, _ = _constant_pool(data)
+    _, cs, cl = _method_code(data, entries, "from")
+    code0 = data[cs : cs + cl]
+    # Already patched iff from() loads R8Sint (through any of the
+    # duplicate field references the constant pool may hold).
+    for pc, op, _ in _scan_code(code0):
+        if op != 0xB2:
+            continue
+        ref = struct.unpack(">H", code0[pc + 1 : pc + 3])[0]
+        entry = entries[ref] if ref < len(entries) else None
+        if not entry or entry[0] != 9:
+            continue
+        cls = entries[entry[1][0]]
+        nat = entries[entry[1][1]]
+        if (
+            cls and cls[0] == 7 and _utf(entries, cls[1]) == owner
+            and nat and nat[0] == 12
+            and _utf(entries, nat[1][0]) == "R8Sint"
+        ):
+            return data
+
+    def build(first):
+        ref_entries = []
+        fixes = {}
+
+        def add_ref(ref_owner, name, descriptor, tag=10):
+            base = first + len(ref_entries)
+            new_entries, ref_idx = _ref_entries(
+                base, ref_owner, name, descriptor, tag
+            )
+            ref_entries.extend(new_entries)
+            fixes.update(_ref_fixes(base))
+            return ref_idx
+
+        def add_class(name):
+            base = first + len(ref_entries)
+            ref_entries.extend([(1, name.encode()), (7, 0)])
+            fixes[base + 1] = base
+            return base + 1
+
+        ordinal_ref = add_ref(
+            "com/mojang/renderpearl/api/GpuFormat", "ordinal", "()I"
+        )
+        field_refs = {}
+        for _, mtl_name in _GPU_FORMAT_264:
+            if mtl_name not in field_refs:
+                field_refs[mtl_name] = add_ref(
+                    owner, mtl_name, f"L{owner};", tag=9
+                )
+        gpu_class = add_class("com/mojang/renderpearl/api/GpuFormat")
+        mtl_class = add_class(owner)
+
+        count = len(_GPU_FORMAT_264)
+        # aload_0; invokevirtual ordinal; tableswitch 0..count-1
+        switch_pc = 4
+        pad = (4 - (switch_pc + 1) % 4) % 4
+        arms_pc = switch_pc + 1 + pad + 12 + 4 * count
+        arm_len = 6  # getstatic; goto join
+        default_pc = arms_pc + arm_len * count
+        join_pc = default_pc + 4  # getstatic RGBA8Unorm; areturn
+        code = bytearray()
+        code += b"\x2a"  # aload_0
+        code += b"\xb6" + struct.pack(">H", ordinal_ref)
+        code += b"\xaa" + b"\x00" * pad
+        code += struct.pack(">iii", default_pc - switch_pc, 0, count - 1)
+        for k in range(count):
+            code += struct.pack(">i", arms_pc + arm_len * k - switch_pc)
+        for _, mtl_name in _GPU_FORMAT_264:
+            arm_pc = len(code)
+            code += b"\xb2" + struct.pack(">H", field_refs[mtl_name])
+            code += b"\xa7" + struct.pack(">h", join_pc - (arm_pc + 3))
+        code += b"\xb2" + struct.pack(">H", field_refs["RGBA8Unorm"])
+        code += b"\xb0"  # areturn (default arm)
+        code += b"\xb0"  # areturn (join)
+        if len(code) != join_pc + 1:
+            raise SystemExit("patch-metallum-agent: from() layout drifted")
+
+        # Full frames: arms/default see locals=[GpuFormat], empty
+        # stack; the join also has the MTLPixelFormat on the stack.
+        targets = [arms_pc + arm_len * k for k in range(count)]
+        targets.append(default_pc)
+        frames = bytearray(struct.pack(">H", len(targets) + 1))
+        previous = -1
+        for target in targets:
+            frames += struct.pack(
+                ">BHHBH", 255, target - previous - 1, 1, 7, gpu_class
+            )
+            frames += struct.pack(">H", 0)
+            previous = target
+        frames += struct.pack(
+            ">BHHBH", 255, join_pc - previous - 1, 1, 7, gpu_class
+        )
+        frames += struct.pack(">HBH", 1, 7, mtl_class)
+        return ref_entries, fixes, bytes(code), 1, 1, bytes(frames)
+
+    return _replace_method_code(
+        data, "from",
+        "(Lcom/mojang/renderpearl/api/GpuFormat;)"
+        "Lcom/metallum/client/metal/render/mtl/MTLPixelFormat;",
+        build,
+    )
+
+
+def patch_render_pass_texel_264(data: bytes) -> bytes:
+    """classes264 MetalRenderPass: texel count uses blockSize again.
+
+    Same crash as patch_pixel_format_264, second half:
+    pushTexelBufferDescriptor computed the texel count as
+    length / componentType().byteSize(). For a multi-component
+    format that overcounts by the component count -- the terrain
+    vertex texel buffer is RGBA32_UINT (16-byte texels), so with
+    the correct RGBA32Uint pixel format the native side would be
+    asked for a texture four times wider than its buffer, the same
+    null-view failure CloudFaces hit. classes262 divides by
+    GpuFormat.blockSize() (byteSize * componentCount); restore
+    that, in place: the two invokes become one blockSize() call
+    plus nops, so no branch target or stack-map frame moves.
+    """
+    entries, _ = _constant_pool(data)
+    comp_ref = _find_ref(
+        entries, "com/mojang/renderpearl/api/GpuFormat", "componentType",
+        "()Lcom/mojang/renderpearl/api/GpuFormat$ComponentType;",
+    )
+    byte_ref = _find_ref(
+        entries, "com/mojang/renderpearl/api/GpuFormat$ComponentType",
+        "byteSize", "()I",
+    )
+    block_ref = _find_ref(
+        entries, "com/mojang/renderpearl/api/GpuFormat", "blockSize",
+        "()I",
+    )
+    _, cs, cl = _method_code(data, entries, "pushTexelBufferDescriptor")
+    code = data[cs : cs + cl]
+    if block_ref is not None and any(
+        op == 0xB6
+        and struct.unpack(">H", code[pc + 1 : pc + 3])[0] == block_ref
+        for pc, op, _ in _scan_code(code)
+    ):
+        return data  # already patched
+    if comp_ref is None or byte_ref is None:
+        raise SystemExit(
+            "patch-metallum-agent: componentType/byteSize reference "
+            "missing in pushTexelBufferDescriptor"
+        )
+    hits = [
+        pc for pc, op, _ in _scan_code(code)
+        if op == 0xB6
+        and struct.unpack(">H", code[pc + 1 : pc + 3])[0] == comp_ref
+        and code[pc + 3] == 0xB6
+        and struct.unpack(">H", code[pc + 4 : pc + 6])[0] == byte_ref
+    ]
+    if len(hits) != 1:
+        raise SystemExit(
+            "patch-metallum-agent: expected one componentType()."
+            f"byteSize() call in pushTexelBufferDescriptor, "
+            f"found {len(hits)}"
+        )
+    first = len(entries)
+    ref_entries, new_idx = _ref_entries(
+        first, "com/mojang/renderpearl/api/GpuFormat", "blockSize", "()I"
+    )
+    data, _ = _append_cp(data, ref_entries)
+    data = _cp_fix(data, _ref_fixes(first))
+    entries, _ = _constant_pool(data)
+    _, cs, cl = _method_code(data, entries, "pushTexelBufferDescriptor")
+    out = bytearray(data)
+    pc = hits[0]
+    out[cs + pc + 1 : cs + pc + 3] = struct.pack(">H", new_idx)
+    out[cs + pc + 3 : cs + pc + 6] = b"\x00\x00\x00"  # nop x3
+    return bytes(out)
+
+
 def patch_compiler_264(data: bytes) -> bytes:
     """classes264 MetalCrossShaderCompiler: two 26.4 shader crashes.
 
@@ -1892,7 +2177,11 @@ def main() -> None:
             if info.filename == SURFACE_CLASS:
                 data = patch_surface_is_dxgi(data)
             if info.filename == RENDER_PASS_CLASS:
-                data = patch_render_pass_264(data)
+                data = patch_render_pass_texel_264(
+                    patch_render_pass_264(data)
+                )
+            if info.filename == PIXEL_FORMAT_CLASS:
+                data = patch_pixel_format_264(data)
             if info.filename == HANDLE_CLASS:
                 data = patch_handle_264(data)
             if info.filename == COMPILER_CLASS:
