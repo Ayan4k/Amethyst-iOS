@@ -81,6 +81,8 @@ jobs:
           path: ${{ runner.temp }}/tools
           key: toolchain-${{ runner.os }}-${{ runner.arch }}-cmake3.31.10-xcodegen2.49.0-ldid2.1.5-jdk8-make4.4.1
 
+      - name: Record submodule revisions
+        run: git submodule status --recursive > .submodule-revisions.txt
       - name: Cache downloaded dependencies
         uses: actions/cache@v4
         with:
@@ -97,7 +99,7 @@ jobs:
             Natives/build/libMobileGL.dylib
             Natives/build/libmcmetal.dylib
             Natives/build/libame_vulkan.dylib
-          key: deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'Natives/patch_mobilegl.py', 'Natives/ame_overrides.cmake', 'Natives/external/mcmetal/**', 'Natives/ctxbridges/vk_loader_shim.c', 'scripts/build-stikjit-helper.sh', 'scripts/build-ondevice-pairing.sh', 'Natives/external/MobileGlues/**', 'Natives/external/MobileGL/**') }}
+          key: deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'Natives/patch_mobilegl.py', 'Natives/ame_overrides.cmake', 'Natives/external/mcmetal/*.c', 'Natives/external/mcmetal/*.h', 'Natives/external/mcmetal/*.m', 'Natives/ctxbridges/vk_loader_shim.c', 'scripts/build-stikjit-helper.sh', 'scripts/build-ondevice-pairing.sh', '.gitmodules', '.submodule-revisions.txt') }}
 
       - name: Pick the installed Xcode
         run: |
