@@ -363,6 +363,8 @@ def _append_cp(data, new_entries):
             out += struct.pack(">H", len(payload)) + payload
         elif tag in (7, 8, 16, 19, 20):
             out += struct.pack(">H", payload)
+        elif tag == 3:  # Integer
+            out += struct.pack(">i", payload)
         else:
             out += struct.pack(">HH", *payload)
     out += data[rest:]
@@ -634,6 +636,79 @@ def patch_device_features(data: bytes) -> bytes:
     if pc < 0 or code.find(call, pc + 1) >= 0:
         raise SystemExit("patch-metallum-agent: DeviceFeatures call not unique")
     return _insert_code(data, "buildDeviceInfo", pc, b"\x03", max_stack_delta=1)
+
+
+def patch_device_limits(data: bytes) -> bytes:
+    """classes264 MetalDevice: maxTexelBufferElements is reported as 0.
+
+    DeviceLimits gained a seventh component, maxTexelBufferElements,
+    in 26.3; metallum's classes263/264 sets fill it with iconst_0.
+    SectionRenderDispatcher sizes both the chunk staging buffer and
+    the terrain vertex uber-buffer heap from it --
+    min(maxTexelBufferElements * TERRAIN_VERTEX_TEXEL_FORMAT
+    .blockSize(), 64 MiB) -- so both come out 0 bytes. With clouds
+    turned off (build #44, Mohamed's log) the game booted, joined a
+    world and died batching the first sections:
+    "Cannot fit allocation of size 9440 into staging buffer of
+    size 0" in StagingBuffer.tryAppend. The OpenGL/Vulkan backends
+    report the real driver limit (GL_MAX_TEXTURE_BUFFER_SIZE /
+    VkPhysicalDeviceLimits.maxTexelBufferElements, typically
+    2^27) and the game caps the result at 64 MiB either way, so
+    report 2^27 here too. Only SectionRenderDispatcher reads the
+    value in the shipped 26.4 jar.
+    """
+    entries, _ = _constant_pool(data)
+    ref = _find_ref(
+        entries,
+        "com/mojang/renderpearl/api/device/DeviceLimits",
+        "<init>",
+        "(IIIJIII)V",
+    )
+    if ref is None:
+        raise SystemExit("patch-metallum-agent: DeviceLimits ctor ref missing")
+    _, code_start, code_len = _method_code(data, entries, "buildDeviceInfo")
+    code = data[code_start : code_start + code_len]
+    call = b"\xb7" + struct.pack(">H", ref)  # invokespecial
+    pc = code.find(call)
+    if pc < 0 or code.find(call, pc + 1) >= 0:
+        raise SystemExit("patch-metallum-agent: DeviceLimits call not unique")
+    # The three int arguments before the call are
+    # maxMultiDrawDirectInterleavedDrawCount, maxDrawIndirectDrawCount
+    # and maxTexelBufferElements, pushed as iconst_0/iconst_1/iconst_0.
+    if code[pc - 3] == 0x13:  # ldc_w: already patched
+        idx = struct.unpack(">H", code[pc - 2 : pc])[0]
+        entry = entries[idx]
+        if entry and entry[0] == 3 and struct.unpack(">i", entry[1])[0] == (
+            134217728
+        ):
+            return data
+        raise SystemExit(
+            "patch-metallum-agent: unexpected ldc_w before DeviceLimits"
+        )
+    if code[pc - 3 : pc] != b"\x03\x04\x03":
+        raise SystemExit(
+            "patch-metallum-agent: unexpected DeviceLimits arguments "
+            f"{code[pc - 3 : pc].hex()}"
+        )
+    # No branch may land on the call itself: the insertion below
+    # grows the last iconst_0 into an ldc_w, and a branch to the
+    # call would land inside that instruction.
+    for bpc, op, _ in _scan_code(code):
+        if op in _BRANCH2:
+            target = bpc + struct.unpack(">h", code[bpc + 1 : bpc + 3])[0]
+            if target == pc:
+                raise SystemExit(
+                    "patch-metallum-agent: branch lands on DeviceLimits call"
+                )
+    data, first = _append_cp(data, [(3, 134217728)])
+    entries, _ = _constant_pool(data)
+    _, code_start, code_len = _method_code(data, entries, "buildDeviceInfo")
+    out = bytearray(data)
+    out[code_start + pc - 1] = 0x13  # iconst_0 -> ldc_w
+    data = _insert_code(
+        bytes(out), "buildDeviceInfo", pc, struct.pack(">H", first)
+    )
+    return data
 
 
 def patch_clear_value(data: bytes) -> bytes:
@@ -2171,7 +2246,9 @@ def main() -> None:
             if info.filename == AGENT_CLASS:
                 data = patch_premain(data)
             if info.filename == DEVICE_CLASS:
-                data = patch_device_create_surface(patch_device_features(data))
+                data = patch_device_create_surface(
+                    patch_device_limits(patch_device_features(data))
+                )
             if info.filename == ENCODER_CLASS:
                 data = patch_encoder_264(patch_clear_value(data))
             if info.filename == SURFACE_CLASS:
