@@ -784,6 +784,26 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
                     NSLog(@"[Metallum] WARNING: could not derive 26.x version from id=%@ inheritsFrom=%@",
                           targetInfo[@"id"], targetInfo[@"inheritsFrom"]);
                 }
+                // The agent defaults its Iris bridge on (the marker file
+                // ships inside its jar), which swaps the 26.2 class set
+                // for the Iris variant even when Iris is not installed.
+                // Only enable the bridge when an Iris jar is actually in
+                // the profile mods folder.
+                BOOL irisInstalled = NO;
+                NSString *modsScanDir = [gameDir stringByAppendingPathComponent:@"mods"];
+                for (NSString *file in [fm contentsOfDirectoryAtPath:modsScanDir error:nil]) {
+                    NSString *lower = file.lowercaseString;
+                    if ([lower hasPrefix:@"iris"] && [lower hasSuffix:@".jar"]) {
+                        irisInstalled = YES;
+                        break;
+                    }
+                }
+                margv[++margc] = irisInstalled
+                    ? "-Dmetallum.iris.bridge=1"
+                    : "-Dmetallum.iris.bridge=0";
+                NSLog(@"[Metallum] iris bridge=%@ (Iris mod %@)",
+                      irisInstalled ? @"on" : @"off",
+                      irisInstalled ? @"installed" : @"not installed");
                 margv[++margc] = [NSString stringWithFormat:@"-javaagent:%@", agent].UTF8String;
                 NSLog(@"[Metallum] javaagent added: %@", agent);
             }

@@ -550,6 +550,11 @@ dep_metallum:
 	for f in metallum_agent.jar MetalUniversal-1.0.4.jar libmetallum.dylib libmetallum_iris.dylib libspvc.dylib; do \
 		test -s $(WORKINGDIR)/metallum/$$f || exit 1; \
 	done
+	# The upstream agent rewrites RenderSystem.initRenderer on 26.2 and
+	# stores a MetalDevice in the frontend GpuDevice field, which dies
+	# with a VerifyError. Patch the jar so every 26.x skips that rewrite
+	# and activates Metal through the backend list (see the script).
+	python3 $(SOURCEDIR)/scripts/patch-metallum-agent.py $(WORKINGDIR)/metallum/metallum_agent.jar || exit 1
 	echo '[Amethyst v$(VERSION)] dep_metallum - end'
 
 dep_zink_harmonise:
