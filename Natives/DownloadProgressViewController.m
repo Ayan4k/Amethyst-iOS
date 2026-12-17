@@ -49,19 +49,23 @@ static void *TotalProgressObserverContext = &TotalProgressObserverContext;
     [self.navigationController dismissViewControllerAnimated:YES completion:nil];
 }
 
-- (void)actionCancel {
-    self.navigationItem.leftBarButtonItem.enabled = NO;
+- (void)actionCancel {    self.navigationItem.leftBarButtonItem.enabled = NO;
     [self.task cancelDownload];
     [self actionClose];
 }
 
-- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
-    NSProgress *progress = object;
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {    NSProgress *progress = object;
     if (context == CellProgressObserverContext) {
         UITableViewCell *cell = objc_getAssociatedObject(progress, @"cell");
         if (!cell) return;
+        // Ideas/100 #40: the row showed a percentage and nothing else. Speed and
+        // time left come from the units done since the last observation.
+        NSString *speedText = [self speedAndETATextForProgress:progress];
         dispatch_async(dispatch_get_main_queue(), ^{
-            cell.detailTextLabel.text = progress.localizedAdditionalDescription;
+            NSString *detail = progress.localizedAdditionalDescription ?: @"";
+            cell.detailTextLabel.text = speedText.length
+                ? [NSString stringWithFormat:@"%@ · %@", detail, speedText]
+                : detail;
             WFWorkflowProgressView *progressView = (id)cell.accessoryView;
             progressView.fractionCompleted = progress.fractionCompleted;
             if (progress.finished) {
@@ -129,6 +133,37 @@ static void *TotalProgressObserverContext = &TotalProgressObserverContext;
     cell.textLabel.text = self.task.fileList[indexPath.row];
     cell.detailTextLabel.text = progress.localizedAdditionalDescription;
     return cell;
+}
+
+// Bytes per second and time left, from the units completed since the previous
+// observation of this progress object.
+- (NSString *)speedAndETATextForProgress:(NSProgress *)progress {
+    if (progress.finished || progress.totalUnitCount <= 0) return @"";
+    double now = [NSDate.date timeIntervalSince1970];
+    long long units = progress.completedUnitCount;
+    NSDictionary *state = objc_getAssociatedObject(progress, @"ideasSpeed");
+    NSString *text = state[@"text"];
+    if (!state) {
+        objc_setAssociatedObject(progress, @"ideasSpeed",
+            @{@"t": @(now), @"u": @(units), @"text": @""}, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return @"";
+    }
+    double dt = now - [state[@"t"] doubleValue];
+    if (dt < 0.5) return text ?: @"";
+    double bytesPerSecond = (units - [state[@"u"] longLongValue]) / dt;
+    if (bytesPerSecond <= 0) return text ?: @"";
+    NSString *speed = [NSByteCountFormatter stringFromByteCount:(long long)bytesPerSecond
+                                                     countStyle:NSByteCountFormatterCountStyleFile];
+    double remaining = (progress.totalUnitCount - units) / bytesPerSecond;
+    if (remaining > 0 && remaining < 86400) {
+        int seconds = (int)remaining;
+        text = [NSString stringWithFormat:@"%@/s · %d:%02d", speed, seconds / 60, seconds % 60];
+    } else {
+        text = [NSString stringWithFormat:@"%@/s", speed];
+    }
+    objc_setAssociatedObject(progress, @"ideasSpeed",
+        @{@"t": @(now), @"u": @(units), @"text": text ?: @""}, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return text ?: @"";
 }
 
 @end
