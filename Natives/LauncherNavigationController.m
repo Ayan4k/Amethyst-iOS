@@ -40,6 +40,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 @property(nonatomic) UIBarButtonItem* buttonInstallItem;
 @property(nonatomic) NSLayoutConstraint* profileSelectorWidthConstraint;
 @property(nonatomic) UIVisualEffectView* playGlassView;
+@property(nonatomic) UIVisualEffectView* selectorGlassView;
 @property(nonatomic) int profileSelectedAt;
 
 @end
@@ -57,6 +58,37 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     return MAX(MIN(preferred, available), 160);
 }
 
+// Liquid Glass stretch on touch, like the system bar button items at
+// the top: the capsule and its control scale up together with a spring
+// while touched and settle back on release. The glass effects are also
+// marked interactive, but the controls sit above the capsules and take
+// the touches, so the effect alone never sees them.
+- (void)setGlassCapsule:(UIView *)capsule control:(UIView *)control stretched:(BOOL)stretched {
+    CGAffineTransform transform = stretched ? CGAffineTransformMakeScale(1.05, 1.12) : CGAffineTransformIdentity;
+    [UIView animateWithDuration:0.35 delay:0 usingSpringWithDamping:0.55 initialSpringVelocity:0.8
+                        options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{
+        capsule.transform = transform;
+        control.transform = transform;
+    } completion:nil];
+}
+
+- (void)playGlassTouchDown {
+    [self setGlassCapsule:self.playGlassView control:self.buttonInstall stretched:YES];
+}
+
+- (void)playGlassTouchUp {
+    [self setGlassCapsule:self.playGlassView control:self.buttonInstall stretched:NO];
+}
+
+- (void)selectorGlassTouchDown {
+    [self setGlassCapsule:self.selectorGlassView control:self.versionTextField stretched:YES];
+}
+
+- (void)selectorGlassTouchUp {
+    [self setGlassCapsule:self.selectorGlassView control:self.versionTextField stretched:NO];
+}
+
 - (void)viewDidLoad
 {
     [super viewDidLoad];
@@ -68,6 +100,15 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     BOOL hasLiquidGlass = _UISolariumEnabled && _UISolariumEnabled();
     
     if(hasLiquidGlass) {
+        // No blur/material strip behind the bottom bar: the two glass
+        // capsules float over the content like the top bar items do.
+        UIToolbarAppearance *toolbarAppearance = [[UIToolbarAppearance alloc] init];
+        [toolbarAppearance configureWithTransparentBackground];
+        toolbarAppearance.shadowColor = UIColor.clearColor;
+        targetToolbar.standardAppearance = toolbarAppearance;
+        targetToolbar.scrollEdgeAppearance = toolbarAppearance;
+        targetToolbar.compactAppearance = toolbarAppearance;
+        targetToolbar.backgroundColor = UIColor.clearColor;
         self.versionTextField = [[PickTextField alloc] initWithFrame:CGRectMake(0, 0, [self profileSelectorWidth], 36)];
         self.progressViewMain = [[UIProgressView alloc] initWithFrame:CGRectMake(20, -5, self.versionTextField.frame.size.width-40, 0)];
     } else {
@@ -134,17 +175,17 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         // this colour on its glass view at alpha 0.5). Via runtime
         // lookup so older SDKs still compile this file; if the class
         // is unavailable the controls simply sit on clear backgrounds.
-        UIVisualEffectView *selectorGlassView = nil;
         Class glassEffectClass = NSClassFromString(@"UIGlassEffect");
         if (glassEffectClass) {
             id selectorEffect = [glassEffectClass effectWithStyle:0];
-            selectorGlassView = [[UIVisualEffectView alloc] initWithEffect:selectorEffect];
+            [selectorEffect setValue:@YES forKey:@"interactive"];
+            self.selectorGlassView = [[UIVisualEffectView alloc] initWithEffect:selectorEffect];
             id playEffect = [glassEffectClass effectWithStyle:0];
             [playEffect setValue:[UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:0.5]
                           forKey:@"tintColor"];
             [playEffect setValue:@YES forKey:@"interactive"];
             self.playGlassView = [[UIVisualEffectView alloc] initWithEffect:playEffect];
-            for (UIVisualEffectView *capsule in @[selectorGlassView, self.playGlassView]) {
+            for (UIVisualEffectView *capsule in @[self.selectorGlassView, self.playGlassView]) {
                 capsule.layer.cornerRadius = 22;
                 capsule.clipsToBounds = YES;
                 capsule.userInteractionEnabled = NO;
@@ -170,12 +211,12 @@ static void *ProgressObserverContext = &ProgressObserverContext;
             [self.progressViewMain.trailingAnchor constraintEqualToAnchor:self.versionTextField.trailingAnchor constant:-20],
             [self.progressViewMain.centerYAnchor constraintEqualToAnchor:textFieldContainer.centerYAnchor],
         ]];
-        if (selectorGlassView) {
+        if (self.selectorGlassView) {
             [NSLayoutConstraint activateConstraints:@[
-                [selectorGlassView.leadingAnchor constraintEqualToAnchor:self.versionTextField.leadingAnchor],
-                [selectorGlassView.trailingAnchor constraintEqualToAnchor:self.versionTextField.trailingAnchor],
-                [selectorGlassView.topAnchor constraintEqualToAnchor:self.versionTextField.topAnchor],
-                [selectorGlassView.bottomAnchor constraintEqualToAnchor:self.versionTextField.bottomAnchor],
+                [self.selectorGlassView.leadingAnchor constraintEqualToAnchor:self.versionTextField.leadingAnchor],
+                [self.selectorGlassView.trailingAnchor constraintEqualToAnchor:self.versionTextField.trailingAnchor],
+                [self.selectorGlassView.topAnchor constraintEqualToAnchor:self.versionTextField.topAnchor],
+                [self.selectorGlassView.bottomAnchor constraintEqualToAnchor:self.versionTextField.bottomAnchor],
                 [self.playGlassView.leadingAnchor constraintEqualToAnchor:self.buttonInstall.leadingAnchor],
                 [self.playGlassView.trailingAnchor constraintEqualToAnchor:self.buttonInstall.trailingAnchor],
                 [self.playGlassView.topAnchor constraintEqualToAnchor:self.buttonInstall.topAnchor],
@@ -190,6 +231,13 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         if ([playBarItem respondsToSelector:NSSelectorFromString(@"setHidesSharedBackground:")]) {
             [playBarItem setValue:@YES forKey:@"hidesSharedBackground"];
         }
+        // Stretch both capsules on touch like the top bar items.
+        [self.buttonInstall addTarget:self action:@selector(playGlassTouchDown) forControlEvents:UIControlEventTouchDown];
+        [self.buttonInstall addTarget:self action:@selector(playGlassTouchUp)
+                     forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+        [self.versionTextField addTarget:self action:@selector(selectorGlassTouchDown) forControlEvents:UIControlEventTouchDown];
+        [self.versionTextField addTarget:self action:@selector(selectorGlassTouchUp)
+                        forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel | UIControlEventEditingDidEnd];
         self.globalToolbarItems = @[playBarItem];
     } else {
         self.buttonInstall = [UIButton buttonWithType:UIButtonTypeSystem];

@@ -57,9 +57,19 @@ game copy failed. Skipping that premain call leaves the game copy
 as the first and only loader of libmetallum, which it finds through
 java.library.path; configureBundledSpvcLibrary then returns early
 (no embedded libspvc) and LWJGL uses the Frameworks path the
-launcher passes in org.lwjgl.spvc.libname. The patch rewrites the
-ldc_w that starts the reflective call into a goto to the Spvc
-loadable check that follows it, so the rest of premain is untouched.
+launcher passes in org.lwjgl.spvc.libname.
+
+The skip must not introduce a branch: the Spvc check is reached by
+fall-through in the original and carries no stack-map frame, so
+rewriting the ldc_w that starts the reflective call into a goto to
+it (build #40) dies at agent load with "VerifyError: Expecting a
+stackmap frame at branch target 248". Instead the whole reflective
+call is NOPed out in place, keeping its astore_2 fed by an
+aconst_null so local 2 stays assigned (null is assignable to the
+Class type the following exception handler's frame declares, and
+nothing after the call reads local 2). No branch, no frame change,
+and the rest of premain is untouched. A cached jar already carrying
+the goto patch is converted the same way.
 """
 
 import struct
@@ -196,12 +206,14 @@ def patch_premain(data: bytes) -> bytes:
 
     In premain the call starts with ldc_w of the bridge class name,
     immediately followed by invokestatic Class.forName (which is what
-    initialises the agent's copy). Replace that ldc_w (3 bytes) with
-    a goto (3 bytes) to the ldc_w of the Spvc class name that starts
-    the loadable check right after the call. Both points have an
-    empty operand stack and the target already carries a stack-map
-    frame, so verification is unaffected. Idempotent: an already
-    patched class has the goto in place of the ldc_w.
+    initialises the agent's copy) and astore_2, and ends right before
+    the ldc_w of the Spvc class name that starts the loadable check.
+    NOP the whole call out in place -- no new branch, because the
+    Spvc check is a fall-through target with no stack-map frame and
+    a goto to it fails verification (build #40) -- but keep the
+    astore_2, fed by an aconst_null, so local 2 stays assigned for
+    the exception-handler frame that follows. Idempotent, and a
+    cached jar carrying the old goto patch is converted too.
     """
     entries, i = _constant_pool(data)
     bridge_idx = _string_constant_index(entries, BRIDGE_NAME)
@@ -256,22 +268,51 @@ def patch_premain(data: bytes) -> bytes:
             "patch-metallum-agent: Spvc loadable check not found in premain"
         )
     if start < 0:
-        # Already patched if a goto to the Spvc check sits where the
-        # bridge ldc_w was, i.e. some goto before it lands exactly there.
+        # No bridge ldc_w: either already NOP-patched, or a cached jar
+        # carrying the old goto patch (build #40), which must be
+        # converted because its branch target has no stack-map frame.
         for pc in range(target):
-            if code[pc] == 0xA7 and pc + struct.unpack(
-                ">h", code[pc + 1 : pc + 3]
-            )[0] == target:
-                return data
-        raise SystemExit(
-            "patch-metallum-agent: premain bridge call not found; "
-            "upstream agent changed, refusing to ship it unpatched"
-        )
+            if (
+                code[pc] == 0x01  # aconst_null
+                and pc + 6 < target
+                and code[pc + 6] == 0x4D  # astore_2
+                and all(
+                    code[q] == 0x00
+                    for q in range(pc + 1, target)
+                    if q != pc + 6
+                )
+            ):
+                return data  # already NOP-patched
+            if (
+                code[pc] == 0xA7  # goto
+                and pc + 3 <= target
+                and pc + struct.unpack(">h", code[pc + 1 : pc + 3])[0] == target
+            ):
+                start = pc
+                break
+        if start < 0:
+            raise SystemExit(
+                "patch-metallum-agent: premain bridge call not found; "
+                "upstream agent changed, refusing to ship it unpatched"
+            )
     if start > target:
         raise SystemExit("patch-metallum-agent: premain bridge call after Spvc check")
+    # The call is ldc_w / invokestatic Class.forName / astore_2 / ...;
+    # refuse to NOP anything that does not have that shape.
+    if (
+        start + 6 >= target
+        or code[start + 6] != 0x4D  # astore_2
+        or (code[start] == 0x13 and code[start + 3] != 0xB8)  # invokestatic
+    ):
+        raise SystemExit(
+            "patch-metallum-agent: premain bridge call shape changed; "
+            "upstream agent changed, refusing to ship it unpatched"
+        )
     out = bytearray(data)
-    out[code_start + start] = 0xA7  # goto
-    struct.pack_into(">h", out, code_start + start + 1, target - start)
+    for pc in range(start, target):
+        out[code_start + pc] = 0x00  # nop
+    out[code_start + start] = 0x01  # aconst_null
+    out[code_start + start + 6] = 0x4D  # astore_2, kept
     return bytes(out)
 
 
