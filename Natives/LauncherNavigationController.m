@@ -101,6 +101,10 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         // single container sized to the bar, our own constraints decide:
         // Play keeps a fixed 84pt at the trailing edge and the selector
         // takes whatever is left, so Play can never be squeezed out.
+        // Visually they stay two separate capsules with a gap (the
+        // separated look): the toolbar's shared glass background is
+        // hidden for this item and each control draws its own capsule,
+        // instead of one long capsule with Play stuck inside it.
         textFieldContainer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.frame.size.width - 24, 44)];
         textFieldContainer.translatesAutoresizingMaskIntoConstraints = NO;
         self.profileSelectorWidthConstraint = [textFieldContainer.widthAnchor
@@ -116,10 +120,17 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         self.buttonInstall.titleLabel.font = [UIFont boldSystemFontOfSize:17];
         self.buttonInstall.backgroundColor = [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:1.0];
         self.buttonInstall.layer.cornerRadius = 22;
+        self.buttonInstall.clipsToBounds = YES;
         self.buttonInstall.tintColor = UIColor.whiteColor;
         self.buttonInstall.enabled = YES;
         [self.buttonInstall addTarget:self action:@selector(performInstallOrCancelDownload:) forControlEvents:UIControlEventPrimaryActionTriggered];
         self.buttonInstall.translatesAutoresizingMaskIntoConstraints = NO;
+        // The selector gets its own capsule background so it reads as a
+        // separate control from Play, not one joined bar.
+        self.versionTextField.backgroundColor = UIColor.tertiarySystemFillColor;
+        self.versionTextField.layer.cornerRadius = 22;
+        self.versionTextField.clipsToBounds = YES;
+        textFieldContainer.backgroundColor = UIColor.clearColor;
         [textFieldContainer addSubview:self.buttonInstall];
         [textFieldContainer addSubview:self.versionTextField];
         [textFieldContainer addSubview:self.progressViewMain];
@@ -131,16 +142,22 @@ static void *ProgressObserverContext = &ProgressObserverContext;
             [self.buttonInstall.bottomAnchor constraintEqualToAnchor:textFieldContainer.bottomAnchor],
             [self.buttonInstall.widthAnchor constraintEqualToConstant:84],
             [self.versionTextField.leadingAnchor constraintEqualToAnchor:textFieldContainer.leadingAnchor],
-            [self.versionTextField.trailingAnchor constraintEqualToAnchor:self.buttonInstall.leadingAnchor constant:-8],
+            [self.versionTextField.trailingAnchor constraintEqualToAnchor:self.buttonInstall.leadingAnchor constant:-12],
             [self.versionTextField.topAnchor constraintEqualToAnchor:textFieldContainer.topAnchor],
             [self.versionTextField.bottomAnchor constraintEqualToAnchor:textFieldContainer.bottomAnchor],
             [self.progressViewMain.leadingAnchor constraintEqualToAnchor:self.versionTextField.leadingAnchor constant:20],
             [self.progressViewMain.trailingAnchor constraintEqualToAnchor:self.versionTextField.trailingAnchor constant:-20],
             [self.progressViewMain.centerYAnchor constraintEqualToAnchor:textFieldContainer.centerYAnchor],
         ]];
-        self.globalToolbarItems = @[
-            [[UIBarButtonItem alloc] initWithCustomView:textFieldContainer],
-        ];
+        UIBarButtonItem *playBarItem = [[UIBarButtonItem alloc] initWithCustomView:textFieldContainer];
+        // iOS 26+: without this the toolbar wraps the whole container in
+        // one shared glass capsule, joining selector and Play into a
+        // single bar. Hiding it lets the two capsules above stand apart.
+        // Via KVC so older SDKs still compile this file.
+        if ([playBarItem respondsToSelector:NSSelectorFromString(@"setHidesSharedBackground:")]) {
+            [playBarItem setValue:@YES forKey:@"hidesSharedBackground"];
+        }
+        self.globalToolbarItems = @[playBarItem];
     } else {
         self.buttonInstall = [UIButton buttonWithType:UIButtonTypeSystem];
         setButtonPointerInteraction(self.buttonInstall);

@@ -402,6 +402,26 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
                 setenv("AMETHYST_METAL", "1", 1);
                 setenv("METALLUM_NATIVE_PATH",
                        [bundle stringByAppendingPathComponent:@"Frameworks"].UTF8String, 1);
+                // Load the Frameworks copies here, before the JVM starts,
+                // and say so in the log. The agent otherwise extracts its
+                // jar copies into tmp/$POJAV_HOME and System.load()s them
+                // from there, which iOS refuses (code signature invalid)
+                // when the dyld bypass cannot run -- that surfaced as
+                // "SPIRV-Cross setup failed" on 26.4 and a tmp
+                // libmetallum.dylib signature error on 26.2. If these
+                // dlopens fail, the log now names the Frameworks copy and
+                // the real dyld error instead of the tmp fallback.
+                for (NSString *lib in @[@"libspvc.dylib", @"libmetallum.dylib", @"libmetallum_iris.dylib"]) {
+                    NSString *path = [[bundle stringByAppendingPathComponent:@"Frameworks"]
+                        stringByAppendingPathComponent:lib];
+                    dlerror();
+                    void *handle = dlopen(path.UTF8String, RTLD_NOW | RTLD_GLOBAL);
+                    if (handle) {
+                        NSLog(@"[Metallum] dlopen Frameworks/%@ ok", lib);
+                    } else {
+                        NSLog(@"[Metallum] dlopen Frameworks/%@ FAILED: %s", lib, dlerror());
+                    }
+                }
                 NSLog(@"[Metallum] active for 26.x (JIT required); PreferredGraphicsApi injection via agent/mod");
             }
         }
@@ -804,6 +824,18 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
                 NSLog(@"[Metallum] iris bridge=%@ (Iris mod %@)",
                       irisInstalled ? @"on" : @"off",
                       irisInstalled ? @"installed" : @"not installed");
+                // Point LWJGL's SPIRV-Cross loader at the Frameworks copy.
+                // The agent's configureBundledSpvcLibrary would otherwise
+                // extract libspvc into $POJAV_HOME and set this property
+                // to that path, and iOS refuses to dlopen it from there
+                // (SPIRV-Cross setup failed). The embedded copy is also
+                // stripped from the agent jar at build time, so this
+                // property is what decides.
+                NSString *spvcPath = [[NSBundle.mainBundle.bundlePath
+                    stringByAppendingPathComponent:@"Frameworks"]
+                    stringByAppendingPathComponent:@"libspvc.dylib"];
+                margv[++margc] = [NSString stringWithFormat:@"-Dorg.lwjgl.spvc.libname=%@", spvcPath].UTF8String;
+                NSLog(@"[Metallum] org.lwjgl.spvc.libname=%@", spvcPath);
                 margv[++margc] = [NSString stringWithFormat:@"-javaagent:%@", agent].UTF8String;
                 NSLog(@"[Metallum] javaagent added: %@", agent);
             }

@@ -23,6 +23,23 @@ MetallumAgent$20.class and is idempotent, so cached jars can be
 patched again safely. It fails loudly if the expected constant is
 not found, so an upstream agent update cannot silently reintroduce
 the crash.
+
+It also strips the agent jar's embedded iOS natives
+(natives/ios/libspvc.dylib, natives/ios/libmetallum.dylib and the
+ir1 pair). MetalNativeBridge extracts those into $POJAV_HOME/tmp
+and System.load()s them from there, which iOS refuses with
+"code signature invalid" whenever the dyld library-validation
+bypass cannot run (TXM devices, LiveContainer) -- that is the
+SPIRV-Cross setup failure on 26.4 and the tmp/libmetallum.dylib
+signature error on 26.2. The supported copies already ship in
+<Amethyst.app>/Frameworks (re-signed at packaging time) and are
+found through java.library.path / org.lwjgl.spvc.libname, so the
+embedded extraction copies only mask the real load error. With
+them gone, configureBundledSpvcLibrary returns early and LWJGL
+loads Frameworks/libspvc.dylib; if the Frameworks metallum load
+ever fails, the agent now reports that instead of a tmp signature
+error. The ios12111 natives are left alone: this launcher only
+enables Metal on 26.x.
 """
 
 import struct
@@ -30,6 +47,12 @@ import sys
 import zipfile
 
 TARGET_CLASS = "com/metallum/agent/MetallumAgent$20.class"
+EMBEDDED_IOS_NATIVES = {
+    "natives/ios/libspvc.dylib",
+    "natives/ios/libmetallum.dylib",
+    "natives/ir1/libspvc.dylib",
+    "natives/ir1/libmetallum.dylib",
+}
 OLD = b"26.1"
 NEW = b"26."
 
@@ -108,7 +131,11 @@ def main() -> None:
         raise SystemExit(f"patch-metallum-agent: {TARGET_CLASS} missing from jar")
     tmp_path = jar_path + ".patched"
     with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as zout:
+        stripped = 0
         for info, data in entries:
+            if info.filename in EMBEDDED_IOS_NATIVES:
+                stripped += 1
+                continue
             if info.filename == TARGET_CLASS:
                 data = patch_class(data)
             # Preserve the original entry metadata (name, date, attrs).
@@ -121,7 +148,11 @@ def main() -> None:
     import os
 
     os.replace(tmp_path, jar_path)
-    print("[Amethyst] metallum agent patched for 26.2 (RenderSystem rewrite skipped on 26.x)")
+    print(
+        "[Amethyst] metallum agent patched for 26.2 (RenderSystem rewrite "
+        f"skipped on 26.x, {stripped} embedded iOS natives stripped so "
+        "Frameworks copies load instead of tmp extraction)"
+    )
 
 
 if __name__ == "__main__":

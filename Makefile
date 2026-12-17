@@ -596,6 +596,15 @@ endif
 	mkdir -p $(WORKINGDIR)/AngelAuraAmethyst.app/mods_preload || exit 1
 	cp $(WORKINGDIR)/metallum/MetalUniversal-1.0.4.jar $(WORKINGDIR)/AngelAuraAmethyst.app/mods_preload/ || exit 1
 	cp $(WORKINGDIR)/metallum/libmetallum.dylib $(WORKINGDIR)/metallum/libmetallum_iris.dylib $(WORKINGDIR)/metallum/libspvc.dylib $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1
+	# The metallum dylibs arrive adhoc-signed by upstream, and that signature
+	# is rejected on device (dlopen: code signature invalid, MetalNativeBridge
+	# falls back to extracting its jar copy into tmp, which iOS also refuses).
+	# Give them the same treatment as the LWJGL natives above: @rpath install
+	# name, then a fresh ldid adhoc signature, before the bundle is signed.
+	for f in libmetallum.dylib libmetallum_iris.dylib libspvc.dylib; do \
+		install_name_tool -id "@rpath/$$f" $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/$$f || exit 1; \
+		ldid -S $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/$$f || exit 1; \
+	done
 	for sub in $(LWJGL_SUBS); do mkdir -p $(WORKINGDIR)/AngelAuraAmethyst.app/libs/$$sub || exit 1; done
 	$(call METHOD_LWJGL_JARS,cp,$(WORKINGDIR)/AngelAuraAmethyst.app)
 	cp -R $(SOURCEDIR)/JavaApp/libs/caciocavallo/* $(WORKINGDIR)/AngelAuraAmethyst.app/libs_caciocavallo || exit 1
