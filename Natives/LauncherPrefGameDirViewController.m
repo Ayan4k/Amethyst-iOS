@@ -36,10 +36,25 @@
             [self.array addObject:file];
         }
     }
+    [self sortInstances];
 }
 
-- (void)changeSelectionTo:(NSString *)name {
-    if (getenv("DEMO_LOCK")) return;
+// Ideas/100 #30: pinned instances first, then by name, with "default" always
+// on top. The pin lives in the instance sidecar so it travels with a copy.
+- (void)sortInstances {
+    NSMutableArray<NSString *> *rest = [self.array mutableCopy];
+    [rest removeObject:@"default"];
+    [rest sortUsingComparator:^NSComparisonResult(NSString *left, NSString *right) {
+        BOOL pinLeft = [AMIdeasInstanceMeta(AMIdeasInstanceDir(left))[@"pinned"] boolValue];
+        BOOL pinRight = [AMIdeasInstanceMeta(AMIdeasInstanceDir(right))[@"pinned"] boolValue];
+        if (pinLeft != pinRight) return pinLeft ? NSOrderedAscending : NSOrderedDescending;
+        return [left localizedCaseInsensitiveCompare:right];
+    }];
+    [self.array setArray:@[@"default"]];
+    [self.array addObjectsFromArray:rest];
+}
+
+- (void)changeSelectionTo:(NSString *)name {    if (getenv("DEMO_LOCK")) return;
 
     setPrefObject(@"general.game_directory", name);
     NSString *multidirPath = [NSString stringWithFormat:@"%s/instances/%@", getenv("AME_HOME"), name];
@@ -169,6 +184,19 @@ viewForFooterInSection:(NSInteger)section
         // You can't delete or rename the default instance, though there will be a reset action (TODO)
         menuItems = @[open];
     } else {
+        UIAction *pin = [UIAction
+            actionWithTitle:localize(@"ideas.instance.pin", nil)
+            image:[UIImage systemImageNamed:@"pin"]
+            identifier:nil
+            handler:^(UIAction *action) {
+                NSString *dir = AMIdeasInstanceDir(self.array[indexPath.row]);
+                BOOL pinned = [AMIdeasInstanceMeta(dir)[@"pinned"] boolValue];
+                AMIdeasSetInstanceMeta(dir, @"pinned", pinned ? nil : @YES);
+                [self sortInstances];
+                [self.tableView reloadData];
+            }
+        ];
+
         UIAction *rename = [UIAction
             actionWithTitle:localize(@"Rename", nil)
             image:[UIImage systemImageNamed:@"pencil"]
@@ -208,7 +236,7 @@ viewForFooterInSection:(NSInteger)section
                     [self editNoteForInstanceAtIndex:indexPath.row];
                 }],
             ]];
-        menuItems = @[open, copyMenu, rename, delete];
+        menuItems = @[open, copyMenu, rename, pin, delete];
     }
 
     return [UIContextMenuConfiguration
@@ -240,28 +268,57 @@ viewForFooterInSection:(NSInteger)section
 - (void)actionDeleteAtIndexPath:(NSIndexPath *)indexPath
 {
     UITableViewCell *view = [self.tableView cellForRowAtIndexPath:indexPath];
+    NSString *name = self.array[indexPath.row];
+    NSString *directory = AMIdeasInstanceDir(name);
     NSString *title = localize(@"preference.title.confirm", nil);
-    NSString *message = [NSString stringWithFormat:localize(@"preference.title.confirm.delete_game_directory", nil), self.array[indexPath.row]];
+    NSString *message = [NSString stringWithFormat:localize(@"preference.title.confirm.delete_game_directory", nil), name];
     UIAlertController *confirmAlert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleActionSheet];
     confirmAlert.popoverPresentationController.sourceView = view;
     confirmAlert.popoverPresentationController.sourceRect = view.bounds;
-    UIAlertAction *ok = [UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
-        NSString *directory = [NSString stringWithFormat:@"%s/instances/%@", getenv("AME_HOME"), self.array[indexPath.row]];
-        NSError *error;
-        if([NSFileManager.defaultManager removeItemAtPath:directory error:&error]) {
-            if ([getPrefObject(@"general.game_directory") isEqualToString:self.array[indexPath.row]]) {
-                [self changeSelectionTo:self.array[0]];
-                [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]].accessoryType = UITableViewCellAccessoryCheckmark;
+
+    // Ideas/100 #28: the whole instance, or everything except the worlds, or
+    // everything except the mods. Deleting 40 GB of mods to keep a world is
+    // the case this exists for.
+    void (^performDelete)(BOOL keepWorlds, BOOL keepMods) = ^(BOOL keepWorlds, BOOL keepMods) {
+        NSFileManager *fm = NSFileManager.defaultManager;
+        NSMutableArray<NSString *> *rescued = [NSMutableArray new];
+        NSString *rescueRoot = [AMIdeasHome() stringByAppendingPathComponent:@"kept_from_instances"];
+        if (keepWorlds || keepMods) {
+            NSString *stamp = [NSString stringWithFormat:@"%@-%@", name,
+                [[NSDateFormatter new] stringFromDate:NSDate.date]];
+            NSString *dest = [rescueRoot stringByAppendingPathComponent:stamp];
+            AMIdeasEnsureDirectory(dest);
+            for (NSString *sub in @[keepWorlds ? @"saves" : @"", keepMods ? @"mods" : @""]) {
+                if (sub.length == 0) continue;
+                NSString *from = [directory stringByAppendingPathComponent:sub];
+                if (![fm fileExistsAtPath:from]) continue;
+                NSString *to = [dest stringByAppendingPathComponent:sub];
+                if ([fm moveItemAtPath:from toPath:to error:nil]) [rescued addObject:sub];
             }
-            [self.array removeObjectAtIndex:indexPath.row];
-            [self.tableView deleteRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationAutomatic];
-        } else {
-            showDialog(localize(@"Error", nil), error.localizedDescription);
         }
-    }];
-    UIAlertAction *cancel = [UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:nil];
-    [confirmAlert addAction:cancel];
-    [confirmAlert addAction:ok];
+        NSError *error = nil;
+        if (![fm removeItemAtPath:directory error:&error]) {
+            showDialog(localize(@"Error", nil), error.localizedDescription);
+            return;
+        }
+        if ([getPrefObject(@"general.game_directory") isEqualToString:name]) {
+            [self changeSelectionTo:self.array[0]];
+        }
+        [self.array removeObjectAtIndex:indexPath.row];
+        [self.tableView reloadData];
+        NSString *toast = rescued.count
+            ? [NSString stringWithFormat:localize(@"ideas.instance.deleted_kept", nil), [rescued componentsJoinedByString:@", "]]
+            : [NSString stringWithFormat:localize(@"ideas.instance.deleted", nil), name];
+        AMIdeasShowToast(toast, nil, nil);
+    };
+
+    [confirmAlert addAction:[UIAlertAction actionWithTitle:localize(@"ideas.instance.delete.all", nil)
+        style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) { performDelete(NO, NO); }]];
+    [confirmAlert addAction:[UIAlertAction actionWithTitle:localize(@"ideas.instance.delete.keep_worlds", nil)
+        style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) { performDelete(YES, NO); }]];
+    [confirmAlert addAction:[UIAlertAction actionWithTitle:localize(@"ideas.instance.delete.keep_mods", nil)
+        style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) { performDelete(NO, YES); }]];
+    [confirmAlert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:confirmAlert animated:YES completion:nil];
 }
 

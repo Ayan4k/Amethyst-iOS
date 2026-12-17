@@ -912,3 +912,9 @@
 "ideas.profile.duplicate" = "Duplicate profile";
 "ideas.profile.duplicated" = "Created \"%@\"";
 "ideas.profile.deleted" = "Deleted \"%@\"";
+"ideas.instance.pin" = "Pin to the top";
+"ideas.instance.deleted" = "Deleted \"%@\"";
+"ideas.instance.deleted_kept" = "Deleted, kept %@ in Documents/kept_from_instances";
+"ideas.instance.delete.all" = "Delete everything";
+"ideas.instance.delete.keep_worlds" = "Delete, keep the worlds";
+"ideas.instance.delete.keep_mods" = "Delete, keep the mods";

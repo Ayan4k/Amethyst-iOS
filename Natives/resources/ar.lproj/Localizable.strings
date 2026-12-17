@@ -898,3 +898,9 @@
 "ideas.profile.duplicate" = "اعمل نسخة من البروفايل";
 "ideas.profile.duplicated" = "اتعمل \"%@\"";
 "ideas.profile.deleted" = "اتشال \"%@\"";
+"ideas.instance.pin" = "ثبته في الأعلى";
+"ideas.instance.deleted" = "اتشال \"%@\"";
+"ideas.instance.deleted_kept" = "اتشال، و%@ اتحفظ في Documents/kept_from_instances";
+"ideas.instance.delete.all" = "احذف كل حاجة";
+"ideas.instance.delete.keep_worlds" = "احذف واسيب العوالم";
+"ideas.instance.delete.keep_mods" = "احذف واسيب المودات";
