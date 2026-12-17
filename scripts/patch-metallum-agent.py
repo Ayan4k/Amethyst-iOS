@@ -4053,17 +4053,24 @@ def patch_render_pass_hot_path(data: bytes) -> bytes:
     on every call even though _silence_prints removed the prints --
     the concat string is still built before the pops. bindDrawState
     bumps an AtomicLong (a CAS) on every draw. None of it feeds
-    rendering. Skip the setPipeline prologue and the null-pipeline
-    log block with a goto over NOPs (same length, stack stays empty
-    at every stack-map frame in the skipped range), and NOP the
-    AtomicLong increment in place.
+    rendering. NOP the setPipeline prologue and the null-pipeline
+    log block out in place (same length, no new branch, stack stays
+    empty at every stack-map frame in the skipped range -- a goto
+    over NOPs leaves dead code after an unconditional branch with
+    no stack-map frame and fails verification at class load, build
+    #56, the same trap as build #40), and NOP the AtomicLong
+    increment in place. A jar already carrying the goto version is
+    converted too.
     """
     entries, _ = _constant_pool(data)
     _, code_start, code_len = _method_code(data, entries, "setPipeline")
     code = data[code_start : code_start + code_len]
     out = bytearray(data)
-    if code[0] == 0xA7:  # goto: already patched
+    if code[:54] == b"\x00" * 54:  # already NOP-patched
         pass
+    elif code[:54] == b"\xa7\x00\x36" + b"\x00" * 51:
+        # goto version from build #56: convert to plain NOPs
+        out[code_start : code_start + 54] = b"\x00" * 54
     elif (
         code[0] == 0x2B  # aload_1
         and code[1] == 0xB8  # invokestatic String.valueOf
@@ -4073,17 +4080,18 @@ def patch_render_pass_hot_path(data: bytes) -> bytes:
         and code[18] == 0xA1  # if_icmplt
         and code[54] == 0x2B  # aload_1 (instanceof check)
     ):
-        out[code_start : code_start + 54] = (
-            b"\xa7\x00\x36" + b"\x00" * 51  # goto 54, then NOPs
-        )
+        out[code_start : code_start + 54] = b"\x00" * 54
     else:
         raise SystemExit(
             "patch-metallum-agent: setPipeline prologue shape changed "
             f"{code[:20].hex()}"
         )
     code = bytes(out[code_start : code_start + code_len])
-    if code[76] == 0xA7:  # goto: already patched
+    if code[76:120] == b"\x00" * 44:  # already NOP-patched
         pass
+    elif code[76:120] == b"\xa7\x00\x2c" + b"\x00" * 41:
+        # goto version from build #56: convert to plain NOPs
+        out[code_start + 76 : code_start + 120] = b"\x00" * 44
     elif (
         code[72] == 0x2C  # aload_2
         and code[73] == 0xC7  # ifnonnull
@@ -4091,9 +4099,7 @@ def patch_render_pass_hot_path(data: bytes) -> bytes:
         and code[76] == 0xB2  # getstatic pipelineNullLogs
         and code[120] == 0x2A  # aload_0
     ):
-        out[code_start + 76 : code_start + 120] = (
-            b"\xa7\x00\x2c" + b"\x00" * 41  # goto 120, then NOPs
-        )
+        out[code_start + 76 : code_start + 120] = b"\x00" * 44
     else:
         raise SystemExit(
             "patch-metallum-agent: setPipeline null-log shape changed "
