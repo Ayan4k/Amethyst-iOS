@@ -1,7 +1,7 @@
 #import "AMDiagnostics.h"
 
 #import "AMIdeas.h"
-#import "BuiltinJIT.h"
+#import "jit/BuiltinJIT.h"
 #import "HostManagerBridge.h"
 #import "LauncherPreferences.h"
 #import "PLProfiles.h"

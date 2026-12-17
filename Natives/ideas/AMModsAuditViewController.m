@@ -335,7 +335,7 @@
         NSArray *keys = getRendererKeys(NO);
         NSArray *names = getRendererNames(NO);
         for (NSUInteger i = 0; i < keys.count && i < names.count; i++) {
-            if ([names[i].lowercaseString containsString:@"gl4es"]) {
+            if ([((NSString *)names[i]).lowercaseString containsString:@"gl4es"]) {
                 profile[@"renderer"] = keys[i];
                 [report appendFormat:@"%@: %@\n", localize(@"ideas.mods.preset.renderer", nil), names[i]];
                 break;
