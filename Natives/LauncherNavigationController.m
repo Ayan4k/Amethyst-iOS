@@ -48,6 +48,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 // Set when the crash-loop guard was answered with "play anyway", so the
 // second pass through launchMinecraft: does not ask again.
 @property(nonatomic) BOOL skipCrashGuard;
+@property(nonatomic) BOOL skipModGuard;
 
 @end
 
@@ -634,6 +635,45 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         return;
     }
     self.skipCrashGuard = NO;
+
+    // Ideas/100 #11: a mod that asks for a newer loader than the one installed
+    // stops the game before it starts. Say which mod and which version, and
+    // offer to disable it instead of letting the launch fail with a log line.
+    if (!self.skipModGuard && getPrefBool(@"ideas.mod_check_on_launch")) {
+        NSString *instanceDir = AMIdeasCurrentInstanceDir();
+        AMModsAuditResult *audit = [AMModsAudit auditInstance:instanceDir mcVersion:nil renderer:nil];
+        AMModIssue *blocking = nil;
+        for (AMModIssue *issue in audit.issues) {
+            if (issue.severity != AMModIssueSeverityBlocking) continue;
+            blocking = issue;
+            break;
+        }
+        if (blocking) {
+            NSString *modPath = blocking.paths.lastObject;
+            UIAlertController *alert = [UIAlertController
+                alertControllerWithTitle:blocking.title
+                message:blocking.detail
+                preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
+                style:UIAlertActionStyleCancel handler:nil]];
+            if (modPath.length) {
+                [alert addAction:[UIAlertAction actionWithTitle:localize(@"ideas.mods.disable_this", nil)
+                    style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                    AMIdeasSetModFileEnabled(modPath, NO, nil);
+                    self.skipModGuard = YES;
+                    [self launchMinecraft:sender];
+                }]];
+            }
+            [alert addAction:[UIAlertAction actionWithTitle:localize(@"ideas.mods.launch_anyway", nil)
+                style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                self.skipModGuard = YES;
+                [self launchMinecraft:sender];
+            }]];
+            [self presentViewController:alert animated:YES completion:nil];
+            return;
+        }
+    }
+    self.skipModGuard = NO;
 
     // Ideas/100 #7: low power mode and a hot device both cost frames, and the
     // user has no way to know why the game suddenly feels slower.

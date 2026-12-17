@@ -925,3 +925,4 @@
 "ideas.log.filter.warnings" = "Warnings";
 "ideas.log.search" = "Search the log";
 "ideas.log.empty" = "Nothing matches this filter";
+"ideas.mods.launch_anyway" = "Launch anyway";
