@@ -764,6 +764,26 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
                 // without add-opens the agent cannot define its classes and
                 // the game silently stays on OpenGL
                 margv[++margc] = "--add-opens=java.base/java.lang=ALL-UNNAMED";
+                // The agent picks its class set from metallum.mc.version.
+                // Without it, it cannot see renderpearl on the game
+                // classloader, falls back to the 26.2 set, its Metal
+                // classes fail to define (NoClassDefFoundError
+                // GpuSurfaceBackend etc.) and the game boots on Vulkan.
+                NSString *mcVersion = nil;
+                for (NSString *candidate in @[targetInfo[@"inheritsFrom"] ?: @"", targetInfo[@"id"] ?: @""]) {
+                    NSRange r = [candidate rangeOfString:@"26\\.[0-9]+" options:NSRegularExpressionSearch];
+                    if (r.location != NSNotFound) {
+                        mcVersion = [candidate substringWithRange:r];
+                        break;
+                    }
+                }
+                if (mcVersion) {
+                    margv[++margc] = [NSString stringWithFormat:@"-Dmetallum.mc.version=%@", mcVersion].UTF8String;
+                    NSLog(@"[Metallum] metallum.mc.version=%@", mcVersion);
+                } else {
+                    NSLog(@"[Metallum] WARNING: could not derive 26.x version from id=%@ inheritsFrom=%@",
+                          targetInfo[@"id"], targetInfo[@"inheritsFrom"]);
+                }
                 margv[++margc] = [NSString stringWithFormat:@"-javaagent:%@", agent].UTF8String;
                 NSLog(@"[Metallum] javaagent added: %@", agent);
             }

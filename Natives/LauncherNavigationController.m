@@ -94,43 +94,52 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
     UIView *textFieldContainer = nil;
     if(hasLiquidGlass) {
-        textFieldContainer = [[UIView alloc] initWithFrame:self.versionTextField.frame];
-        // iOS 27.3's Liquid Glass toolbar stretches a custom-view item to
-        // fill the bar, pushing Play off-screen even though the frame was
-        // capped. Pin the selector to a fixed width with a required
-        // constraint so the toolbar cannot expand it over Play.
+        // One custom view holding BOTH the profile selector and Play.
+        // As separate toolbar items on iOS 27.3 the Liquid Glass toolbar
+        // stretched the selector item and pushed Play off-screen in
+        // portrait (it only showed in landscape, clipped). Inside a
+        // single container sized to the bar, our own constraints decide:
+        // Play keeps a fixed 84pt at the trailing edge and the selector
+        // takes whatever is left, so Play can never be squeezed out.
+        textFieldContainer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.frame.size.width - 24, 44)];
         textFieldContainer.translatesAutoresizingMaskIntoConstraints = NO;
-        self.profileSelectorWidthConstraint = [textFieldContainer.widthAnchor constraintEqualToConstant:[self profileSelectorWidth]];
+        self.profileSelectorWidthConstraint = [textFieldContainer.widthAnchor
+            constraintEqualToConstant:MAX(self.view.frame.size.width - 24, 240)];
         self.profileSelectorWidthConstraint.priority = UILayoutPriorityRequired;
         [NSLayoutConstraint activateConstraints:@[
             self.profileSelectorWidthConstraint,
-            [textFieldContainer.heightAnchor constraintEqualToConstant:36],
+            [textFieldContainer.heightAnchor constraintEqualToConstant:44],
         ]];
-        [textFieldContainer addSubview:self.progressViewMain];
-        self.buttonInstallItem = [[UIBarButtonItem alloc] initWithTitle:localize(@"Play", nil)
-                                                                  style:UIBarButtonItemStylePlain
-                                                                 target:self
-                                                                 action:@selector(performInstallOrCancelDownload:)];
-        self.buttonInstallItem.enabled = YES;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            self.buttonInstallItem.buttonGlassView.backgroundColor = [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:0.5];
-        });
+        self.buttonInstall = [UIButton buttonWithType:UIButtonTypeSystem];
+        setButtonPointerInteraction(self.buttonInstall);
+        [self.buttonInstall setTitle:localize(@"Play", nil) forState:UIControlStateNormal];
+        self.buttonInstall.titleLabel.font = [UIFont boldSystemFontOfSize:17];
+        self.buttonInstall.backgroundColor = [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:1.0];
+        self.buttonInstall.layer.cornerRadius = 22;
+        self.buttonInstall.tintColor = UIColor.whiteColor;
+        self.buttonInstall.enabled = YES;
+        [self.buttonInstall addTarget:self action:@selector(performInstallOrCancelDownload:) forControlEvents:UIControlEventPrimaryActionTriggered];
+        self.buttonInstall.translatesAutoresizingMaskIntoConstraints = NO;
+        [textFieldContainer addSubview:self.buttonInstall];
         [textFieldContainer addSubview:self.versionTextField];
+        [textFieldContainer addSubview:self.progressViewMain];
         self.versionTextField.translatesAutoresizingMaskIntoConstraints = NO;
+        self.progressViewMain.translatesAutoresizingMaskIntoConstraints = NO;
         [NSLayoutConstraint activateConstraints:@[
+            [self.buttonInstall.trailingAnchor constraintEqualToAnchor:textFieldContainer.trailingAnchor],
+            [self.buttonInstall.topAnchor constraintEqualToAnchor:textFieldContainer.topAnchor],
+            [self.buttonInstall.bottomAnchor constraintEqualToAnchor:textFieldContainer.bottomAnchor],
+            [self.buttonInstall.widthAnchor constraintEqualToConstant:84],
             [self.versionTextField.leadingAnchor constraintEqualToAnchor:textFieldContainer.leadingAnchor],
-            [self.versionTextField.trailingAnchor constraintEqualToAnchor:textFieldContainer.trailingAnchor],
+            [self.versionTextField.trailingAnchor constraintEqualToAnchor:self.buttonInstall.leadingAnchor constant:-8],
             [self.versionTextField.topAnchor constraintEqualToAnchor:textFieldContainer.topAnchor],
             [self.versionTextField.bottomAnchor constraintEqualToAnchor:textFieldContainer.bottomAnchor],
+            [self.progressViewMain.leadingAnchor constraintEqualToAnchor:self.versionTextField.leadingAnchor constant:20],
+            [self.progressViewMain.trailingAnchor constraintEqualToAnchor:self.versionTextField.trailingAnchor constant:-20],
+            [self.progressViewMain.centerYAnchor constraintEqualToAnchor:textFieldContainer.centerYAnchor],
         ]];
-        UIBarButtonItem *textFieldItem = [[UIBarButtonItem alloc] initWithCustomView:textFieldContainer];
-        // Flexible space anchors Play to the trailing edge so it stays
-        // visible instead of being squeezed out by the selector.
-        UIBarButtonItem *flexibleSpace = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
         self.globalToolbarItems = @[
-            textFieldItem,
-            flexibleSpace,
-            self.buttonInstallItem,
+            [[UIBarButtonItem alloc] initWithCustomView:textFieldContainer],
         ];
     } else {
         self.buttonInstall = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -159,6 +168,13 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     
     if(hasLiquidGlass) {
         [textFieldContainer addSubview:self.progressText];
+        self.progressText.translatesAutoresizingMaskIntoConstraints = NO;
+        [NSLayoutConstraint activateConstraints:@[
+            [self.progressText.leadingAnchor constraintEqualToAnchor:self.versionTextField.leadingAnchor],
+            [self.progressText.trailingAnchor constraintEqualToAnchor:self.versionTextField.trailingAnchor],
+            [self.progressText.topAnchor constraintEqualToAnchor:self.versionTextField.topAnchor],
+            [self.progressText.bottomAnchor constraintEqualToAnchor:self.versionTextField.bottomAnchor],
+        ]];
     } else {
         [targetToolbar addSubview:self.progressText];
     }
@@ -786,15 +802,15 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         if (!self.viewControllers.firstObject.toolbarItems) {
             self.viewControllers.firstObject.toolbarItems = self.globalToolbarItems;
         }
-        // Keep the selector at its capped width via the constraint (the
-        // toolbar ignores frame changes on custom-view items). Only touch
-        // it when the width actually changed to avoid a layout loop.
-        CGFloat selectorWidth = [self profileSelectorWidth];
+        // The bar container spans the view width (minus margins) in both
+        // orientations; Play's fixed width inside it stays visible.
+        // Only touch the constraint when it changed to avoid a layout loop.
+        CGFloat barWidth = MAX(self.view.frame.size.width - 24, 240);
         if (self.profileSelectorWidthConstraint &&
-            fabs(self.profileSelectorWidthConstraint.constant - selectorWidth) > 0.5) {
-            self.profileSelectorWidthConstraint.constant = selectorWidth;
-            NSLog(@"[PlayBar] selectorWidth=%.0f viewWidth=%.0f items=%lu",
-                  selectorWidth, self.view.frame.size.width,
+            fabs(self.profileSelectorWidthConstraint.constant - barWidth) > 0.5) {
+            self.profileSelectorWidthConstraint.constant = barWidth;
+            NSLog(@"[PlayBar] barWidth=%.0f viewWidth=%.0f items=%lu",
+                  barWidth, self.view.frame.size.width,
                   (unsigned long)self.globalToolbarItems.count);
         }
     }
