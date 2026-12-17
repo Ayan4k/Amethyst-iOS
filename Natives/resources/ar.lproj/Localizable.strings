@@ -890,3 +890,8 @@
 "ideas.setup.progress" = "الإعداد: %lu من %lu خلصوا";
 "ideas.setup.instance" = "أول إنستانس";
 "ideas.setup.instance.detail" = "اعمل إنستانس من Profiles ونزل نسخة اللعبة جواها.";
+"ideas.instance.copy" = "اعمل نسخة من الإنستانس";
+"ideas.instance.copied" = "اتعملت نسخة باسم \"%@\"";
+"ideas.instance.note" = "ملاحظة";
+"ideas.instance.note.detail" = "بتظهر تحت اسم الإنستانس، لحاجات زي \"بيشتغل على Zink بس\".";
+"ideas.instance.note.placeholder" = "مثلاً: Zink بس، 1.12.2 مع DH";

@@ -3,6 +3,7 @@
 #import "LauncherPrefGameDirViewController.h"
 #import "NSFileManager+NRFileManager.h"
 #import "PLProfiles.h"
+#import "ideas/AMIdeas.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
 
@@ -79,12 +80,17 @@
     cell.textLabel.text = view.text;
 
     // Calculate the instance size
+    NSString *note = [AMIdeasInstanceMeta(AMIdeasInstanceDir(self.array[indexPath.row]))[@"note"] isKindOfClass:NSString.class]
+        ? AMIdeasInstanceMeta(AMIdeasInstanceDir(self.array[indexPath.row]))[@"note"] : @"";
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         unsigned long long folderSize = 0;
         NSString *directory = [NSString stringWithFormat:@"%s/instances/%@", getenv("AME_HOME"), self.array[indexPath.row]];
         [NSFileManager.defaultManager nr_getAllocatedSize:&folderSize ofDirectoryAtURL:[NSURL fileURLWithPath:directory] error:nil];
+        NSString *sizeText = [NSByteCountFormatter stringFromByteCount:folderSize countStyle:NSByteCountFormatterCountStyleMemory];
         dispatch_async(dispatch_get_main_queue(), ^{
-            cell.detailTextLabel.text = [NSByteCountFormatter stringFromByteCount:folderSize countStyle:NSByteCountFormatterCountStyleMemory];
+            cell.detailTextLabel.text = note.length
+                ? [NSString stringWithFormat:@"%@ · %@", sizeText, note]
+                : sizeText;
         });
     });
 
@@ -183,7 +189,26 @@ viewForFooterInSection:(NSInteger)section
         ];
         delete.attributes = UIMenuElementAttributesDestructive;
 
-        menuItems = @[open, rename, delete];
+        UIMenu *copyMenu = [UIMenu
+            menuWithTitle:@""
+            image:nil
+            identifier:nil
+            options:UIMenuOptionsDisplayInline
+            children:@[
+                [UIAction actionWithTitle:localize(@"ideas.instance.copy", nil)
+                    image:[UIImage systemImageNamed:@"doc.on.doc"]
+                    identifier:nil
+                    handler:^(UIAction *action) {
+                    [self copyInstanceAtIndex:indexPath.row];
+                }],
+                [UIAction actionWithTitle:localize(@"ideas.instance.note", nil)
+                    image:[UIImage systemImageNamed:@"note.text"]
+                    identifier:nil
+                    handler:^(UIAction *action) {
+                    [self editNoteForInstanceAtIndex:indexPath.row];
+                }],
+            ]];
+        menuItems = @[open, copyMenu, rename, delete];
     }
 
     return [UIContextMenuConfiguration
@@ -242,6 +267,49 @@ viewForFooterInSection:(NSInteger)section
 
 - (void) dismissModalViewController {
     [self.navigationController dismissViewControllerAnimated:YES completion:nil];
+}
+
+#pragma mark - Instance tools
+
+// Ideas/100 #21: a copy of the instance without the shared libraries and
+// assets, which are hundreds of megabytes and are re-downloaded on demand.
+- (void)copyInstanceAtIndex:(NSInteger)row {
+    if (row <= 0 || row >= (NSInteger)self.array.count) return;
+    NSString *source = [NSString stringWithFormat:@"%s/instances/%@", getenv("AME_HOME"), self.array[row]];
+    NSString *name = [NSString stringWithFormat:@"%@ copy", self.array[row]];
+    NSString *dest = [NSString stringWithFormat:@"%s/instances/%@", getenv("AME_HOME"), name];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSError *error = nil;
+    if (![fm copyItemAtPath:source toPath:dest error:&error]) {
+        showDialog(localize(@"Error", nil), error.localizedDescription);
+        return;
+    }
+    for (NSString *skip in @[@"libraries", @"assets"]) {
+        [fm removeItemAtPath:[dest stringByAppendingPathComponent:skip] error:nil];
+    }
+    [self.array addObject:name];
+    [self.tableView reloadData];
+    AMIdeasShowToast([NSString stringWithFormat:localize(@"ideas.instance.copied", nil), name], nil, nil);
+}
+
+- (void)editNoteForInstanceAtIndex:(NSInteger)row {
+    if (row >= (NSInteger)self.array.count) return;
+    NSString *dir = AMIdeasInstanceDir(self.array[row]);
+    NSString *current = AMIdeasInstanceMeta(dir)[@"note"];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:localize(@"ideas.instance.note", nil)
+                                                                  message:localize(@"ideas.instance.note.detail", nil)
+                                                           preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.text = [current isKindOfClass:NSString.class] ? current : @"";
+        field.placeholder = localize(@"ideas.instance.note.placeholder", nil);
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"Save", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *text = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        AMIdeasSetInstanceMeta(dir, @"note", text.length ? text : nil);
+        [self.tableView reloadData];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 #pragma mark UITextField

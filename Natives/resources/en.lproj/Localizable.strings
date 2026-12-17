@@ -904,3 +904,8 @@
 "ideas.setup.progress" = "Setup: %lu of %lu done";
 "ideas.setup.instance" = "First instance";
 "ideas.setup.instance.detail" = "Create an instance from Profiles and install a game version into it.";
+"ideas.instance.copy" = "Duplicate this instance";
+"ideas.instance.copied" = "Copied as \"%@\"";
+"ideas.instance.note" = "Note";
+"ideas.instance.note.detail" = "Shown under the instance name, for things like \"only runs on Zink\".";
+"ideas.instance.note.placeholder" = "e.g. Zink only, 1.12.2 with DH";
