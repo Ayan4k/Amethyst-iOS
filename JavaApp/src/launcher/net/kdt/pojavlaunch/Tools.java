@@ -87,6 +87,18 @@ public final class Tools {
         try {
             method.invoke(null, new Object[]{launchArgs});
             log("[Amethyst] Main.main returned normally");
+            // The game has already saved and stopped by the time Main
+            // returns, but non-daemon threads (executors, sound, log4j)
+            // keep the JVM alive with the destroyed Metal view on
+            // screen: Mohamed's build #47 log sits on that black screen
+            // from Main returning at 14:52:35 until the SDL exit
+            // watchdog forces exit(0) five seconds later. Exit now
+            // instead; shutdown hooks still run, but the thread dump
+            // below is skipped for a normal quit.
+            normalMainReturn = true;
+            System.out.flush();
+            System.err.flush();
+            System.exit(0);
         } catch (java.lang.reflect.InvocationTargetException e) {
             Throwable cause = e.getCause() != null ? e.getCause() : e;
             log("[Amethyst] Main.main threw " + cause);
@@ -172,6 +184,7 @@ public final class Tools {
     }
 
     private static volatile StackTraceElement[] lastGameThreadFrames;
+    private static volatile boolean normalMainReturn;
 
     private static void dumpThread(Thread thread, StackTraceElement[] frames) {
         log("[Amethyst] thread \"" + thread.getName() + "\" state=" + thread.getState()
@@ -213,6 +226,9 @@ public final class Tools {
                             return;
                         }
                         if (!gameThread.isAlive()) {
+                            if (normalMainReturn) {
+                                return;
+                            }
                             log("[Amethyst] game thread \"" + gameThread.getName() + "\" is gone");
                             dumpAllThreads("after the game thread ended");
                             return;
@@ -228,7 +244,12 @@ public final class Tools {
             sampler.start();
             Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() {
                 public void run() {
-                    dumpAllThreads("jvm shutting down");
+                    // A normal quit already logged Main returning; the
+                    // dump is for crashes/hangs, and printing every
+                    // thread twice only delays the exit.
+                    if (!normalMainReturn) {
+                        dumpAllThreads("jvm shutting down");
+                    }
                 }
             }, "Amethyst shutdown dump"));
         } catch (Throwable t) {

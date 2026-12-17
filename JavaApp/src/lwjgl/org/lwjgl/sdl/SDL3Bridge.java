@@ -686,7 +686,10 @@ final class SDL3Bridge {
     private static boolean exitArmed;
 
     // after the window is destroyed there is nothing left to wait for. if the normal shutdown
-    // path hangs (it does on ios), force the jvm out so amethyst gets its exit() and goes home
+    // path hangs (it does on ios), force the jvm out so amethyst gets its exit() and goes home.
+    // the grace is short: the world is saved before the window goes away, and a longer wait is
+    // just the black screen Mohamed sat on for five seconds quitting build #47. Tools also
+    // exits as soon as Main.main returns, so this only fires when shutdown really is stuck
     static synchronized void armExitWatchdog(String why) {
         if (exitArmed) {
             return;
@@ -696,15 +699,15 @@ final class SDL3Bridge {
         Thread watchdog = new Thread(new Runnable() {
             public void run() {
                 try {
-                    Thread.sleep(5000L);
+                    Thread.sleep(1000L);
                 } catch (InterruptedException e) {
                     return;
                 }
-                trace("[SDL3 TRACE] shutdown still not finished after 5s, calling System.exit(0)");
+                trace("[SDL3 TRACE] shutdown still not finished after 1s, calling System.exit(0)");
                 Thread hard = new Thread(new Runnable() {
                     public void run() {
                         try {
-                            Thread.sleep(4000L);
+                            Thread.sleep(2000L);
                         } catch (InterruptedException e) {
                             return;
                         }
