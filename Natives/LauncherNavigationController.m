@@ -39,6 +39,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 @property(nonatomic) UIButton* buttonInstall;
 @property(nonatomic) UIBarButtonItem* buttonInstallItem;
 @property(nonatomic) NSLayoutConstraint* profileSelectorWidthConstraint;
+@property(nonatomic) UIVisualEffectView* playGlassView;
 @property(nonatomic) int profileSelectedAt;
 
 @end
@@ -101,10 +102,12 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         // single container sized to the bar, our own constraints decide:
         // Play keeps a fixed 84pt at the trailing edge and the selector
         // takes whatever is left, so Play can never be squeezed out.
-        // Visually they stay two separate capsules with a gap (the
-        // separated look): the toolbar's shared glass background is
-        // hidden for this item and each control draws its own capsule,
-        // instead of one long capsule with Play stuck inside it.
+        // Visually they stay exactly as before this container existed:
+        // two separate Liquid Glass capsules with a gap, Play tinted
+        // translucent purple like the old bar button item -- not a
+        // solid purple button and not one long joined bar. The
+        // toolbar's shared glass background is hidden for this item
+        // and each control sits on its own glass capsule.
         textFieldContainer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.frame.size.width - 24, 44)];
         textFieldContainer.translatesAutoresizingMaskIntoConstraints = NO;
         self.profileSelectorWidthConstraint = [textFieldContainer.widthAnchor
@@ -118,19 +121,37 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         setButtonPointerInteraction(self.buttonInstall);
         [self.buttonInstall setTitle:localize(@"Play", nil) forState:UIControlStateNormal];
         self.buttonInstall.titleLabel.font = [UIFont boldSystemFontOfSize:17];
-        self.buttonInstall.backgroundColor = [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:1.0];
-        self.buttonInstall.layer.cornerRadius = 22;
-        self.buttonInstall.clipsToBounds = YES;
+        self.buttonInstall.backgroundColor = UIColor.clearColor;
         self.buttonInstall.tintColor = UIColor.whiteColor;
         self.buttonInstall.enabled = YES;
         [self.buttonInstall addTarget:self action:@selector(performInstallOrCancelDownload:) forControlEvents:UIControlEventPrimaryActionTriggered];
         self.buttonInstall.translatesAutoresizingMaskIntoConstraints = NO;
-        // The selector gets its own capsule background so it reads as a
-        // separate control from Play, not one joined bar.
-        self.versionTextField.backgroundColor = UIColor.tertiarySystemFillColor;
-        self.versionTextField.layer.cornerRadius = 22;
-        self.versionTextField.clipsToBounds = YES;
+        self.versionTextField.backgroundColor = UIColor.clearColor;
         textFieldContainer.backgroundColor = UIColor.clearColor;
+        // Real Liquid Glass capsules behind each control, matching the
+        // old separate toolbar items: plain glass for the selector,
+        // translucent purple-tinted glass for Play (the old item set
+        // this colour on its glass view at alpha 0.5). Via runtime
+        // lookup so older SDKs still compile this file; if the class
+        // is unavailable the controls simply sit on clear backgrounds.
+        UIVisualEffectView *selectorGlassView = nil;
+        Class glassEffectClass = NSClassFromString(@"UIGlassEffect");
+        if (glassEffectClass) {
+            id selectorEffect = [glassEffectClass effectWithStyle:0];
+            selectorGlassView = [[UIVisualEffectView alloc] initWithEffect:selectorEffect];
+            id playEffect = [glassEffectClass effectWithStyle:0];
+            [playEffect setValue:[UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:0.5]
+                          forKey:@"tintColor"];
+            [playEffect setValue:@YES forKey:@"interactive"];
+            self.playGlassView = [[UIVisualEffectView alloc] initWithEffect:playEffect];
+            for (UIVisualEffectView *capsule in @[selectorGlassView, self.playGlassView]) {
+                capsule.layer.cornerRadius = 22;
+                capsule.clipsToBounds = YES;
+                capsule.userInteractionEnabled = NO;
+                capsule.translatesAutoresizingMaskIntoConstraints = NO;
+                [textFieldContainer addSubview:capsule];
+            }
+        }
         [textFieldContainer addSubview:self.buttonInstall];
         [textFieldContainer addSubview:self.versionTextField];
         [textFieldContainer addSubview:self.progressViewMain];
@@ -149,6 +170,18 @@ static void *ProgressObserverContext = &ProgressObserverContext;
             [self.progressViewMain.trailingAnchor constraintEqualToAnchor:self.versionTextField.trailingAnchor constant:-20],
             [self.progressViewMain.centerYAnchor constraintEqualToAnchor:textFieldContainer.centerYAnchor],
         ]];
+        if (selectorGlassView) {
+            [NSLayoutConstraint activateConstraints:@[
+                [selectorGlassView.leadingAnchor constraintEqualToAnchor:self.versionTextField.leadingAnchor],
+                [selectorGlassView.trailingAnchor constraintEqualToAnchor:self.versionTextField.trailingAnchor],
+                [selectorGlassView.topAnchor constraintEqualToAnchor:self.versionTextField.topAnchor],
+                [selectorGlassView.bottomAnchor constraintEqualToAnchor:self.versionTextField.bottomAnchor],
+                [self.playGlassView.leadingAnchor constraintEqualToAnchor:self.buttonInstall.leadingAnchor],
+                [self.playGlassView.trailingAnchor constraintEqualToAnchor:self.buttonInstall.trailingAnchor],
+                [self.playGlassView.topAnchor constraintEqualToAnchor:self.buttonInstall.topAnchor],
+                [self.playGlassView.bottomAnchor constraintEqualToAnchor:self.buttonInstall.bottomAnchor],
+            ]];
+        }
         UIBarButtonItem *playBarItem = [[UIBarButtonItem alloc] initWithCustomView:textFieldContainer];
         // iOS 26+: without this the toolbar wraps the whole container in
         // one shared glass capsule, joining selector and Play into a
@@ -495,9 +528,20 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         // opening the progress sheet first.
         if(self.buttonInstall) {
             [self.buttonInstall setTitle:localize(enabled ? @"Play" : @"Cancel", nil) forState:UIControlStateNormal];
-            self.buttonInstall.backgroundColor = enabled ?
-                [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:1.0] :
-                UIColor.systemRedColor;
+            if (self.playGlassView) {
+                // Liquid Glass capsule: tint the glass, never a solid
+                // fill -- translucent purple for Play, red for Cancel,
+                // like the old bar button item.
+                self.buttonInstall.backgroundColor = UIColor.clearColor;
+                [self.playGlassView.effect setValue:enabled ?
+                    [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:0.5] :
+                    [UIColor.systemRedColor colorWithAlphaComponent:0.5]
+                    forKey:@"tintColor"];
+            } else {
+                self.buttonInstall.backgroundColor = enabled ?
+                    [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:1.0] :
+                    UIColor.systemRedColor;
+            }
             self.buttonInstall.enabled = YES;
         } else {
             self.buttonInstallItem.title = localize(enabled ? @"Play" : @"Cancel", nil);
