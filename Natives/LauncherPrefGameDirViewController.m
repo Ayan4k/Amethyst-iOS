@@ -297,7 +297,22 @@ viewForFooterInSection:(NSInteger)section
             }
         }
         NSError *error = nil;
-        if (![fm removeItemAtPath:directory error:&error]) {
+        NSString *trashRoot = [AMIdeasInstancesRoot() stringByAppendingPathComponent:@".trash"];
+        AMIdeasEnsureDirectory(trashRoot);
+        NSString *trashed = nil;
+        BOOL moved = NO;
+        if (!keepWorlds && !keepMods) {
+            // Ideas/100 #38: a full delete goes to a trash folder first, so the
+            // toast can put it back instead of a warning that only says "are you sure".
+            NSDateFormatter *formatter = [NSDateFormatter new];
+            formatter.dateFormat = @"yyyyMMdd-HHmmss";
+            trashed = [trashRoot stringByAppendingPathComponent:
+                [NSString stringWithFormat:@"%@-%@", name, [formatter stringFromDate:NSDate.date]]];
+            moved = [fm moveItemAtPath:directory toPath:trashed error:&error];
+        } else {
+            moved = [fm removeItemAtPath:directory error:&error];
+        }
+        if (!moved) {
             showDialog(localize(@"Error", nil), error.localizedDescription);
             return;
         }
@@ -309,7 +324,17 @@ viewForFooterInSection:(NSInteger)section
         NSString *toast = rescued.count
             ? [NSString stringWithFormat:localize(@"ideas.instance.deleted_kept", nil), [rescued componentsJoinedByString:@", "]]
             : [NSString stringWithFormat:localize(@"ideas.instance.deleted", nil), name];
-        AMIdeasShowToast(toast, nil, nil);
+        NSString *undoPath = trashed;
+        void (^undoBlock)(void) = nil;
+        if (undoPath.length) {
+            undoBlock = ^{
+                [NSFileManager.defaultManager moveItemAtPath:undoPath toPath:directory error:nil];
+                [self.array addObject:name];
+                [self sortInstances];
+                [self.tableView reloadData];
+            };
+        }
+        AMIdeasShowToast(toast, undoPath.length ? localize(@"Undo", nil) : nil, undoBlock);
     };
 
     [confirmAlert addAction:[UIAlertAction actionWithTitle:localize(@"ideas.instance.delete.all", nil)
