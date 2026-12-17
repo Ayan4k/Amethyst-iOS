@@ -13,6 +13,8 @@
 
 @implementation AMModsAuditViewController
 
+@synthesize instanceDir = _instanceDir;
+
 - (instancetype)init {
     self = [super initWithStyle:UITableViewStyleInsetGrouped];
     self.title = localize(@"ideas.mods.title", nil);

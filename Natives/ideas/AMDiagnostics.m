@@ -20,6 +20,10 @@ static NSString *const kJITAttemptsFile = @"amethyst_jit_attempts.json";
 + (NSString *)latestLogPath;
 + (NSArray<NSString *> *)modFileNamesInInstance:(NSString *)instanceDir;
 + (NSString *)jitAttemptsPath;
++ (NSString *)exitCodeExplanation:(int)code;
++ (NSString *)reportTextForInstance:(NSString *)instanceDir;
++ (NSMutableArray<NSMutableDictionary *> *)loadSessions;
++ (void)saveSessions:(NSArray<NSDictionary *> *)sessions;
 @end
 
 @implementation AMDiagnostics

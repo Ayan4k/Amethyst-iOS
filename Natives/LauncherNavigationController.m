@@ -19,6 +19,9 @@
 #import "UIKit+hook.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
+#import "ideas/AMDiagnostics.h"
+#import "ideas/AMIdeas.h"
+#import "ideas/AMModsAudit.h"
 #import "jit/BuiltinJIT.h"
 
 #import <objc/runtime.h>
@@ -42,6 +45,9 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 @property(nonatomic) UIVisualEffectView* playGlassView;
 @property(nonatomic) UIVisualEffectView* selectorGlassView;
 @property(nonatomic) int profileSelectedAt;
+// Set when the crash-loop guard was answered with "play anyway", so the
+// second pass through launchMinecraft: does not ask again.
+@property(nonatomic) BOOL skipCrashGuard;
 
 @end
 
@@ -604,6 +610,40 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 }
 
 - (void)launchMinecraft:(UIButton *)sender {
+    // Ideas/100 #67: two failed launches in a row are treated as a crash loop and
+    // the user is offered the two fixes that work before anything else runs.
+    if (!self.skipCrashGuard && [AMDiagnostics crashLoopDetectedForInstance:AMIdeasCurrentInstanceDir()]) {
+        UIAlertController *alert = [UIAlertController
+            alertControllerWithTitle:localize(@"ideas.crashloop.title", nil)
+            message:localize(@"ideas.crashloop.body", nil)
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
+            style:UIAlertActionStyleCancel handler:nil]];
+        [alert addAction:[UIAlertAction actionWithTitle:localize(@"ideas.crashloop.safe_mode", nil)
+            style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            NSError *error = nil;
+            [AMModsAudit enterSafeModeForInstance:AMIdeasCurrentInstanceDir() error:&error];
+            AMIdeasShowToast(localize(@"ideas.crashloop.safe_mode.done", nil), nil, nil);
+        }]];
+        [alert addAction:[UIAlertAction actionWithTitle:localize(@"ideas.crashloop.anyway", nil)
+            style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            self.skipCrashGuard = YES;
+            [self launchMinecraft:sender];
+        }]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    self.skipCrashGuard = NO;
+
+    // Ideas/100 #7: low power mode and a hot device both cost frames, and the
+    // user has no way to know why the game suddenly feels slower.
+    if (NSProcessInfo.processInfo.isLowPowerModeEnabled
+        || NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateSerious) {
+        NSString *reason = NSProcessInfo.processInfo.isLowPowerModeEnabled
+            ? localize(@"ideas.thermal.low_power", nil)
+            : localize(@"ideas.thermal.hot", nil);
+        AMIdeasShowToast(reason, nil, nil);
+    }
     // Essential + MixinBooter 12.7 crashes on launch (NoSuchMethodError:
     // IMixinTransformer.couldTransformClass, absent from Essential's Mixin
     // fork). Block with a clear message instead of a cryptic crash.
@@ -872,7 +912,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
             };
             if (alert.presentingViewController) [alert dismissViewControllerAnimated:YES completion:finished];
             else finished();
-            };
+            }];
         };
         startAttempt();
     }];

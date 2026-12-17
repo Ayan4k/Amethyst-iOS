@@ -38,13 +38,15 @@ static NSString *const kRepoAPI = @"https://api.github.com/repos/Ayan4k/Amethyst
 #pragma mark - Table
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return 4;
+    return 6;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 3;
     if (section == 1) return 2;
     if (section == 2) return self.latestNotes.length ? 2 : 1;
+    if (section == 4) return 6;
+    if (section == 5) return 2;
     return 3;
 }
 
@@ -53,7 +55,9 @@ static NSString *const kRepoAPI = @"https://api.github.com/repos/Ayan4k/Amethyst
         case 0: return localize(@"ideas.about.section.build", nil);
         case 1: return localize(@"ideas.about.section.updates", nil);
         case 2: return localize(@"ideas.about.section.changelog", nil);
-        default: return localize(@"ideas.about.section.links", nil);
+        case 3: return localize(@"ideas.about.section.links", nil);
+        case 4: return localize(@"ideas.about.section.renderers", nil);
+        default: return localize(@"ideas.about.section.help", nil);
     }
 }
 
@@ -116,12 +120,39 @@ static NSString *const kRepoAPI = @"https://api.github.com/repos/Ayan4k/Amethyst
         return cell;
     }
 
-    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-    if (indexPath.row == 0) cell.textLabel.text = localize(@"ideas.about.link.issues", nil);
-    else if (indexPath.row == 1) cell.textLabel.text = localize(@"ideas.about.link.discussions", nil);
-    else cell.textLabel.text = localize(@"ideas.about.link.releases", nil);
-    cell.textLabel.textColor = self.view.tintColor;
-    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    cell.detailTextLabel.numberOfLines = 0;
+    if (indexPath.section == 4) {
+        // Ideas/100 #51: what each renderer actually gives you, instead of six
+        // names with no explanation.
+        NSArray<NSArray<NSString *> *> *renderers = [self rendererCards];
+        NSArray<NSString *> *card = renderers[indexPath.row];
+        cell.textLabel.text = card[0];
+        cell.detailTextLabel.text = card[1];
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        return cell;
+    }
+    if (indexPath.section == 5) {
+        cell.textLabel.text = indexPath.row == 0
+            ? localize(@"ideas.about.install_type", nil)
+            : localize(@"ideas.about.translate", nil);
+        cell.detailTextLabel.text = indexPath.row == 0
+            ? [self installTypeDescription]
+            : localize(@"ideas.about.translate.detail", nil);
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        return cell;
+    }
+
+    if (indexPath.section == 3) {
+        if (indexPath.row == 0) cell.textLabel.text = localize(@"ideas.about.link.issues", nil);
+        else if (indexPath.row == 1) cell.textLabel.text = localize(@"ideas.about.link.discussions", nil);
+        else cell.textLabel.text = localize(@"ideas.about.link.releases", nil);
+        cell.textLabel.textColor = self.view.tintColor;
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        return cell;
+    }
+
+    cell.textLabel.text = localize(@"ideas.about.section.links", nil);
     return cell;
 }
 
@@ -151,7 +182,51 @@ static NSString *const kRepoAPI = @"https://api.github.com/repos/Ayan4k/Amethyst
             @"https://github.com/Ayan4k/Amethyst-iOS/releases",
         ];
         openLink(self, [NSURL URLWithString:urls[indexPath.row]]);
+        return;
     }
+    if (indexPath.section == 4) {
+        NSArray<NSString *> *card = [self rendererCards][indexPath.row];
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:card[0]
+                                                                      message:card[1]
+                                                               preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    if (indexPath.section == 5) {
+        if (indexPath.row == 0) {
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:localize(@"ideas.about.install_type", nil)
+                message:[self installTypeDescription]
+                preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:alert animated:YES completion:nil];
+        } else {
+            openLink(self, [NSURL URLWithString:@"https://crowdin.com/project/amethyst-ios"]);
+        }
+    }
+}
+
+#pragma mark - Renderer cards
+
+- (NSArray<NSArray<NSString *> *> *)rendererCards {
+    return @[
+        @[@"Zink (libOSMesa)", localize(@"ideas.renderer.zink", nil)],
+        @[@"MoltenVK", localize(@"ideas.renderer.moltenvk", nil)],
+        @[@"gl4es", localize(@"ideas.renderer.gl4es", nil)],
+        @[@"MobileGL / MobileGlues", localize(@"ideas.renderer.mobilegl", nil)],
+        @[@"ANGLE (tinygl4angle)", localize(@"ideas.renderer.angle", nil)],
+        @[@"KosmicKrisp", localize(@"ideas.renderer.kosmickrisp", nil)],
+    ];
+}
+
+- (NSString *)installTypeDescription {
+    if (getenv("LC_HOME_PATH")) {
+        return localize(@"ideas.install.livecontainer", nil);
+    }
+    if (getEntitlementValue(@"get-task-allow")) {
+        return localize(@"ideas.install.sideload", nil);
+    }
+    return localize(@"ideas.install.trollstore", nil);
 }
 
 #pragma mark - Actions
