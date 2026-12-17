@@ -888,6 +888,11 @@ def patch_clear_value(data: bytes) -> bytes:
 #     NoSuchMethodError on the first render pass.
 #   * MetalRenderPass.<clinit> reads SharedConstants.IS_RUNNING_IN_IDE,
 #     which no longer exists (it only feeds the VALIDATION flag).
+#   * MetalCompiledRenderPipeline hardcoded the pipeline colour
+#     format to RGBA8Unorm (the format moved to the subpass layout
+#     in 26.4) and both blend operations to Add, so the R32_FLOAT
+#     water-mask pipeline failed to create and BlendFunction.MAX
+#     summed instead of taking the max.
 #
 # The fixes add the missing methods/fields/interface to the metallum
 # classes at build time. Anything with real logic delegates to a small
@@ -907,6 +912,10 @@ RENDER_PASS_CLASS = (
 HANDLE_CLASS = (
     "classes264/com/metallum/client/metal/render/"
     "MetalCommandEncoder$MetalRenderPassHandle.class"
+)
+PIPELINE_CLASS = (
+    "classes264/com/metallum/client/metal/render/"
+    "MetalCompiledRenderPipeline.class"
 )
 HELPER_CLASS = (
     "classes264/com/metallum/client/metal/render/AmethystMetal264Compat.class"
@@ -1174,27 +1183,40 @@ def _ref_fixes(first):
 def _add_method(data, access, name, descriptor, build):
     """Append a method; build(first) -> (ref_entries, fixes, code,
     max_stack, max_locals), where `first` is the index the appended
-    constant-pool entries will start at."""
+    constant-pool entries will start at. build may return a sixth
+    element, a StackMapTable body, when the new code branches."""
     if _has_member(data, "methods", name, descriptor):
         return data
     entries, _ = _constant_pool(data)
     first = len(entries)
-    ref_entries, fixes, code, max_stack, max_locals = build(first)
+    built = build(first)
+    ref_entries, fixes, code, max_stack, max_locals = built[:5]
+    stackmap = built[5] if len(built) > 5 else None
     appended = ref_entries + [
         (1, name.encode()),
         (1, descriptor.encode()),
         (1, b"Code"),
     ]
+    if stackmap is not None:
+        appended.append((1, b"StackMapTable"))
     data, appended_first = _append_cp(data, appended)
     if appended_first != first:
         raise SystemExit("patch-metallum-agent: constant pool moved")
     data = _cp_fix(data, fixes)
     name_idx = first + len(ref_entries)
+    nested = b""
+    if stackmap is not None:
+        nested = (
+            struct.pack(">HI", name_idx + 3, len(stackmap)) + stackmap
+        )
     code_attr = (
-        struct.pack(">HIHHI", name_idx + 2, 12 + len(code),
+        struct.pack(">HIHHI", name_idx + 2,
+                    12 + len(code) + len(nested),
                     max_stack, max_locals, len(code))
         + code
-        + struct.pack(">HH", 0, 0)  # no exceptions, no nested attributes
+        # no exceptions; nested attributes only for the stack map
+        + struct.pack(">HH", 0, 1 if stackmap is not None else 0)
+        + nested
     )
     method_info = (
         struct.pack(">HHHH", access, name_idx, name_idx + 1, 1) + code_attr
@@ -1756,6 +1778,272 @@ def patch_handle_264(data: bytes) -> bytes:
     return data
 
 
+def patch_pipeline_264(data: bytes) -> bytes:
+    """classes264 MetalCompiledRenderPipeline: derive the pipeline
+    colour format and blend operations instead of hardcoding them.
+
+    The constructor stored MTLPixelFormat.RGBA8Unorm as the colour
+    attachment format of every pipeline. classes262 derived it from
+    the colour target, but in 26.4 ColorTargetState no longer carries
+    a format -- it lives in the subpass layout's attachmentFormats,
+    indexed by the subpass's colour attachments -- and the 264 port
+    dropped the derivation. The water-mask pipeline therefore failed
+    to create on Mohamed's build #44 log ("fragment shader color
+    output does not have enough components"): rendertype_water_mask
+    writes one float into an R32_FLOAT attachment, but the pipeline
+    descriptor claimed RGBA8Unorm, so its draws were skipped and the
+    boat water mask was never written. OIT pipelines likewise got
+    RGBA8Unorm descriptors for RGBA16/32Float attachments.
+
+    createPipeline also passed MTLBlendOperation.Add for both the
+    colour and alpha equations, ignoring BlendEquation.op();
+    classes262's MTLBlendOperation.from(BlendOp) was deleted in the
+    264 set. Vanilla's BlendFunction.MAX (water mask, one OIT
+    depth-bounds pipeline) summed depths instead of taking the max.
+
+    Two private static helpers are added to the pipeline class and
+    the three hardcoded getstatics are rewired to them. A subpass
+    with no colour attachments keeps the old RGBA8Unorm fallback, so
+    depth-only pipelines create exactly as before. MRT pipelines
+    still cannot be expressed -- the native descriptor takes one
+    colour format -- so improved-transparency transmittance still
+    fails to create and its draws are skipped, as before.
+    """
+    owner = "com/metallum/client/metal/render/MetalCompiledRenderPipeline"
+    create_info = (
+        "com/mojang/renderpearl/api/pipeline/"
+        "CompiledRenderPipeline$CreateInfo"
+    )
+    subpass = "com/mojang/renderpearl/api/pipeline/RenderPassLayout$Subpass"
+    layout = "com/mojang/renderpearl/api/pipeline/RenderPassLayout"
+    byte_list = "it/unimi/dsi/fastutil/bytes/ByteList"
+    pixel_format = "com/metallum/client/metal/render/mtl/MTLPixelFormat"
+    pixel_desc = f"L{pixel_format};"
+    blend_op = "com/mojang/renderpearl/api/pipeline/BlendOp"
+    blend_operation = "com/metallum/client/metal/render/mtl/MTLBlendOperation"
+    blend_operation_desc = f"L{blend_operation};"
+    color_format_desc = f"(L{create_info};){pixel_desc}"
+    blend_desc = f"(L{blend_op};){blend_operation_desc}"
+
+    def compose(first, specs):
+        entries = []
+        fixes = {}
+        refs = []
+        for spec_owner, name, descriptor, tag in specs:
+            segment, ref = _ref_entries(
+                first + len(entries), spec_owner, name, descriptor, tag=tag
+            )
+            fixes.update(_ref_fixes(first + len(entries)))
+            entries += segment
+            refs.append(ref)
+        return entries, fixes, refs
+
+    def color_format_build(first):
+        specs = [
+            (create_info, "subpass", f"()L{subpass};", 10),
+            (subpass, "colorAttachments", f"()L{byte_list};", 10),
+            (byte_list, "isEmpty", "()Z", 11),
+            (pixel_format, "RGBA8Unorm", pixel_desc, 9),
+            (subpass, "renderPassLayout", f"()L{layout};", 10),
+            (layout, "attachmentFormats", "()Ljava/util/List;", 10),
+            (byte_list, "getByte", "(I)B", 11),
+            ("java/util/List", "get", "(I)Ljava/lang/Object;", 11),
+            (
+                pixel_format, "from",
+                f"(Lcom/mojang/renderpearl/api/GpuFormat;){pixel_desc}", 10,
+            ),
+        ]
+        entries, fixes, refs = compose(first, specs)
+        # Class entry for the checkcast, after the reference segments.
+        cast_idx = first + len(entries) + 1
+        entries += [
+            (1, b"com/mojang/renderpearl/api/GpuFormat"),
+            (7, first + len(entries)),
+        ]
+        code = (
+            b"\x2a"  # aload_0 (CreateInfo)
+            + b"\xb6" + struct.pack(">H", refs[0])  # subpass()
+            + b"\x4c"  # astore_1
+            + b"\x2b"  # aload_1
+            + b"\xb6" + struct.pack(">H", refs[1])  # colorAttachments()
+            + b"\x4d"  # astore_2
+            + b"\x2c"  # aload_2
+            + b"\xb9" + struct.pack(">H", refs[2]) + b"\x01\x00"  # isEmpty()
+            + b"\x99\x00\x07"  # ifeq -> derive (pc 23)
+            + b"\xb2" + struct.pack(">H", refs[3])  # RGBA8Unorm fallback
+            + b"\xb0"  # areturn
+            # pc 23: MTLPixelFormat.from(layout.attachmentFormats()
+            #     .get(colorAttachments.getByte(0)))
+            + b"\x2b"
+            + b"\xb6" + struct.pack(">H", refs[4])  # renderPassLayout()
+            + b"\xb6" + struct.pack(">H", refs[5])  # attachmentFormats()
+            + b"\x2c\x03"  # aload_2, iconst_0
+            + b"\xb9" + struct.pack(">H", refs[6]) + b"\x02\x00"  # getByte(0)
+            + b"\xb9" + struct.pack(">H", refs[7]) + b"\x02\x00"  # List.get
+            + b"\xc0" + struct.pack(">H", cast_idx)  # checkcast GpuFormat
+            + b"\xb8" + struct.pack(">H", refs[8])  # MTLPixelFormat.from
+            + b"\xb0"  # areturn
+        )
+        # One full frame at pc 23: locals CreateInfo, Subpass, ByteList
+        # (the class entries of the first three reference segments),
+        # empty stack. First-frame offset_delta is the pc itself.
+        stackmap = (
+            struct.pack(">HBH", 1, 255, 23)
+            + struct.pack(">H", 3)
+            + b"\x07" + struct.pack(">H", first + 1)
+            + b"\x07" + struct.pack(">H", first + 7)
+            + b"\x07" + struct.pack(">H", first + 13)
+            + struct.pack(">H", 0)
+        )
+        return entries, fixes, code, 3, 3, stackmap
+
+    def blend_operation_build(first):
+        # MTLBlendOperation declares Add, Subtract, ReverseSubtract,
+        # Min, Max in the same order as BlendOp's ADD, SUBTRACT,
+        # REVERSE_SUBTRACT, MIN, MAX (verified against both jars), so
+        # the conversion is values()[op.ordinal()].
+        specs = [
+            (blend_operation, "values", f"()[{blend_operation_desc}", 10),
+            ("java/lang/Enum", "ordinal", "()I", 10),
+        ]
+        entries, fixes, refs = compose(first, specs)
+        code = (
+            b"\xb8" + struct.pack(">H", refs[0])  # values()
+            + b"\x2a"  # aload_0 (BlendOp)
+            + b"\xb6" + struct.pack(">H", refs[1])  # ordinal()
+            + b"\x32"  # aaload
+            + b"\xb0"  # areturn
+        )
+        return entries, fixes, code, 2, 1
+
+    data = _add_method(
+        data, 0x000A, "amethystColorFormat", color_format_desc,
+        color_format_build,
+    )
+    data = _add_method(
+        data, 0x000A, "amethystBlendOperation", blend_desc,
+        blend_operation_build,
+    )
+
+    def getstatic_hits(data, method_name, ref):
+        entries, _ = _constant_pool(data)
+        _, code_start, code_len = _method_code(data, entries, method_name)
+        code = data[code_start : code_start + code_len]
+        return [
+            pc for pc, op, _ in _scan_code(code)
+            if op == 0xB2
+            and struct.unpack(">H", code[pc + 1 : pc + 3])[0] == ref
+        ]
+
+    def invoke_hits(data, method_name, ref):
+        entries, _ = _constant_pool(data)
+        _, code_start, code_len = _method_code(data, entries, method_name)
+        code = data[code_start : code_start + code_len]
+        return [
+            pc for pc, op, _ in _scan_code(code)
+            if op == 0xB8
+            and struct.unpack(">H", code[pc + 1 : pc + 3])[0] == ref
+        ]
+
+    # Constructor: getstatic RGBA8Unorm -> amethystColorFormat(info),
+    # where the CreateInfo is local 2.
+    entries, _ = _constant_pool(data)
+    rgba_ref = _find_ref(entries, pixel_format, "RGBA8Unorm", pixel_desc)
+    if rgba_ref is None:
+        raise SystemExit("patch-metallum-agent: RGBA8Unorm ref missing")
+    hits = getstatic_hits(data, "<init>", rgba_ref)
+    if hits:
+        if len(hits) != 1:
+            raise SystemExit(
+                "patch-metallum-agent: expected one RGBA8Unorm read in "
+                f"pipeline constructor, found {len(hits)}"
+            )
+        first = len(entries)
+        ref_entries, new_idx = _ref_entries(
+            first, owner, "amethystColorFormat", color_format_desc
+        )
+        data, _ = _append_cp(data, ref_entries)
+        data = _cp_fix(data, _ref_fixes(first))
+        entries, _ = _constant_pool(data)
+        _, code_start, _ = _method_code(data, entries, "<init>")
+        out = bytearray(data)
+        out[code_start + hits[0]] = 0xB8  # invokestatic
+        out[code_start + hits[0] + 1 : code_start + hits[0] + 3] = (
+            struct.pack(">H", new_idx)
+        )
+        data = _insert_code(bytes(out), "<init>", hits[0], b"\x2c")
+    else:
+        ref = _find_ref(entries, owner, "amethystColorFormat",
+                        color_format_desc)
+        if ref is None or len(invoke_hits(data, "<init>", ref)) != 1:
+            raise SystemExit(
+                "patch-metallum-agent: pipeline colour format neither "
+                "hardcoded nor derived"
+            )
+
+    # createPipeline: both getstatic Add reads become
+    # amethystBlendOperation(blendFunction.color()/alpha().op()),
+    # where the BlendFunction is local 14.
+    entries, _ = _constant_pool(data)
+    add_ref = _find_ref(
+        entries, blend_operation, "Add", blend_operation_desc
+    )
+    if add_ref is None:
+        raise SystemExit("patch-metallum-agent: MTLBlendOperation.Add missing")
+    hits = getstatic_hits(data, "createPipeline", add_ref)
+    if hits:
+        if len(hits) != 2:
+            raise SystemExit(
+                "patch-metallum-agent: expected two Add reads in "
+                f"createPipeline, found {len(hits)}"
+            )
+        blend_function = "com/mojang/renderpearl/api/pipeline/BlendFunction"
+        blend_equation = "com/mojang/renderpearl/api/pipeline/BlendEquation"
+        color_ref = _find_ref(
+            entries, blend_function, "color", f"()L{blend_equation};"
+        )
+        alpha_ref = _find_ref(
+            entries, blend_function, "alpha", f"()L{blend_equation};"
+        )
+        if color_ref is None or alpha_ref is None:
+            raise SystemExit(
+                "patch-metallum-agent: BlendFunction colour/alpha missing"
+            )
+        first = len(entries)
+        specs = [
+            (owner, "amethystBlendOperation", blend_desc, 10),
+            (blend_equation, "op", f"()L{blend_op};", 10),
+        ]
+        ref_entries, fixes, refs = compose(first, specs)
+        data, _ = _append_cp(data, ref_entries)
+        data = _cp_fix(data, fixes)
+        # Second site first so the first site's pc does not move.
+        for pc, equation_ref in ((hits[1], alpha_ref), (hits[0], color_ref)):
+            entries, _ = _constant_pool(data)
+            _, code_start, _ = _method_code(data, entries, "createPipeline")
+            out = bytearray(data)
+            out[code_start + pc] = 0xB8  # invokestatic
+            out[code_start + pc + 1 : code_start + pc + 3] = struct.pack(
+                ">H", refs[0]
+            )
+            insertion = (
+                b"\x19\x0e"  # aload 14 (BlendFunction)
+                + b"\xb6" + struct.pack(">H", equation_ref)  # color()/alpha()
+                + b"\xb6" + struct.pack(">H", refs[1])  # op()
+            )
+            data = _insert_code(
+                bytes(out), "createPipeline", pc, insertion
+            )
+    else:
+        ref = _find_ref(entries, owner, "amethystBlendOperation", blend_desc)
+        if ref is None or len(invoke_hits(data, "createPipeline", ref)) != 2:
+            raise SystemExit(
+                "patch-metallum-agent: pipeline blend operation neither "
+                "hardcoded nor derived"
+            )
+    return data
+
+
 # GpuFormat constants in shipped-26.4 ordinal order, each with the
 # MTLPixelFormat metallum's classes262 set mapped it to (that set's
 # from() covers every format; classes263/264 truncated it, see
@@ -2259,6 +2547,8 @@ def main() -> None:
                 )
             if info.filename == PIXEL_FORMAT_CLASS:
                 data = patch_pixel_format_264(data)
+            if info.filename == PIPELINE_CLASS:
+                data = patch_pipeline_264(data)
             if info.filename == HANDLE_CLASS:
                 data = patch_handle_264(data)
             if info.filename == COMPILER_CLASS:
