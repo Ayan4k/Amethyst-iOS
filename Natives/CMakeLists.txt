@@ -161,6 +161,8 @@ add_executable(AngelAuraAmethyst
   CustomControlsViewController.m
   CustomControlsViewController+UndoManager.m
   DownloadProgressViewController.m
+  DownloadQueueManager.m
+  DownloadQueueViewController.m
   FileListViewController.m
   GameSurfaceView.m
   JavaGUIViewController.m

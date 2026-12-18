@@ -5,6 +5,7 @@
 #import "HostManagerBridge.h"
 #import "LauncherNavigationController.h"
 #import "LauncherMenuViewController.h"
+#import "DownloadQueueViewController.h"
 #import "LauncherPreferences.h"
 #import "LauncherPreferencesViewController.h"
 #import "LauncherSetupViewController.h"
@@ -203,6 +204,7 @@ static char kNewsEyebrowKey;
         NSStringFromClass(ModrinthModsViewController.class): @[@"puzzlepiece.extension", UIColor.systemPurpleColor],
         NSStringFromClass(LauncherResourcePacksViewController.class): @[@"paintpalette", UIColor.systemPinkColor],
         NSStringFromClass(LauncherShaderPacksViewController.class): @[@"sun.max", UIColor.systemYellowColor],
+        NSStringFromClass(DownloadQueueViewController.class): @[@"arrow.down.circle.fill", UIColor.systemGreenColor],
     };
     NSArray *icon = icons[NSStringFromClass(class)];
     item.imageName = icon[0] ?: [vc imageName];
@@ -285,6 +287,7 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
         [LauncherMenuCustomItem vcClass:ModrinthModsViewController.class],
         [LauncherMenuCustomItem vcClass:LauncherResourcePacksViewController.class],
         [LauncherMenuCustomItem vcClass:LauncherShaderPacksViewController.class],
+        [LauncherMenuCustomItem vcClass:DownloadQueueViewController.class],
     ].mutableCopy;
     if (realUIIdiom != UIUserInterfaceIdiomTV) {
         [self.options addObject:(id)[LauncherMenuCustomItem

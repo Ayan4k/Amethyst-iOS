@@ -865,3 +865,28 @@
 "crash_history.unreadable" = "This crash log could not be read.";
 "crash_history.delete" = "Delete crash log";
 "crash_history.delete.detail" = "Only this saved crash log is deleted. Your worlds and profiles are not touched.";
+
+/* Downloads queue */
+"downloads.title" = "Downloads";
+"downloads.kind.version" = "Minecraft version";
+"downloads.kind.modpack" = "Modpack";
+"downloads.downloading" = "Downloading %@";
+"downloads.queued" = "Downloads queued";
+"downloads.queued_count" = "%lu queued";
+"downloads.finished" = "%@ finished downloading";
+"downloads.failed" = "%@ failed to download";
+"downloads.section.pending" = "Downloading & Queued";
+"downloads.section.done" = "Finished";
+"downloads.empty.pending" = "No downloads in progress";
+"downloads.empty.done" = "Nothing here yet";
+"downloads.state.downloading" = "Downloading";
+"downloads.state.queued" = "Queued";
+"downloads.state.paused" = "Paused — resume to download";
+"downloads.state.finished" = "Finished";
+"downloads.state.failed" = "Failed";
+"downloads.state.cancelled" = "Cancelled";
+"downloads.cancel_all" = "Cancel All";
+"downloads.clear_finished" = "Clear Finished";
+"downloads.retry" = "Retry";
+"downloads.resume" = "Resume";
+"downloads.remove" = "Remove";

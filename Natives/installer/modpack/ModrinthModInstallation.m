@@ -3,6 +3,7 @@
 #import "InstalledModsManager.h"
 #import "LauncherPreferences.h"
 #import "AFURLSessionManager.h"
+#import "DownloadQueueManager.h"
 #include <CommonCrypto/CommonDigest.h>
 
 NSNotificationName const ModrinthModInstallStateDidChangeNotification = @"ModrinthModInstallStateDidChange";
@@ -78,6 +79,8 @@ static BOOL MIMissingFileStatus(NSURLResponse *response) {
 @property(nonatomic) NSMutableDictionary *dependencyPayloads;
 @property(nonatomic) NSUInteger dependencyIndex;
 @property(nonatomic) NSString *dependencyStage;
+- (void)installVersionNow:(NSDictionary *)version;
+- (void)enqueueInstallWithMode:(NSString *)mode version:(NSDictionary *)version filters:(NSDictionary *)filters title:(NSString *)title;
 @end
 
 @implementation ModrinthModInstallation
@@ -264,7 +267,7 @@ static BOOL MIMissingFileStatus(NSURLResponse *response) {
     return success;
 }
 
-- (void)installVersion:(NSDictionary *)version {
+- (void)installVersionNow:(NSDictionary *)version {
     if (self.busy || self.checking) return;
     if (activeInstallation) { self.error = MIError(@"mods.install.busy"); [self changed]; return; }
     NSDictionary *file = [self.class fileForVersion:version extension:self.fileExtension];
@@ -337,27 +340,130 @@ static BOOL MIMissingFileStatus(NSURLResponse *response) {
     };
     attempt(0);
 }
+// Every install goes through the global download queue: it runs in
+// order behind whatever is already downloading (a version, a modpack,
+// another mod) and keeps going while the player browses other screens,
+// instead of failing with "busy" or tying the download to this screen.
+- (void)installVersion:(NSDictionary *)version {
+    [self enqueueInstallWithMode:@"install" version:version filters:nil title:nil];
+}
 - (void)installVersion:(NSDictionary *)version resolvingDependenciesWithFilters:(NSDictionary *)filters {
-    if (![self.fileExtension isEqual:@"jar"]) { [self installVersion:version]; return; }
-    [self startDependencyOperation:version filters:filters resolveDependencies:getPrefBool(@"general.auto_resolve_dependencies")];
+    [self enqueueInstallWithMode:@"installDeps" version:version filters:filters title:nil];
 }
 - (void)resolveDependenciesWithFilters:(NSDictionary *)filters {
     // The Installed tab button is an explicit request, so it resolves even
     // when automatic resolution during installs is turned off.
-    [self startDependencyOperation:nil filters:filters resolveDependencies:YES];
+    [self enqueueInstallWithMode:@"resolveDeps" version:nil filters:filters title:nil];
 }
 - (void)enableVersion:(NSDictionary *)version resolvingDependenciesWithFilters:(NSDictionary *)filters {
-    NSMutableDictionary *context = filters.mutableCopy; context[@"enableRequested"] = @YES;
-    [self startDependencyOperation:version filters:context resolveDependencies:getPrefBool(@"general.auto_resolve_dependencies")];
+    [self enqueueInstallWithMode:@"enableDeps" version:version filters:filters title:nil];
 }
 - (void)installVersionWithoutResolvingDependencies:(NSDictionary *)version filters:(NSDictionary *)filters {
     NSLog(@"[Mods] Install anyway: skipping dependency resolution for %@", version[@"name"] ?: version[@"version_number"] ?: version[@"id"]);
-    [self startDependencyOperation:version filters:filters resolveDependencies:NO];
+    [self enqueueInstallWithMode:@"installAnyway" version:version filters:filters title:nil];
 }
 - (void)enableVersionWithoutResolvingDependencies:(NSDictionary *)version filters:(NSDictionary *)filters {
     NSLog(@"[Mods] Enable anyway: skipping dependency resolution for %@", version[@"name"] ?: version[@"version_number"] ?: version[@"id"]);
-    NSMutableDictionary *context = filters.mutableCopy; context[@"enableRequested"] = @YES;
-    [self startDependencyOperation:version filters:context resolveDependencies:NO];
+    [self enqueueInstallWithMode:@"enableAnyway" version:version filters:filters title:nil];
+}
+
++ (void)enqueueQueuedInstallWithPayload:(NSDictionary *)payload title:(NSString *)title {
+    ModrinthModInstallation *installation = [self installationForDirectory:payload[@"directory"]
+        projectID:payload[@"projectID"] provider:payload[@"provider"] ?: @"modrinth"];
+    [installation enqueueInstallWithMode:payload[@"mode"] version:payload[@"version"]
+        filters:payload[@"filters"] title:title];
+}
+
+- (void)runInstallWithMode:(NSString *)mode version:(NSDictionary *)version filters:(NSDictionary *)filters {
+    if ([mode isEqual:@"install"] || ![self.fileExtension isEqual:@"jar"]) {
+        [self installVersionNow:version];
+    } else if ([mode isEqual:@"installDeps"]) {
+        [self startDependencyOperation:version filters:filters resolveDependencies:getPrefBool(@"general.auto_resolve_dependencies")];
+    } else if ([mode isEqual:@"resolveDeps"]) {
+        [self startDependencyOperation:nil filters:filters resolveDependencies:YES];
+    } else if ([mode isEqual:@"enableDeps"]) {
+        NSMutableDictionary *context = filters.mutableCopy; context[@"enableRequested"] = @YES;
+        [self startDependencyOperation:version filters:context resolveDependencies:getPrefBool(@"general.auto_resolve_dependencies")];
+    } else if ([mode isEqual:@"enableAnyway"]) {
+        NSMutableDictionary *context = filters.mutableCopy; context[@"enableRequested"] = @YES;
+        [self startDependencyOperation:version filters:context resolveDependencies:NO];
+    } else { // installAnyway
+        [self startDependencyOperation:version filters:filters resolveDependencies:NO];
+    }
+}
+
+- (void)enqueueInstallWithMode:(NSString *)mode version:(NSDictionary *)version filters:(NSDictionary *)filters title:(NSString *)title {
+    if (!title.length) {
+        title = version[@"name"] ?: version[@"version_number"] ?: version[@"id"] ?: self.projectID;
+        if (!version) title = NSLocalizedString(@"mods.installed.dependencies", nil);
+    }
+    NSMutableDictionary *payload = [@{
+        @"type": @"mod",
+        @"directory": self.modsDirectory ?: @"",
+        @"projectID": self.projectID ?: @"",
+        @"provider": self.provider ?: @"modrinth",
+        @"mode": mode,
+        @"dedupeKey": [NSString stringWithFormat:@"%@|%@|%@|%@",
+            self.modsDirectory, self.projectID, version[@"id"] ?: @"", mode],
+    } mutableCopy];
+    if (version) payload[@"version"] = version;
+    if (filters) payload[@"filters"] = filters;
+    DownloadQueueJob *job = [DownloadQueueManager.sharedManager
+        enqueueJobWithTitle:title
+        subtitle:self.modsDirectory.lastPathComponent
+        kind:@"mod"
+        start:^(DownloadQueueJob *job) {
+            // Report the outcome from the installer's own state-change
+            // notification: it fires when the install starts (busy) and
+            // again when it finishes, fails or is cancelled.
+            __block BOOL started = NO;
+            __block id observer = [NSNotificationCenter.defaultCenter
+                addObserverForName:ModrinthModInstallStateDidChangeNotification
+                object:self queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification *note) {
+                    if (!started || self.busy) return;
+                    [NSNotificationCenter.defaultCenter removeObserver:observer];
+                    if (self.error.code == NSURLErrorCancelled &&
+                        [self.error.domain isEqual:NSURLErrorDomain]) {
+                        [DownloadQueueManager.sharedManager cancelJob:job];
+                    } else if (self.error) {
+                        [DownloadQueueManager.sharedManager failJob:job
+                            message:self.error.localizedDescription];
+                    } else {
+                        [DownloadQueueManager.sharedManager finishJob:job];
+                    }
+                }];
+            // The installer may still be inspecting local files when
+            // its turn comes; wait for that instead of failing.
+            __block void (^attempt)(int);
+            attempt = ^(int tries) {
+                if ((self.busy || self.checking) && tries < 120) {
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                        dispatch_get_main_queue(), ^{ attempt(tries + 1); });
+                    return;
+                }
+                started = YES;
+                [self runInstallWithMode:mode version:version filters:filters];
+                if (!self.busy) {
+                    // Rejected before starting (unavailable file, another
+                    // install outside the queue): no notification is coming.
+                    [NSNotificationCenter.defaultCenter removeObserver:observer];
+                    [DownloadQueueManager.sharedManager failJob:job
+                        message:self.error.localizedDescription ?: NSLocalizedString(@"mods.install.busy", nil)];
+                }
+            };
+            attempt(0);
+        }
+        cancel:^(DownloadQueueJob *job, BOOL wasActive) {
+            // A queued job sharing this installer with the running one
+            // must not cancel the download that is actually running.
+            if (wasActive) [self cancel];
+        }
+        retry:^{
+            [ModrinthModInstallation enqueueQueuedInstallWithPayload:payload title:title];
+        }
+        retryPayload:payload];
+    job.progressProvider = ^NSProgress *{ return self.progress; };
 }
 - (void)startDependencyOperation:(NSDictionary *)version filters:(NSDictionary *)filters resolveDependencies:(BOOL)resolveDependencies {
     NSMutableDictionary *context = filters.mutableCopy ?: [NSMutableDictionary new];

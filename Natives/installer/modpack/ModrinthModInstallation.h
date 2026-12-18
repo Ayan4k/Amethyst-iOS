@@ -30,4 +30,8 @@ FOUNDATION_EXPORT NSNotificationName const ModrinthModInstallStateDidChangeNotif
 - (void)installVersionWithoutResolvingDependencies:(NSDictionary *)version filters:(NSDictionary *)filters;
 - (void)enableVersionWithoutResolvingDependencies:(NSDictionary *)version filters:(NSDictionary *)filters;
 - (void)cancel;
+// Queue entry point used by DownloadQueueManager to resume/retry a
+// persisted install after an app restart. Payload carries directory,
+// projectID, provider, version, filters and mode.
++ (void)enqueueQueuedInstallWithPayload:(NSDictionary *)payload title:(NSString *)title;
 @end

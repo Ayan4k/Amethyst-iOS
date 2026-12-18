@@ -4,6 +4,7 @@
 #import "ALTServerConnection.h"
 #import "CustomControlsViewController.h"
 #import "DownloadProgressViewController.h"
+#import "DownloadQueueManager.h"
 #import "JavaGUIViewController.h"
 #import "JavaLauncher.h"
 #import "LauncherMenuViewController.h"
@@ -55,6 +56,12 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 - (void)launchMinecraftWithPrelaunchCheck:(UIButton *)sender;
 - (void)showLaunchLoadingOverlayWithStatus:(NSString *)status;
 - (void)dismissLaunchLoadingOverlay;
+- (void)enqueueVersionDownload:(NSDictionary *)object versionId:(NSString *)versionId;
+- (void)enqueueModpackDownloadFromAPI:(id)api detail:(NSDictionary *)detail atIndex:(NSUInteger)index;
+- (void)enqueueResourceDownloadWithTitle:(NSString *)title subtitle:(NSString *)subtitle
+    kind:(NSString *)kind retry:(void (^)(void))retry
+    begin:(void (^)(MinecraftResourceDownloadTask *task))begin;
+- (void)refreshDownloadInteractionForTask:(MinecraftResourceDownloadTask *)task;
 
 @end
 
@@ -748,41 +755,96 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         };
     }
 
-    self.task = [MinecraftResourceDownloadTask new];
-    MinecraftResourceDownloadTask *task = self.task;
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        __weak LauncherNavigationController *weakSelf = self;
-        task.handleError = ^{
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [weakSelf dismissLaunchLoadingOverlay];
-                [weakSelf setInteractionEnabled:YES forDownloading:YES];
-                if (weakSelf.task == task) weakSelf.task = nil;
-                weakSelf.progressVC = nil;
-            });
-        };
-        task.handleCancel = ^{
-            dispatch_async(dispatch_get_main_queue(), ^{
-                @try {
-                    [task.progress removeObserver:weakSelf forKeyPath:@"fractionCompleted"];
-                } @catch(id anException) {}
-                weakSelf.progressViewMain.observedProgress = nil;
-                [weakSelf setInteractionEnabled:YES forDownloading:YES];
-                if (weakSelf.task == task) weakSelf.task = nil;
-                weakSelf.progressVC = nil;
-            });
-        };
-        [task downloadVersion:object];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (weakSelf.task != task || task.isCancelled) return;
-            weakSelf.progressViewMain.observedProgress = task.progress;
-            [task.progress addObserver:weakSelf
-                forKeyPath:@"fractionCompleted"
-                options:NSKeyValueObservingOptionInitial
-                context:ProgressObserverContext];
-        });
-    });
+    [self enqueueVersionDownload:object versionId:versionId];
 }
 
+// Version and modpack downloads go through the global queue like mod
+// installs: they keep running while the player browses other screens,
+// wait their turn behind an active download, and show in the Downloads
+// list with cancel/retry. The Play button stays a Cancel for them.
+- (void)enqueueVersionDownload:(NSDictionary *)object versionId:(NSString *)versionId {
+    __weak LauncherNavigationController *weakSelf = self;
+    [self enqueueResourceDownloadWithTitle:versionId ?: object[@"id"]
+        subtitle:localize(@"downloads.kind.version", nil) kind:@"version"
+        retry:^{ [weakSelf enqueueVersionDownload:object versionId:versionId]; }
+        begin:^(MinecraftResourceDownloadTask *task) {
+            [task downloadVersion:object];
+        }];
+}
+
+- (void)enqueueResourceDownloadWithTitle:(NSString *)title subtitle:(NSString *)subtitle
+    kind:(NSString *)kind retry:(void (^)(void))retry
+    begin:(void (^)(MinecraftResourceDownloadTask *task))begin {
+    [self setInteractionEnabled:NO forDownloading:YES];
+    MinecraftResourceDownloadTask *task = [MinecraftResourceDownloadTask new];
+    self.task = task;
+    __weak LauncherNavigationController *weakSelf = self;
+    DownloadQueueJob *job = [DownloadQueueManager.sharedManager
+        enqueueJobWithTitle:title subtitle:subtitle kind:kind
+        start:^(DownloadQueueJob *job) {
+            dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+                task.handleError = ^{
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        [weakSelf dismissLaunchLoadingOverlay];
+                        [DownloadQueueManager.sharedManager failJob:job message:nil];
+                        [weakSelf refreshDownloadInteractionForTask:task];
+                    });
+                };
+                task.handleCancel = ^{
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        @try {
+                            [task.progress removeObserver:weakSelf forKeyPath:@"fractionCompleted"];
+                        } @catch(id anException) {}
+                        if (weakSelf.task == task) weakSelf.progressViewMain.observedProgress = nil;
+                        // No-op when the queue itself cancelled the job.
+                        [DownloadQueueManager.sharedManager cancelJob:job];
+                        [weakSelf refreshDownloadInteractionForTask:task];
+                    });
+                };
+                begin(task);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (task.isCancelled || !task.progress) return;
+                    objc_setAssociatedObject(task.progress, @"downloadJob", job, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    objc_setAssociatedObject(task.progress, @"downloadTask", task, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    weakSelf.progressViewMain.observedProgress = task.progress;
+                    [task.progress addObserver:weakSelf
+                        forKeyPath:@"fractionCompleted"
+                        options:NSKeyValueObservingOptionInitial
+                        context:ProgressObserverContext];
+                });
+            });
+        }
+        cancel:^(DownloadQueueJob *job, BOOL wasActive) {
+            [weakSelf.progressVC dismissViewControllerAnimated:YES completion:nil];
+            [task cancelDownload];
+            if (!wasActive) {
+                // Never started, so handleCancel was never installed:
+                // reset the Play button here.
+                [weakSelf refreshDownloadInteractionForTask:task];
+            }
+        }
+        retry:retry
+        retryPayload:nil];
+    job.detailTask = task;
+    job.progressProvider = ^NSProgress *{ return task.textProgress ?: task.progress; };
+}
+
+// Play stays Cancel while any version/modpack job is active or queued;
+// it only returns to Play when the last one ends.
+- (void)refreshDownloadInteractionForTask:(MinecraftResourceDownloadTask *)task {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.task == task) {
+            self.task = nil;
+            self.progressViewMain.observedProgress = nil;
+        }
+        self.progressVC = nil;
+        DownloadQueueManager *manager = DownloadQueueManager.sharedManager;
+        NSArray *pending = @[@(DownloadQueueJobStateActive), @(DownloadQueueJobStateQueued)];
+        BOOL stillPending = [manager firstJobWithKind:@"version" states:pending] ||
+                            [manager firstJobWithKind:@"modpack" states:pending];
+        [self setInteractionEnabled:!stillPending forDownloading:YES];
+    });
+}
 
 #pragma mark - Pre-launch check
 
@@ -1017,14 +1079,24 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
 - (void)performInstallOrCancelDownload:(id)sender {
     BOOL usesBarButtonItem = [sender isKindOfClass:UIBarButtonItem.class];
-    if (self.task) {
-        if (self.task.isCancelled) return;
-        // Disable until handleCancel resets the toolbar back to Play, so
+    DownloadQueueManager *manager = DownloadQueueManager.sharedManager;
+    DownloadQueueJob *job =
+        [manager firstJobWithKind:@"version" states:@[@(DownloadQueueJobStateActive)]] ?:
+        [manager firstJobWithKind:@"modpack" states:@[@(DownloadQueueJobStateActive)]] ?:
+        [manager firstJobWithKind:@"version" states:@[@(DownloadQueueJobStateQueued)]] ?:
+        [manager firstJobWithKind:@"modpack" states:@[@(DownloadQueueJobStateQueued)]];
+    if (job || self.task) {
+        if (self.task.isCancelled && !job) return;
+        // Disable until the queue resets the toolbar back to Play, so
         // a double tap cannot cancel twice.
         self.buttonInstall.enabled = NO;
         self.buttonInstallItem.enabled = NO;
         [self.progressVC dismissViewControllerAnimated:YES completion:nil];
-        [self.task cancelDownload];
+        if (job) {
+            [manager cancelJob:job];
+        } else {
+            [self.task cancelDownload];
+        }
     } else {
         if (usesBarButtonItem) {
             sender = ((UIBarButtonItem *)sender).buttonGlassView;
@@ -1108,17 +1180,28 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
         return;
     }
-    if (!self.task || self.task.isCancelled) {
+    // The progress knows its own task/job: with a queue, self.task may
+    // already be a newer download waiting its turn.
+    MinecraftResourceDownloadTask *task = objc_getAssociatedObject(object, @"downloadTask") ?: self.task;
+    DownloadQueueJob *job = objc_getAssociatedObject(object, @"downloadJob");
+    if (!task || task.isCancelled) {
         return;
     }
 
     // Calculate download speed and ETA
     static CGFloat lastMsTime;
     static NSUInteger lastSecTime, lastCompletedUnitCount;
-    NSProgress *progress = self.task.textProgress;
+    static __weak MinecraftResourceDownloadTask *lastTask;
+    if (lastTask != task) {
+        lastTask = task;
+        lastMsTime = 0;
+        lastSecTime = 0;
+        lastCompletedUnitCount = 0;
+    }
+    NSProgress *progress = task.textProgress;
     struct timeval tv;
-    gettimeofday(&tv, NULL); 
-    NSInteger completedUnitCount = self.task.progress.totalUnitCount * self.task.progress.fractionCompleted;
+    gettimeofday(&tv, NULL);
+    NSInteger completedUnitCount = task.progress.totalUnitCount * task.progress.fractionCompleted;
     progress.completedUnitCount = completedUnitCount;
     if (lastSecTime < tv.tv_sec) {
         CGFloat currentTime = tv.tv_sec + tv.tv_usec / 1000000.0;
@@ -1140,11 +1223,18 @@ static void *ProgressObserverContext = &ProgressObserverContext;
             : [NSString stringWithFormat:@"%d%%", percent];
 
         if (!progress.finished) return;
+        if (objc_getAssociatedObject(task.progress, @"downloadFinishedHandled")) return;
+        objc_setAssociatedObject(task.progress, @"downloadFinishedHandled", @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        @try {
+            [task.progress removeObserver:self forKeyPath:@"fractionCompleted"];
+        } @catch(id anException) {}
         [self.progressVC dismissModalViewControllerAnimated:NO];
 
-        self.progressViewMain.observedProgress = nil;
-        if (self.task.metadata) {
-            __block NSDictionary *metadata = self.task.metadata;
+        // A version download that launches the game must not start the
+        // next queued download into the game process.
+        [DownloadQueueManager.sharedManager finishJob:job suppressPump:task.metadata != nil];
+        if (task.metadata) {
+            __block NSDictionary *metadata = task.metadata;
             // Branded loading overlay instead of the black game surface
             // while JIT attaches and Minecraft starts. It never takes
             // touches and never delays the launch: the JIT alert (if
@@ -1169,8 +1259,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         } else {
             [self reloadProfileList];
         }
-        self.task = nil;
-        [self setInteractionEnabled:YES forDownloading:YES];
+        [self refreshDownloadInteractionForTask:task];
     });
 }
 
@@ -1178,41 +1267,19 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     if (![notification.name isEqualToString:@"InstallModpack"]) {
         return;
     }
-    [self setInteractionEnabled:NO forDownloading:YES];
-    self.task = [MinecraftResourceDownloadTask new];
-    MinecraftResourceDownloadTask *task = self.task;
-    NSDictionary *userInfo = notification.userInfo;
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        __weak LauncherNavigationController *weakSelf = self;
-        task.handleError = ^{
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [weakSelf dismissLaunchLoadingOverlay];
-                [weakSelf setInteractionEnabled:YES forDownloading:YES];
-                if (weakSelf.task == task) weakSelf.task = nil;
-                weakSelf.progressVC = nil;
-            });
-        };
-        task.handleCancel = ^{
-            dispatch_async(dispatch_get_main_queue(), ^{
-                @try {
-                    [task.progress removeObserver:weakSelf forKeyPath:@"fractionCompleted"];
-                } @catch(id anException) {}
-                weakSelf.progressViewMain.observedProgress = nil;
-                [weakSelf setInteractionEnabled:YES forDownloading:YES];
-                if (weakSelf.task == task) weakSelf.task = nil;
-                weakSelf.progressVC = nil;
-            });
-        };
-        [task downloadModpackFromAPI:notification.object detail:userInfo[@"detail"] atIndex:[userInfo[@"index"] unsignedLongValue]];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (weakSelf.task != task || task.isCancelled) return;
-            weakSelf.progressViewMain.observedProgress = task.progress;
-            [task.progress addObserver:weakSelf
-                forKeyPath:@"fractionCompleted"
-                options:NSKeyValueObservingOptionInitial
-                context:ProgressObserverContext];
-        });
-    });
+    [self enqueueModpackDownloadFromAPI:notification.object
+        detail:notification.userInfo[@"detail"]
+        atIndex:[notification.userInfo[@"index"] unsignedLongValue]];
+}
+
+- (void)enqueueModpackDownloadFromAPI:(id)api detail:(NSDictionary *)detail atIndex:(NSUInteger)index {
+    __weak LauncherNavigationController *weakSelf = self;
+    [self enqueueResourceDownloadWithTitle:detail[@"title"] ?: localize(@"downloads.kind.modpack", nil)
+        subtitle:localize(@"downloads.kind.modpack", nil) kind:@"modpack"
+        retry:^{ [weakSelf enqueueModpackDownloadFromAPI:api detail:detail atIndex:index]; }
+        begin:^(MinecraftResourceDownloadTask *task) {
+            [task downloadModpackFromAPI:api detail:detail atIndex:index];
+        }];
 }
 
 - (void)invokeAfterJITEnabled:(void(^)(void))handler {
