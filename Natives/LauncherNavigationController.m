@@ -363,7 +363,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     [PLProfiles updateCurrent];
     [self.versionPickerView reloadAllComponents];
     // Reload selected profile info
-    self.profileSelectedAt = [PLProfiles.current.profiles.allKeys indexOfObject:PLProfiles.current.selectedProfileName];
+    self.profileSelectedAt = [PLProfiles.current.orderedProfileNames indexOfObject:PLProfiles.current.selectedProfileName];
     if (self.profileSelectedAt == -1) {
         // This instance has no profiles?
         return;
@@ -908,7 +908,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     // remote installer icons still load asynchronously through PLProfiles.
     UIImageView *iconView = (UIImageView *)self.versionTextField.leftView;
     iconView.frame = CGRectMake(0, 0, 40, 40);
-    [PLProfiles loadIconForProfile:PLProfiles.current.profiles.allValues[row]
+    [PLProfiles loadIconForProfile:PLProfiles.current.profiles[PLProfiles.current.orderedProfileNames[row]]
                    intoImageView:iconView
                             size:CGSizeMake(40, 40)];
     self.versionTextField.text = [self pickerView:pickerView titleForRow:row forComponent:component];
@@ -924,11 +924,11 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 }
 
 - (NSString *)pickerView:(UIPickerView *)pickerView titleForRow:(NSInteger)row forComponent:(NSInteger)component {
-    return PLProfiles.current.profiles.allValues[row][@"name"];
+    return PLProfiles.current.orderedProfileNames[row];
 }
 
 - (void)pickerView:(UIPickerView *)pickerView enumerateImageView:(UIImageView *)imageView forRow:(NSInteger)row forComponent:(NSInteger)component {
-    [PLProfiles loadIconForProfile:PLProfiles.current.profiles.allValues[row]
+    [PLProfiles loadIconForProfile:PLProfiles.current.profiles[PLProfiles.current.orderedProfileNames[row]]
                    intoImageView:imageView
                             size:CGSizeMake(40, 40)];
 }

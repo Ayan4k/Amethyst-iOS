@@ -23,7 +23,7 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
     kProfiles
 };
 
-@interface LauncherProfilesViewController () //<UIContextMenuInteractionDelegate>
+@interface LauncherProfilesViewController () <UITableViewDragDelegate, UITableViewDropDelegate>
 
 @property(nonatomic) UIBarButtonItem *createButtonItem;
 @end
@@ -82,6 +82,10 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
 
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+    // Long-press a profile to drag it into a new position.
+    self.tableView.dragInteractionEnabled = YES;
+    self.tableView.dragDelegate = self;
+    self.tableView.dropDelegate = self;
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -89,7 +93,7 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
 
     // Put navigation buttons back in place, keeping the update status
     // icon the menu installed instead of overwriting it.
-    self.navigationItem.rightBarButtonItems = @[[sidebarViewController drawAccountButton], self.createButtonItem, [sidebarViewController drawUpdateButton]];
+    self.navigationItem.rightBarButtonItems = @[[sidebarViewController drawAccountButton], self.createButtonItem, self.editButtonItem, [sidebarViewController drawUpdateButton]];
 
     // Pickup changes made in the profile editor and switching instance
     [PLProfiles updateCurrent];
@@ -177,7 +181,7 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
 }
 
 - (void)setupProfileCell:(UITableViewCell *) cell atRow:(NSInteger)row {
-    NSMutableDictionary *profile = PLProfiles.current.profiles.allValues[row];
+    NSMutableDictionary *profile = PLProfiles.current.profiles[PLProfiles.current.orderedProfileNames[row]];
 
     cell.textLabel.text = profile[@"name"];
     cell.detailTextLabel.text = profile[@"lastVersionId"];
@@ -225,7 +229,7 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
         return;
     }
 
-    [self actionEditProfile:PLProfiles.current.profiles.allValues[indexPath.row]];
+    [self actionEditProfile:PLProfiles.current.profiles[PLProfiles.current.orderedProfileNames[indexPath.row]]];
 }
 
 #pragma mark Context Menu configuration
@@ -245,7 +249,7 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
         [PLProfiles.current.profiles removeObjectForKey:cell.textLabel.text];
         if ([PLProfiles.current.selectedProfileName isEqualToString:cell.textLabel.text]) {
             // The one being deleted is the selected one, switch to the random one now
-            PLProfiles.current.selectedProfileName = PLProfiles.current.profiles.allKeys[0];
+            PLProfiles.current.selectedProfileName = PLProfiles.current.orderedProfileNames.firstObject;
             [self.navigationController performSelector:@selector(reloadProfileList)];
         } else {
             [PLProfiles.current save];
@@ -264,6 +268,69 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
         return UITableViewCellEditingStyleNone;
     }
     return UITableViewCellEditingStyleDelete;
+}
+
+#pragma mark Reordering profiles
+
+- (BOOL)tableView:(UITableView *)tableView canMoveRowAtIndexPath:(NSIndexPath *)indexPath {
+    return indexPath.section == kProfiles;
+}
+
+- (void)tableView:(UITableView *)tableView moveRowAtIndexPath:(NSIndexPath *)sourceIndexPath toIndexPath:(NSIndexPath *)destinationIndexPath {
+    NSMutableArray<NSString *> *names = PLProfiles.current.orderedProfileNames.mutableCopy;
+    NSString *name = names[sourceIndexPath.row];
+    [names removeObjectAtIndex:sourceIndexPath.row];
+    [names insertObject:name atIndex:destinationIndexPath.row];
+    // Selected profile is stored by name, so reordering never changes it.
+    [PLProfiles.current setProfileOrder:names];
+    [self.navigationController performSelector:@selector(reloadProfileList)];
+}
+
+- (NSIndexPath *)tableView:(UITableView *)tableView targetIndexPathForMoveFromRowAtIndexPath:(NSIndexPath *)sourceIndexPath toProposedIndexPath:(NSIndexPath *)proposedDestinationIndexPath {
+    if (proposedDestinationIndexPath.section != kProfiles) {
+        // Keep profiles inside their own section.
+        NSInteger row = proposedDestinationIndexPath.section < kProfiles ? 0
+            : (NSInteger)PLProfiles.current.profiles.count - 1;
+        return [NSIndexPath indexPathForRow:row inSection:kProfiles];
+    }
+    return proposedDestinationIndexPath;
+}
+
+- (NSArray<UIDragItem *> *)tableView:(UITableView *)tableView itemsForBeginningDragSession:(id<UIDragSession>)session atIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.section != kProfiles) return @[];
+    NSString *name = PLProfiles.current.orderedProfileNames[indexPath.row];
+    UIDragItem *item = [[UIDragItem alloc] initWithItemProvider:[[NSItemProvider alloc] initWithObject:name]];
+    item.localObject = name;
+    return @[item];
+}
+
+- (BOOL)tableView:(UITableView *)tableView canHandleDropSession:(id<UIDropSession>)session {
+    return session.localDragSession != nil;
+}
+
+- (UITableViewDropProposal *)tableView:(UITableView *)tableView dropSessionDidUpdate:(id<UIDropSession>)session withDestinationIndexPath:(NSIndexPath *)destinationIndexPath {
+    if (destinationIndexPath.section != kProfiles) {
+        return [[UITableViewDropProposal alloc] initWithDropOperation:UIDropOperationForbidden];
+    }
+    return [[UITableViewDropProposal alloc] initWithDropOperation:UIDropOperationMove intent:UITableViewDropIntentInsertAtDestinationIndexPath];
+}
+
+- (void)tableView:(UITableView *)tableView performDropWithCoordinator:(id<UITableViewDropCoordinator>)coordinator {
+    NSIndexPath *destination = coordinator.destinationIndexPath;
+    if (!destination || destination.section != kProfiles) return;
+    // Dropping below the last row reports row == count; clamp to the end.
+    if (destination.row >= (NSInteger)PLProfiles.current.profiles.count) {
+        destination = [NSIndexPath indexPathForRow:(NSInteger)PLProfiles.current.profiles.count - 1 inSection:kProfiles];
+    }
+    for (id<UITableViewDropItem> dropItem in coordinator.items) {
+        NSIndexPath *source = dropItem.sourceIndexPath;
+        if (!source) continue;
+        [tableView performBatchUpdates:^{
+            [self tableView:tableView moveRowAtIndexPath:source toIndexPath:destination];
+            [tableView moveRowAtIndexPath:source toIndexPath:destination];
+        } completion:nil];
+        [coordinator dropItem:dropItem.dragItem toRowAtIndexPath:destination];
+    }
 }
 
 @end

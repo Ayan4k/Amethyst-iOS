@@ -89,6 +89,32 @@ NSNotificationName const PLProfilesDidChangeNotification = @"PLProfilesDidChange
     return self.profileDict[@"profiles"];
 }
 
+- (NSArray<NSString *> *)orderedProfileNames {
+    NSDictionary *profiles = self.profiles;
+    NSMutableArray<NSString *> *ordered = [NSMutableArray arrayWithCapacity:profiles.count];
+    id saved = self.profileDict[@"profileOrder"];
+    if ([saved isKindOfClass:NSArray.class]) {
+        for (id name in saved) {
+            if ([name isKindOfClass:NSString.class] && profiles[name] && ![ordered containsObject:name]) {
+                [ordered addObject:name];
+            }
+        }
+    }
+    // New profiles (not in the saved order yet) go at the end, name-sorted so
+    // several appearing at once (installers) still get a stable order.
+    NSMutableArray<NSString *> *rest = profiles.allKeys.mutableCopy;
+    [rest removeObjectsInArray:ordered];
+    [rest sortUsingSelector:@selector(localizedStandardCompare:)];
+    [ordered addObjectsFromArray:rest];
+    return ordered;
+}
+
+- (void)setProfileOrder:(NSArray<NSString *> *)names {
+    self.profileDict[@"profileOrder"] = names.copy;
+    [self save];
+    [NSNotificationCenter.defaultCenter postNotificationName:PLProfilesDidChangeNotification object:self];
+}
+
 - (id)selectedProfile {
     NSString *name = self.selectedProfileName;
     if (name.length == 0) {

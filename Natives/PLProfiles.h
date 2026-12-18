@@ -29,6 +29,12 @@ FOUNDATION_EXPORT NSNotificationName const PLProfilesDidChangeNotification;
 - (id)initWithCurrentInstance;
 - (NSMutableDictionary<NSString *, NSMutableDictionary<NSString *, NSString *> *> *)profiles;
 
+// Profile names in the user's custom order (saved as "profileOrder" in
+// launcher_profiles.json). Names missing from the saved order (new profiles)
+// append at the end; stale names (deleted profiles) are ignored.
+- (NSArray<NSString *> *)orderedProfileNames;
+- (void)setProfileOrder:(NSArray<NSString *> *)names;
+
 - (NSMutableDictionary<NSString *, NSString *> *)selectedProfile;
 - (NSString *)selectedProfileName;
 - (void)setSelectedProfileName:(NSString *)name;
