@@ -611,12 +611,40 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         NSString *modsDir = [NSString stringWithFormat:@"%s/instances/%@/%@/mods",
             getenv("AME_HOME"), getPrefObject(@"general.game_directory"),
             [PLProfiles resolveKeyForCurrentProfile:@"gameDir"]].stringByStandardizingPath;
-        BOOL hasEssential = NO, hasMixinBooter127 = NO;
+        BOOL hasEssential = NO, hasMixinBooter127 = NO, hasIris = NO;
         for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:modsDir error:nil]) {
             NSString *lower = name.lowercaseString;
             if (![lower hasSuffix:@".jar"] || [lower hasSuffix:@".jar.disabled"]) continue;
             if ([lower containsString:@"essential"]) hasEssential = YES;
             if ([lower containsString:@"mixinbooter-12.7"]) hasMixinBooter127 = YES;
+            if ([lower hasPrefix:@"iris"]) hasIris = YES;
+        }
+        // Iris rejects the Metal backend itself on 26.3/26.4
+        // (IllegalArgumentException: unsupported Iris graphics backend:
+        // Metal, from Iris's GraphicsBackend.fromName during renderer
+        // init). The metallum Iris bridge only ships a 26.2 class set
+        // (classes262iris), so there is no bridge to save 26.3/26.4.
+        // Block with a clear message instead of a cryptic crash.
+        if (hasIris && [[PLProfiles resolveKeyForCurrentProfile:@"renderer"]
+                isEqualToString:@"metallum-metal"]) {
+            NSString *versionId = self.versionTextField.hasText
+                ? PLProfiles.current.profiles[self.versionTextField.text][@"lastVersionId"] : nil;
+            NSRange r = [versionId ?: @"" rangeOfString:@"26\\.[0-9]+"
+                options:NSRegularExpressionSearch];
+            NSString *mcVersion = r.location == NSNotFound ? nil
+                : [versionId substringWithRange:r];
+            if (mcVersion && ![mcVersion isEqualToString:@"26.2"]) {
+                UIAlertController *alert = [UIAlertController
+                    alertControllerWithTitle:@"Incompatible mods detected"
+                    message:[NSString stringWithFormat:
+                        @"Iris does not support the Metal renderer on Minecraft %@ yet, and the game will crash on launch.\n\nPlease remove Iris, switch the renderer to Zink or Vulkan, or play on Minecraft 26.2.",
+                        mcVersion]
+                    preferredStyle:UIAlertControllerStyleAlert];
+                [alert addAction:[UIAlertAction actionWithTitle:@"OK"
+                    style:UIAlertActionStyleDefault handler:nil]];
+                [self presentViewController:alert animated:YES completion:nil];
+                return;
+            }
         }
         if (hasEssential && hasMixinBooter127) {
             UIAlertController *alert = [UIAlertController

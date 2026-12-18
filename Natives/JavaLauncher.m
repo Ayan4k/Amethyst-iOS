@@ -810,7 +810,13 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
                 // ships inside its jar), which swaps the 26.2 class set
                 // for the Iris variant even when Iris is not installed.
                 // Only enable the bridge when an Iris jar is actually in
-                // the profile mods folder.
+                // the profile mods folder. The bridge only ships a 26.2
+                // class set (classes262iris in the agent jar, marker
+                // metallum_iris.mode says "26.2"), so on 26.3/26.4 there
+                // is no Iris variant to swap in and Iris itself rejects
+                // the Metal backend at renderer init. Keep the flag off
+                // there so the log does not claim a bridge that cannot
+                // run; the launcher blocks that combination up front.
                 BOOL irisInstalled = NO;
                 NSString *modsScanDir = [gameDir stringByAppendingPathComponent:@"mods"];
                 for (NSString *file in [fm contentsOfDirectoryAtPath:modsScanDir error:nil]) {
@@ -820,12 +826,14 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
                         break;
                     }
                 }
-                margv[++margc] = irisInstalled
+                BOOL irisBridge = irisInstalled && [mcVersion isEqualToString:@"26.2"];
+                margv[++margc] = irisBridge
                     ? "-Dmetallum.iris.bridge=1"
                     : "-Dmetallum.iris.bridge=0";
-                NSLog(@"[Metallum] iris bridge=%@ (Iris mod %@)",
-                      irisInstalled ? @"on" : @"off",
-                      irisInstalled ? @"installed" : @"not installed");
+                NSLog(@"[Metallum] iris bridge=%@ (Iris mod %@, mc %@)",
+                      irisBridge ? @"on" : @"off",
+                      irisInstalled ? @"installed" : @"not installed",
+                      mcVersion ?: @"unknown");
                 // Point LWJGL's SPIRV-Cross loader at the Frameworks copy.
                 // The agent's configureBundledSpvcLibrary would otherwise
                 // extract libspvc into $POJAV_HOME and set this property
