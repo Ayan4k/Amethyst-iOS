@@ -6,6 +6,7 @@
 #import "LauncherProfileEditorViewController.h"
 #import "LauncherProfilesViewController.h"
 //#import "NSFileManager+NRFileManager.h"
+#import "PLBackupManager.h"
 #import "PLProfiles.h"
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunguarded-availability-new"
@@ -80,6 +81,16 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
             actionWithTitle:@"Modpack" image:nil
             identifier:@"modpack" handler:^(UIAction *action) {
                 [self actionCreateModpackProfile];
+            }],
+        [UIAction
+            actionWithTitle:localize(@"backup.profile.import_action", nil)
+            image:[UIImage systemImageNamed:@"square.and.arrow.down"]
+            identifier:@"import_shared_profile" handler:^(UIAction *action) {
+                [PLBackupManager importFromViewController:self completion:^{
+                    [PLProfiles updateCurrent];
+                    [self.tableView reloadData];
+                    [self.navigationController performSelector:@selector(reloadProfileList)];
+                }];
             }]
     ]];
     self.createButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd menu:createMenu];
@@ -701,6 +712,19 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
         delete.image = [UIImage systemImageNamed:@"trash"];
         [actions addObject:delete];
     }
+    // Share this profile as one file (settings + mod list).
+    UIContextualAction *share = [UIContextualAction
+        contextualActionWithStyle:UIContextualActionStyleNormal
+        title:localize(@"backup.profile.share_action", nil)
+        handler:^(UIContextualAction *action, UIView *sourceView, void (^completion)(BOOL)) {
+            [PLBackupManager shareProfileNamed:name
+                            fromViewController:weakSelf
+                                    sourceView:sourceView];
+            completion(YES);
+        }];
+    share.image = [UIImage systemImageNamed:@"square.and.arrow.up"];
+    share.backgroundColor = [UIColor systemBlueColor];
+    [actions addObject:share];
     UIContextualAction *clean = [UIContextualAction
         contextualActionWithStyle:UIContextualActionStyleNormal
         title:localize(@"Clean cache", nil)

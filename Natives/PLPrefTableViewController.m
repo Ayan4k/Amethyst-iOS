@@ -144,6 +144,10 @@
             @"curseforge_api_key": @"curseforge mods api key",
             @"reset_settings": @"reset defaults erase",
             @"reset_warnings": @"reset warnings",
+            @"backup_export": @"backup restore export import save settings profiles share",
+            @"backup_import": @"backup restore export import profile share",
+            @"world_backup_reminder": @"backup world worlds reminder save",
+            @"world_backup_now": @"backup world worlds save copy",
         };
     });
     return keywords[key] ?: @"";

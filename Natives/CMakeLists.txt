@@ -187,6 +187,7 @@ add_executable(AngelAuraAmethyst
   PLPickerView.m
   PLPreferences.m
   PLPrefTableViewController.m
+  PLBackupManager.m
   PLProfiles.m
   RendererCrashTracker.m
   SceneDelegate.m

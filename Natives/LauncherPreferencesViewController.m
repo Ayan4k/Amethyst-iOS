@@ -10,6 +10,7 @@
 #import "LauncherPrefContCfgViewController.h"
 #import "LauncherPrefMouseCursorViewController.h"
 #import "LauncherPrefManageJREViewController.h"
+#import "PLBackupManager.h"
 #import "UIKit+hook.h"
 
 #import "config.h"
@@ -79,6 +80,41 @@
               @"icon": @"clock",
               @"type": self.typeSwitch,
               @"enableCondition": whenNotInGame
+            },
+            @{@"key": @"backup_export",
+              @"hasDetail": @YES,
+              @"icon": @"archivebox",
+              @"type": self.typeButton,
+              @"enableCondition": whenNotInGame,
+              @"action": ^void(){
+                  [PLBackupManager exportBackupFromViewController:self sourceView:self.view];
+              }
+            },
+            @{@"key": @"backup_import",
+              @"hasDetail": @YES,
+              @"icon": @"square.and.arrow.down",
+              @"type": self.typeButton,
+              @"enableCondition": whenNotInGame,
+              @"action": ^void(){
+                  [PLBackupManager importFromViewController:self completion:^{
+                      [self.tableView reloadData];
+                  }];
+              }
+            },
+            @{@"key": @"world_backup_reminder",
+              @"hasDetail": @YES,
+              @"icon": @"bell.badge",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame
+            },
+            @{@"key": @"world_backup_now",
+              @"hasDetail": @YES,
+              @"icon": @"externaldrive.badge.timemachine",
+              @"type": self.typeButton,
+              @"enableCondition": whenNotInGame,
+              @"action": ^void(){
+                  [PLBackupManager backupWorldsNowFromViewController:self];
+              }
             },
             @{@"key": @"prelaunch_check",
               @"hasDetail": @YES,
