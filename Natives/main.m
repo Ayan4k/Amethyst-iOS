@@ -102,6 +102,55 @@ bool init_checkForJailbreak() {
     return opendir("/Applications") != NULL;
 }
 
+// LiveContainer sets LC_HOME_PATH in the guest process (same check as
+// BuiltinJIT.isRunningInLiveContainer). NSBundle.mainBundle is swapped to the
+// guest bundle, so the host version comes from dyld image 0, which is still
+// the LiveContainer executable (or LiveProcess.appex inside it in multitask
+// mode): walk up to the outermost .app and read its Info.plist.
+static NSString *liveContainerVersion(void) {
+    const char *lcHome = getenv("LC_HOME_PATH");
+    if (lcHome == NULL || lcHome[0] != '/') {
+        return nil;
+    }
+    @try {
+        const char *image0 = _dyld_get_image_name(0);
+        if (image0 == NULL) {
+            return @"unknown";
+        }
+        NSString *path = @(image0);
+        // Never report the guest bundle stored under LiveContainer as the host.
+        NSString *guestApps = [@(lcHome) stringByAppendingPathComponent:@"Documents/Applications"];
+        if ([path hasPrefix:guestApps]) {
+            return @"unknown";
+        }
+        NSString *appPath = nil;
+        NSString *current = path;
+        while (current.length > 1) {
+            if ([current.pathExtension isEqualToString:@"app"]) {
+                appPath = current; // keep walking: outermost .app is the host
+            }
+            NSString *parent = current.stringByDeletingLastPathComponent;
+            if ([parent isEqualToString:current]) {
+                break;
+            }
+            current = parent;
+        }
+        if (appPath == nil) {
+            return @"unknown";
+        }
+        NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:
+            [appPath stringByAppendingPathComponent:@"Info.plist"]];
+        NSString *version = info[@"CFBundleShortVersionString"];
+        NSString *build = info[@"CFBundleVersion"];
+        if (version.length > 0 && build.length > 0 && ![version isEqualToString:build]) {
+            return [NSString stringWithFormat:@"%@ (%@)", version, build];
+        }
+        return version.length > 0 ? version : @"unknown";
+    } @catch (NSException *exception) {
+        return @"unknown";
+    }
+}
+
 void init_logDeviceAndVer(char *argument) {
     // Amethyst version
     NSLog(@"[Pre-Init] Amethyst INIT!");
@@ -121,6 +170,12 @@ void init_logDeviceAndVer(char *argument) {
     
     NSLog(@"[Pre-Init] Device: %@", [HostManager GetModelName]);
     NSLog(@"[Pre-Init] %@ (%s)", UIDevice.currentDevice.completeOSVersion, type);
+    NSString *lcVersion = liveContainerVersion();
+    if (lcVersion != nil) {
+        NSLog(@"[Pre-Init] LiveContainer version: %@", lcVersion);
+    } else {
+        NSLog(@"[Pre-Init] LiveContainer: not detected (standalone)");
+    }
     
     NSLog(@"[Pre-init] Entitlements availability:");
     printEntitlementAvailability(@"com.apple.developer.kernel.extended-virtual-addressing");
