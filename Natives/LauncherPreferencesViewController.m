@@ -80,6 +80,12 @@
               @"type": self.typeSwitch,
               @"enableCondition": whenNotInGame
             },
+            @{@"key": @"prelaunch_check",
+              @"hasDetail": @YES,
+              @"icon": @"checklist",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame
+            },
             @{@"key": @"debug_logging",
               @"hasDetail": @YES,
               @"icon": @"doc.badge.gearshape",

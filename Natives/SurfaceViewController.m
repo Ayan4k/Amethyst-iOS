@@ -302,6 +302,10 @@ static __weak SurfaceViewController *touchOwner;
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    // Game surface is on screen: the launcher's loading overlay (shown
+    // by LauncherNavigationController) listens for this and fades out.
+    [NSNotificationCenter.defaultCenter
+        postNotificationName:@"AmethystGameSurfaceReadyNotification" object:self];
     self.gameViewVisible = YES;
     [self gameDisplayEnvironmentChanged:nil];
     [self setNeedsUpdateOfPrefersPointerLocked];

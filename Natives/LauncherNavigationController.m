@@ -21,6 +21,7 @@
 #import "ios_uikit_bridge.h"
 #import "utils.h"
 #import "jit/BuiltinJIT.h"
+#import "jit/LoopbackVPN.h"
 
 #import <objc/runtime.h>
 #include <sys/time.h>
@@ -43,6 +44,16 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 @property(nonatomic) UIVisualEffectView* playGlassView;
 @property(nonatomic) UIVisualEffectView* selectorGlassView;
 @property(nonatomic) int profileSelectedAt;
+// Pre-launch check + launch loading overlay.
+@property(nonatomic) BOOL prelaunchCheckInFlight;
+@property(nonatomic) UIView *launchLoadingView;
+@property(nonatomic) UILabel *launchLoadingStatusLabel;
+@property(nonatomic) NSInteger launchLoadingGeneration;
+@property(nonatomic) NSString *pendingLaunchProfileName;
+@property(nonatomic) NSString *pendingLaunchVersionId;
+- (void)launchMinecraftWithPrelaunchCheck:(UIButton *)sender;
+- (void)showLaunchLoadingOverlayWithStatus:(NSString *)status;
+- (void)dismissLaunchLoadingOverlay;
 
 @end
 
@@ -117,6 +128,11 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     [NSNotificationCenter.defaultCenter addObserver:self
         selector:@selector(applyAccentColor)
         name:LauncherThemeDidChangeNotification object:nil];
+    // Posted by SurfaceViewController when the game surface is on
+    // screen; fades the launch loading overlay out.
+    [NSNotificationCenter.defaultCenter addObserver:self
+        selector:@selector(dismissLaunchLoadingOverlay)
+        name:@"AmethystGameSurfaceReadyNotification" object:nil];
 
     if ([self respondsToSelector:@selector(setNeedsUpdateOfScreenEdgesDeferringSystemGestures)]) {
         [self setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
@@ -711,6 +727,8 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     [self setInteractionEnabled:NO forDownloading:YES];
 
     NSString *versionId = PLProfiles.current.profiles[self.versionTextField.text][@"lastVersionId"];
+    self.pendingLaunchProfileName = self.versionTextField.text;
+    self.pendingLaunchVersionId = versionId;
     NSDictionary *object = [remoteVersionList filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"(id == %@)", versionId]].firstObject;
     if (!object) {
         object = @{
@@ -725,6 +743,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         __weak LauncherNavigationController *weakSelf = self;
         task.handleError = ^{
             dispatch_async(dispatch_get_main_queue(), ^{
+                [weakSelf dismissLaunchLoadingOverlay];
                 [weakSelf setInteractionEnabled:YES forDownloading:YES];
                 if (weakSelf.task == task) weakSelf.task = nil;
                 weakSelf.progressVC = nil;
@@ -753,6 +772,217 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     });
 }
 
+
+#pragma mark - Pre-launch check
+
+// Before Play: VPN connected, Memory Limit entitlement, JIT readiness
+// (same status logic as the Setup signs / menu status bar). All good
+// launches immediately with no extra tap; anything not ready shows a
+// warning sheet with a check/cross per item and Launch anyway / Cancel.
+// Can be turned off in Settings (general.prelaunch_check, searchable).
+- (void)launchMinecraftWithPrelaunchCheck:(UIButton *)sender {
+    if (!getPrefBool(@"general.prelaunch_check") || self.task) {
+        [self launchMinecraft:sender];
+        return;
+    }
+    if (self.prelaunchCheckInFlight) return;
+    self.prelaunchCheckInFlight = YES;
+    [LoopbackVPN.shared start];
+    [LoopbackVPN.shared refreshStatus];
+    __weak LauncherNavigationController *weakSelf = self;
+    // Entitlement / pairing-file reads stay off the main thread, like
+    // the Setup screen; this is a quick read, not a launch delay.
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BOOL memoryEnabled = getEntitlementValue(@"com.apple.developer.kernel.increased-memory-limit");
+        BOOL jitEnabled = isJITEnabled(false);
+        BOOL jitUnavailable = BuiltinJIT.unavailableReason != nil;
+        BOOL hasPairing = BuiltinJIT.shared.hasPairingFile;
+        LoopbackVPNStatus vpn = LoopbackVPN.shared.status;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LauncherNavigationController *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            strongSelf.prelaunchCheckInFlight = NO;
+            // Where JIT/VPN/memory entitlement do not apply (Mac
+            // Catalyst, simulator, TV, debug skip), do not nag.
+            BOOL notApplicable = NSProcessInfo.processInfo.macCatalystApp ||
+                getenv("SIMULATOR_DEVICE_NAME") != NULL ||
+                realUIIdiom == UIUserInterfaceIdiomTV ||
+                getPrefBool(@"debug.debug_skip_wait_jit");
+            BOOL vpnOK = notApplicable || jitEnabled ||
+                vpn == LoopbackVPNStatusWireGuardConnected ||
+                vpn == LoopbackVPNStatusLocalDevVPNConnected;
+            BOOL memoryOK = notApplicable || memoryEnabled;
+            // JIT attaches on launch; ready means already enabled, or
+            // set up (pairing file present, helper available) so the
+            // launch-time attach can run. The VPN row above covers the
+            // tunnel that attach needs.
+            BOOL jitOK = notApplicable || jitEnabled ||
+                (hasPairing && !jitUnavailable);
+            NSLog(@"[Prelaunch] vpn=%d memory=%d jit=%d (status=%ld pairing=%d unavailable=%d)",
+                  vpnOK, memoryOK, jitOK, (long)vpn, hasPairing, jitUnavailable);
+            if (vpnOK && memoryOK && jitOK) {
+                [strongSelf launchMinecraft:sender];
+                return;
+            }
+            NSString *message = [NSString stringWithFormat:@"%@\n\n%@ %@\n%@ %@\n%@ %@",
+                localize(@"prelaunch.message", nil),
+                vpnOK ? @"\u2713" : @"\u2717", localize(@"prelaunch.vpn", nil),
+                memoryOK ? @"\u2713" : @"\u2717", localize(@"prelaunch.memory", nil),
+                jitOK ? @"\u2713" : @"\u2717", localize(@"prelaunch.jit", nil)];
+            UIAlertController *alert = [UIAlertController
+                alertControllerWithTitle:localize(@"prelaunch.title", nil)
+                message:message
+                preferredStyle:UIAlertControllerStyleActionSheet];
+            [alert addAction:[UIAlertAction
+                actionWithTitle:localize(@"prelaunch.launch_anyway", nil)
+                style:UIAlertActionStyleDefault
+                handler:^(UIAlertAction *action) {
+                    [strongSelf launchMinecraft:sender];
+                }]];
+            [alert addAction:[UIAlertAction
+                actionWithTitle:localize(@"Cancel", nil)
+                style:UIAlertActionStyleCancel handler:nil]];
+            // Action sheets need a popover anchor on iPad; anchor to the
+            // Play capsule so portrait layout is untouched.
+            UIView *anchor = strongSelf.buttonInstall ?: strongSelf.view;
+            alert.popoverPresentationController.sourceView = anchor;
+            alert.popoverPresentationController.sourceRect = anchor.bounds;
+            [strongSelf presentViewController:alert animated:YES completion:nil];
+        });
+    });
+}
+
+#pragma mark - Launch loading overlay
+
+// Amethyst-branded overlay over the (black) game surface while Minecraft
+// starts: app logo, profile + version, spinner and status text. It is
+// added to the window, never takes touches, and is removed when the
+// game surface appears, when the launch fails/cancels, or after a
+// safety timeout -- it can never block the game or the player.
+- (void)showLaunchLoadingOverlayWithStatus:(NSString *)status {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self showLaunchLoadingOverlayWithStatus:status];
+        });
+        return;
+    }
+    if (self.launchLoadingView) {
+        self.launchLoadingStatusLabel.text = status;
+        [self.launchLoadingView.superview bringSubviewToFront:self.launchLoadingView];
+        return;
+    }
+    UIWindow *window = self.view.window;
+    if (!window) {
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if ([scene isKindOfClass:UIWindowScene.class]) {
+                window = ((UIWindowScene *)scene).windows.firstObject;
+                if (window) break;
+            }
+        }
+    }
+    if (!window) return; // no window: never block the launch on the overlay
+
+    UIView *overlay = [[UIView alloc] initWithFrame:window.bounds];
+    overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    overlay.backgroundColor = [UIColor colorWithRed:0.07 green:0.05 blue:0.13 alpha:1];
+    overlay.userInteractionEnabled = NO;
+    overlay.alpha = 0;
+
+    UIStackView *stack = [[UIStackView alloc] init];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.alignment = UIStackViewAlignmentCenter;
+    stack.spacing = 14;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [overlay addSubview:stack];
+
+    UIImage *logo = [UIImage imageNamed:@"AppLogo"] ?: [UIImage systemImageNamed:@"cube.fill"];
+    UIImageView *logoView = [[UIImageView alloc] initWithImage:logo];
+    logoView.contentMode = UIViewContentModeScaleAspectFit;
+    [logoView.widthAnchor constraintEqualToConstant:96].active = YES;
+    [logoView.heightAnchor constraintEqualToConstant:96].active = YES;
+    [stack addArrangedSubview:logoView];
+
+    UILabel *title = [[UILabel alloc] init];
+    title.text = @"Amethyst";
+    title.font = [UIFont systemFontOfSize:28 weight:UIFontWeightBold];
+    title.textColor = UIColor.whiteColor;
+    [stack addArrangedSubview:title];
+
+    NSMutableArray<NSString *> *detailParts = [NSMutableArray array];
+    if (self.pendingLaunchProfileName.length > 0) {
+        [detailParts addObject:self.pendingLaunchProfileName];
+    }
+    if (self.pendingLaunchVersionId.length > 0) {
+        [detailParts addObject:self.pendingLaunchVersionId];
+    }
+    if (detailParts.count > 0) {
+        UILabel *detail = [[UILabel alloc] init];
+        detail.text = [detailParts componentsJoinedByString:@" \u2022 "];
+        detail.font = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
+        detail.textColor = [UIColor colorWithWhite:1 alpha:0.75];
+        detail.textAlignment = NSTextAlignmentCenter;
+        detail.numberOfLines = 2;
+        [stack addArrangedSubview:detail];
+    }
+
+    UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc]
+        initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
+    spinner.color = UIColor.whiteColor;
+    [spinner startAnimating];
+    [stack addArrangedSubview:spinner];
+
+    UILabel *statusLabel = [[UILabel alloc] init];
+    statusLabel.text = status;
+    statusLabel.font = [UIFont systemFontOfSize:15];
+    statusLabel.textColor = [UIColor colorWithWhite:1 alpha:0.85];
+    statusLabel.textAlignment = NSTextAlignmentCenter;
+    [stack addArrangedSubview:statusLabel];
+    self.launchLoadingStatusLabel = statusLabel;
+
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.centerXAnchor constraintEqualToAnchor:overlay.centerXAnchor],
+        [stack.centerYAnchor constraintEqualToAnchor:overlay.centerYAnchor],
+        [stack.leadingAnchor constraintGreaterThanOrEqualToAnchor:overlay.leadingAnchor constant:24],
+        [stack.trailingAnchor constraintLessThanOrEqualToAnchor:overlay.trailingAnchor constant:-24],
+    ]];
+
+    self.launchLoadingView = overlay;
+    NSInteger generation = ++self.launchLoadingGeneration;
+    [window addSubview:overlay];
+    [UIView animateWithDuration:0.2 animations:^{ overlay.alpha = 1; }];
+    NSLog(@"[LaunchLoading] overlay shown profile=%@ version=%@",
+          self.pendingLaunchProfileName, self.pendingLaunchVersionId);
+    // Safety net: even if the surface-ready notification never arrives
+    // (failed start, unexpected path), the overlay removes itself.
+    __weak LauncherNavigationController *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (weakSelf && weakSelf.launchLoadingGeneration == generation) {
+            NSLog(@"[LaunchLoading] safety timeout, removing overlay");
+            [weakSelf dismissLaunchLoadingOverlay];
+        }
+    });
+}
+
+- (void)dismissLaunchLoadingOverlay {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self dismissLaunchLoadingOverlay];
+        });
+        return;
+    }
+    UIView *overlay = self.launchLoadingView;
+    if (!overlay) return;
+    self.launchLoadingView = nil;
+    self.launchLoadingStatusLabel = nil;
+    self.launchLoadingGeneration++;
+    [UIView animateWithDuration:0.25 animations:^{
+        overlay.alpha = 0;
+    } completion:^(BOOL finished) {
+        [overlay removeFromSuperview];
+    }];
+}
+
 - (void)performInstallOrCancelDownload:(id)sender {
     BOOL usesBarButtonItem = [sender isKindOfClass:UIBarButtonItem.class];
     if (self.task) {
@@ -767,7 +997,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         if (usesBarButtonItem) {
             sender = ((UIBarButtonItem *)sender).buttonGlassView;
         }
-        [self launchMinecraft:sender];
+        [self launchMinecraftWithPrelaunchCheck:sender];
     }
 }
 
@@ -834,10 +1064,10 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     // here first or those alerts would never show.
     if (self.presentedViewController) {
         [self dismissViewControllerAnimated:YES completion:^{
-            [self launchMinecraft:self.buttonInstall];
+            [self launchMinecraftWithPrelaunchCheck:self.buttonInstall];
         }];
     } else {
-        [self launchMinecraft:self.buttonInstall];
+        [self launchMinecraftWithPrelaunchCheck:self.buttonInstall];
     }
 }
 
@@ -877,8 +1107,26 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         self.progressViewMain.observedProgress = nil;
         if (self.task.metadata) {
             __block NSDictionary *metadata = self.task.metadata;
-            [self invokeAfterJITEnabled:^{
-                UIKit_launchMinecraftSurfaceVC(self.view.window, metadata);
+            // Branded loading overlay instead of the black game surface
+            // while JIT attaches and Minecraft starts. It never takes
+            // touches and never delays the launch: the JIT alert (if
+            // any) presents above it, and it fades out when the game
+            // surface appears, on failure, or after a safety timeout.
+            [self showLaunchLoadingOverlayWithStatus:
+                localize(@"launch.loading.preparing", nil)];
+            __weak LauncherNavigationController *weakSelf = self;
+            [self invokeAfterJITEnabledFromPresenter:self handler:^{
+                [weakSelf showLaunchLoadingOverlayWithStatus:
+                    localize(@"launch.loading.starting", nil)];
+                UIKit_launchMinecraftSurfaceVC(weakSelf.view.window, metadata);
+            } failure:^(NSString *message) {
+                [weakSelf dismissLaunchLoadingOverlay];
+                // The JIT cancel path reports a cancellation message;
+                // the player just cancelled, so no error dialog for it.
+                if (message.length > 0 &&
+                    ![message containsString:@"cancelled"]) {
+                    showDialog(localize(@"Error", nil), message);
+                }
             }];
         } else {
             [self reloadProfileList];
@@ -900,6 +1148,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         __weak LauncherNavigationController *weakSelf = self;
         task.handleError = ^{
             dispatch_async(dispatch_get_main_queue(), ^{
+                [weakSelf dismissLaunchLoadingOverlay];
                 [weakSelf setInteractionEnabled:YES forDownloading:YES];
                 if (weakSelf.task == task) weakSelf.task = nil;
                 weakSelf.progressVC = nil;

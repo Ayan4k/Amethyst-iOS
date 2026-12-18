@@ -116,7 +116,7 @@ static const NSUInteger kMaxLogLines = 2000;
 // are shared as-is; large ones are copied to a bounded head+tail file
 // (header kept for environment info, tail kept for the crash) so the
 // share sheet never has to chew through a multi-megabyte log.
-- (NSURL *)preparedShareURLForLatestlog {
++ (NSURL *)preparedShareURLForLatestlog {
     const char *home = getenv("AME_HOME");
     if (!home) return nil;
     NSString *path = [NSString stringWithFormat:@"%s/latestlog.txt", home];
@@ -150,7 +150,7 @@ static const NSUInteger kMaxLogLines = 2000;
     return [NSURL fileURLWithPath:sharePath];
 }
 
-- (void)actionShareLatestlog {
++ (void)shareLatestlogFromPresenter:(UIViewController *)presenter sourceView:(UIView *)sourceView {
     if (shareInProgress) return;
     shareInProgress = YES;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -160,11 +160,19 @@ static const NSUInteger kMaxLogLines = 2000;
             NSArray *items = shareURL ? @[@"latestlog.txt", shareURL] : @[@"latestlog.txt was not available"];
             UIActivityViewController *activityVC = [[UIActivityViewController alloc]
                 initWithActivityItems:items applicationActivities:nil];
-            activityVC.popoverPresentationController.sourceView = self.navigationBar;
-            activityVC.popoverPresentationController.sourceRect = self.navigationBar.bounds;
-            [currentVC() presentViewController:activityVC animated:YES completion:nil];
+            UIView *anchor = sourceView ?: presenter.view;
+            activityVC.popoverPresentationController.sourceView = anchor;
+            activityVC.popoverPresentationController.sourceRect = anchor.bounds;
+            UIViewController *target = presenter ?: currentVC();
+            if (target.view.window) {
+                [target presentViewController:activityVC animated:YES completion:nil];
+            }
         });
     });
+}
+
+- (void)actionShareLatestlog {
+    [PLLogOutputView shareLatestlogFromPresenter:currentVC() sourceView:self.navigationBar];
 }
 
 - (NSString *)latestLogTailWithMaxCharacters:(NSUInteger)maxCharacters {

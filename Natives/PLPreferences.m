@@ -94,6 +94,7 @@
         NSDictionary *general = @{
             @"game_directory": @"default",
             @"playtime": @YES,
+            @"prelaunch_check": @YES,
             @"hidden_sidebar": @(realUIIdiom == UIUserInterfaceIdiomPhone),
             @"appicon": @"AppIcon-Light",
             @"custom_background": @NO,

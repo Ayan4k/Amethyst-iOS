@@ -212,7 +212,24 @@ static BOOL playtimeObserversInstalled;
         }
         PLProfiles *profiles = PLProfiles.current;
         NSDictionary *profile = profiles.selectedProfile;
-        if (!profile || ![self playtimeEnabledForProfile:profile]) {
+        if (!profile) {
+            return;
+        }
+        // Statistics / Recently Played: count this session and stamp
+        // last played on every launch, whether or not playtime
+        // tracking is enabled. Stored as strings in the profile like
+        // playtimeSeconds, so they travel with it in
+        // launcher_profiles.json ("lastPlayedAt" is epoch seconds).
+        NSMutableDictionary *mutableProfile =
+            profiles.profiles[profiles.selectedProfileName];
+        if ([mutableProfile isKindOfClass:NSMutableDictionary.class]) {
+            long long sessions = [mutableProfile[@"sessionCount"] longLongValue];
+            mutableProfile[@"sessionCount"] = [NSString stringWithFormat:@"%lld", sessions + 1];
+            mutableProfile[@"lastPlayedAt"] = [NSString stringWithFormat:@"%lld",
+                (long long)NSDate.date.timeIntervalSince1970];
+            [profiles save];
+        }
+        if (![self playtimeEnabledForProfile:profile]) {
             return;
         }
         playtimeProfileName = [profiles.selectedProfileName copy];

@@ -11,6 +11,7 @@
 #import "LauncherProfilesViewController.h"
 #import "jit/LoopbackVPN.h"
 #import "installer/ModrinthModsViewController.h"
+#import "PLLogOutputView.h"
 #import "PLProfiles.h"
 #import "UIButton+AFNetworking.h"
 #import "UIImageView+AFNetworking.h"
@@ -20,6 +21,159 @@
 
 #include "config.h"
 #include <dlfcn.h>
+
+
+// MARK: - Statistics screen (main menu)
+//
+// Reads the playtime data already stored per profile in
+// launcher_profiles.json ("playtimeSeconds", plus "sessionCount" and
+// "lastPlayedAt" stamped when a session starts). Stored totals are shown
+// as-is: opening this screen is the explicit request to see them, even
+// for a profile whose playtime display is turned off elsewhere.
+static NSString *AMEStatsFormattedDuration(NSTimeInterval seconds) {
+    long long total = (long long)MAX(0, seconds);
+    long long days = total / 86400;
+    long long hours = (total % 86400) / 3600;
+    long long minutes = (total % 3600) / 60;
+    if (days > 0) return [NSString stringWithFormat:@"%lldd %lldh", days, hours];
+    if (hours > 0) return [NSString stringWithFormat:@"%lldh %lldm", hours, minutes];
+    if (minutes > 0) return [NSString stringWithFormat:@"%lldm", minutes];
+    return [NSString stringWithFormat:@"%llds", total];
+}
+
+@interface AMEStatisticsViewController : UITableViewController
+@property(nonatomic) NSArray<NSArray<NSString *> *> *summaryRows;
+@property(nonatomic) NSArray<NSArray<NSString *> *> *profileRows;
+@end
+
+@implementation AMEStatisticsViewController
+
+- (instancetype)init {
+    self = [super initWithStyle:UITableViewStyleInsetGrouped];
+    self.title = localize(@"statistics.title", nil);
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+        initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+        target:self action:@selector(dismissStatistics)];
+    [self reloadStatistics];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self reloadStatistics];
+    [self.tableView reloadData];
+}
+
+- (void)dismissStatistics {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)reloadStatistics {
+    PLProfiles *profiles = PLProfiles.current;
+    NSTimeInterval totalSeconds = 0;
+    long long totalSessions = 0;
+    NSString *mostPlayedName = nil;
+    NSTimeInterval mostPlayedSeconds = -1;
+    NSString *lastPlayedName = nil;
+    NSTimeInterval lastPlayedAt = 0;
+    NSMutableArray<NSDictionary *> *perProfile = [NSMutableArray array];
+
+    for (NSString *name in profiles.orderedProfileNames) {
+        NSDictionary *profile = profiles.profiles[name];
+        if (![profile isKindOfClass:NSDictionary.class]) continue;
+        NSTimeInterval seconds = MAX(0, [profile[@"playtimeSeconds"] doubleValue]);
+        long long sessions = MAX(0, [profile[@"sessionCount"] longLongValue]);
+        NSTimeInterval playedAt = [profile[@"lastPlayedAt"] doubleValue];
+        totalSeconds += seconds;
+        totalSessions += sessions;
+        if (seconds > mostPlayedSeconds) {
+            mostPlayedSeconds = seconds;
+            mostPlayedName = name;
+        }
+        if (playedAt > lastPlayedAt) {
+            lastPlayedAt = playedAt;
+            lastPlayedName = name;
+        }
+        [perProfile addObject:@{@"name": name, @"seconds": @(seconds),
+                                @"sessions": @(sessions), @"lastPlayedAt": @(playedAt)}];
+    }
+    [perProfile sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [b[@"seconds"] compare:a[@"seconds"]];
+    }];
+
+    NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+    formatter.dateStyle = NSDateFormatterMediumStyle;
+    formatter.timeStyle = NSDateFormatterShortStyle;
+    NSString *lastPlayedValue = localize(@"statistics.never", nil);
+    if (lastPlayedName && lastPlayedAt > 0) {
+        lastPlayedValue = [NSString stringWithFormat:@"%@ - %@",
+            lastPlayedName,
+            [formatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:lastPlayedAt]]];
+    }
+    self.summaryRows = @[
+        @[localize(@"statistics.total_playtime", nil), AMEStatsFormattedDuration(totalSeconds)],
+        @[localize(@"statistics.most_played", nil),
+          mostPlayedName && mostPlayedSeconds > 0
+              ? [NSString stringWithFormat:@"%@ - %@", mostPlayedName,
+                    AMEStatsFormattedDuration(mostPlayedSeconds)]
+              : localize(@"statistics.never", nil)],
+        @[localize(@"statistics.last_played", nil), lastPlayedValue],
+        @[localize(@"statistics.sessions", nil),
+          [NSString stringWithFormat:@"%lld", totalSessions]],
+    ];
+
+    NSMutableArray<NSArray<NSString *> *> *rows = [NSMutableArray array];
+    for (NSDictionary *entry in perProfile) {
+        NSMutableString *detail = [NSMutableString stringWithString:
+            AMEStatsFormattedDuration([entry[@"seconds"] doubleValue])];
+        long long sessions = [entry[@"sessions"] longLongValue];
+        if (sessions > 0) {
+            [detail appendFormat:@" - %lld %@", sessions,
+                localize(@"statistics.sessions", nil).lowercaseString];
+        }
+        NSTimeInterval playedAt = [entry[@"lastPlayedAt"] doubleValue];
+        if (playedAt > 0) {
+            [detail appendFormat:@" - %@",
+                [formatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:playedAt]]];
+        }
+        [rows addObject:@[entry[@"name"], detail]];
+    }
+    if (rows.count == 0 || totalSeconds <= 0) {
+        [rows insertObject:@[localize(@"statistics.none_yet", nil), @""] atIndex:0];
+    }
+    self.profileRows = rows;
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return 2;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    return section == 1 ? localize(@"statistics.profiles", nil) : nil;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return section == 0 ? self.summaryRows.count : self.profileRows.count;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [[UITableViewCell alloc]
+        initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+    NSArray<NSString *> *row = indexPath.section == 0
+        ? self.summaryRows[indexPath.row] : self.profileRows[indexPath.row];
+    cell.textLabel.text = row[0];
+    cell.textLabel.numberOfLines = 0;
+    cell.detailTextLabel.text = row[1];
+    cell.detailTextLabel.numberOfLines = 0;
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    return cell;
+}
+
+@end
 
 @implementation LauncherMenuCustomItem
 
@@ -88,6 +242,10 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
 @property(nonatomic) BOOL updateCheckInFlight;
 @property(nonatomic) BOOL manualUpdateCheck;
 @property(nonatomic) NSDate *lastUpdateCheckDate;
+// Dismissible update banner in the menu (table header), shown for the
+// available version until dismissed for that exact version.
+@property(nonatomic) NSString *updateBannerShownVersion;
+- (void)refreshUpdateBanner;
 - (UIBarButtonItem *)drawUpdateButton;
 - (void)refreshUpdateButton;
 - (UIViewController *)amethystTopViewController;
@@ -132,29 +290,6 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
     
     [self.options addObject:
      (id)[LauncherMenuCustomItem
-          title:localize(@"login.menu.sendlogs", nil)
-          imageName:@"paperplane" imageColor:[UIColor colorWithRed:0.20 green:0.68 blue:0.90 alpha:1] action:^{
-        NSString *latestlogPath = [NSString stringWithFormat:@"file://%s/latestlog.txt", getenv("AME_HOME")];
-        NSLog(@"Path is %@", latestlogPath);
-        UIActivityViewController *activityVC;
-        if (realUIIdiom != UIUserInterfaceIdiomTV) {
-            activityVC = [[UIActivityViewController alloc]
-                          initWithActivityItems:@[[NSURL URLWithString:latestlogPath]]
-                          applicationActivities:nil];
-        } else {
-            dlopen("/System/Library/PrivateFrameworks/SharingUI.framework/SharingUI", RTLD_GLOBAL);
-            activityVC =
-            [[NSClassFromString(@"SFAirDropSharingViewControllerTV") alloc]
-             performSelector:@selector(initWithSharingItems:)
-             withObject:@[[NSURL URLWithString:latestlogPath]]];
-        }
-        activityVC.popoverPresentationController.sourceView = titleView;
-        activityVC.popoverPresentationController.sourceRect = titleView.bounds;
-        [self presentViewController:activityVC animated:YES completion:nil];
-    }]];
-    
-    [self.options addObject:
-     (id)[LauncherMenuCustomItem
           title:localize(@"launcher.menu.join_discord", nil)
           imageName:@"bubble.left.and.bubble.right.fill" imageColor:[UIColor colorWithRed:0.35 green:0.40 blue:0.95 alpha:1] action:^{
         openLink(self, [NSURL URLWithString:@"https://discord.gg/angelauramc-discord-1359064958872195143"]);
@@ -172,6 +307,30 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
           title:localize(@"preference.title.whats_new", nil)
           imageName:@"sparkles" imageColor:[UIColor colorWithRed:0.95 green:0.55 blue:0.15 alpha:1] action:^{
         presentWhatsNew(self);
+    }]];
+
+    [self.options addObject:
+     (id)[LauncherMenuCustomItem
+          title:localize(@"launcher.menu.statistics", nil)
+          imageName:@"chart.bar.fill" imageColor:[UIColor colorWithRed:0.20 green:0.78 blue:0.35 alpha:1] action:^{
+        AMEStatisticsViewController *statistics = [[AMEStatisticsViewController alloc] init];
+        UINavigationController *nav = [[UINavigationController alloc]
+            initWithRootViewController:statistics];
+        UIViewController *top = [self amethystTopViewController];
+        if (top.view.window) {
+            [top presentViewController:nav animated:YES completion:nil];
+        }
+    }]];
+
+    [self.options addObject:
+     (id)[LauncherMenuCustomItem
+          title:localize(@"launcher.menu.share_log", nil)
+          imageName:@"square.and.arrow.up" imageColor:[UIColor colorWithRed:0.20 green:0.68 blue:0.90 alpha:1] action:^{
+        // Same bounded head+tail share as the crash screen, available
+        // any time from the menu. Presented from the visible screen:
+        // in portrait/collapsed split view the menu itself is off-screen.
+        UIViewController *top = [self amethystTopViewController];
+        [PLLogOutputView shareLatestlogFromPresenter:top sourceView:top.view];
     }]];
     
     NSDateFormatter *dateFormatter = [[NSDateFormatter alloc] init];
@@ -414,6 +573,112 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
     NSLog(@"[UpdateCheck] icon refreshed state=%ld replaced=%lu visible=%@ screens=%lu",
           (long)self.updateState, (unsigned long)replaced,
           visibleReplaced ? @"YES" : @"NO", (unsigned long)screens.count);
+    [self refreshUpdateBanner];
+}
+
+// Smarter update banner: when the existing update check finds a newer
+// release, the main menu shows a banner with the version and a Download
+// button instead of nagging with an alert on every launch. Dismissing
+// hides it for that exact version only; a newer version shows it again.
+// The top-bar icon keeps working exactly as before.
+- (void)refreshUpdateBanner {
+    if (!self.isViewLoaded) return;
+    NSString *version = self.availableUpdateVersion;
+    NSString *dismissed = [NSUserDefaults.standardUserDefaults
+        stringForKey:@"amethyst.updateBanner.dismissedVersion"];
+    BOOL shouldShow = self.updateState == 2 && version.length > 0 &&
+        ![dismissed isEqualToString:version];
+    if (!shouldShow) {
+        if (self.updateBannerShownVersion) {
+            self.updateBannerShownVersion = nil;
+            self.tableView.tableHeaderView = nil;
+        }
+        return;
+    }
+    if ([self.updateBannerShownVersion isEqualToString:version] &&
+        self.tableView.tableHeaderView) {
+        return; // already showing this version; do not rebuild/flicker
+    }
+    self.updateBannerShownVersion = version;
+
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 68)];
+    UIVisualEffectView *bar = [[UIVisualEffectView alloc]
+        initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
+    bar.layer.cornerRadius = 14;
+    bar.layer.cornerCurve = kCACornerCurveContinuous;
+    bar.clipsToBounds = YES;
+    bar.translatesAutoresizingMaskIntoConstraints = NO;
+    [header addSubview:bar];
+
+    UIImageView *icon = [[UIImageView alloc] initWithImage:
+        [UIImage systemImageNamed:@"arrow.down.circle.fill"]];
+    icon.tintColor = UIColor.systemOrangeColor;
+    icon.contentMode = UIViewContentModeScaleAspectFit;
+    icon.translatesAutoresizingMaskIntoConstraints = NO;
+    [bar.contentView addSubview:icon];
+
+    UILabel *label = [[UILabel alloc] init];
+    label.text = [NSString stringWithFormat:
+        localize(@"update.banner.available", nil), version];
+    label.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    label.textColor = UIColor.labelColor;
+    label.numberOfLines = 2;
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    [bar.contentView addSubview:label];
+
+    UIButton *download = [UIButton buttonWithType:UIButtonTypeSystem];
+    [download setTitle:localize(@"update.banner.download", nil)
+              forState:UIControlStateNormal];
+    download.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    [download addTarget:self action:@selector(updateBannerDownloadTapped)
+       forControlEvents:UIControlEventTouchUpInside];
+    download.translatesAutoresizingMaskIntoConstraints = NO;
+    [bar.contentView addSubview:download];
+
+    UIButton *dismiss = [UIButton buttonWithType:UIButtonTypeSystem];
+    [dismiss setImage:[UIImage systemImageNamed:@"xmark.circle.fill"]
+             forState:UIControlStateNormal];
+    dismiss.tintColor = UIColor.secondaryLabelColor;
+    dismiss.accessibilityLabel = localize(@"Cancel", nil);
+    [dismiss addTarget:self action:@selector(updateBannerDismissTapped)
+      forControlEvents:UIControlEventTouchUpInside];
+    dismiss.translatesAutoresizingMaskIntoConstraints = NO;
+    [bar.contentView addSubview:dismiss];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [bar.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:16],
+        [bar.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-16],
+        [bar.topAnchor constraintEqualToAnchor:header.topAnchor constant:8],
+        [bar.bottomAnchor constraintEqualToAnchor:header.bottomAnchor constant:-4],
+        [icon.leadingAnchor constraintEqualToAnchor:bar.contentView.leadingAnchor constant:12],
+        [icon.centerYAnchor constraintEqualToAnchor:bar.contentView.centerYAnchor],
+        [icon.widthAnchor constraintEqualToConstant:24],
+        [icon.heightAnchor constraintEqualToConstant:24],
+        [label.leadingAnchor constraintEqualToAnchor:icon.trailingAnchor constant:10],
+        [label.centerYAnchor constraintEqualToAnchor:bar.contentView.centerYAnchor],
+        [download.leadingAnchor constraintGreaterThanOrEqualToAnchor:label.trailingAnchor constant:8],
+        [download.centerYAnchor constraintEqualToAnchor:bar.contentView.centerYAnchor],
+        [dismiss.leadingAnchor constraintEqualToAnchor:download.trailingAnchor constant:4],
+        [dismiss.trailingAnchor constraintEqualToAnchor:bar.contentView.trailingAnchor constant:-10],
+        [dismiss.centerYAnchor constraintEqualToAnchor:bar.contentView.centerYAnchor],
+        [dismiss.widthAnchor constraintEqualToConstant:28],
+        [dismiss.heightAnchor constraintEqualToConstant:28],
+    ]];
+    self.tableView.tableHeaderView = header;
+}
+
+- (void)updateBannerDownloadTapped {
+    NSURL *pageURL = [NSURL URLWithString:self.availableUpdatePage ?: @"https://github.com/Ayan4k/Amethyst-iOS/releases"];
+    if (pageURL) [UIApplication.sharedApplication openURL:pageURL options:@{} completionHandler:nil];
+}
+
+- (void)updateBannerDismissTapped {
+    if (self.availableUpdateVersion.length > 0) {
+        [NSUserDefaults.standardUserDefaults
+            setObject:self.availableUpdateVersion
+               forKey:@"amethyst.updateBanner.dismissedVersion"];
+    }
+    [self refreshUpdateBanner];
 }
 
 // The menu itself is not on screen in portrait/collapsed split view, so
@@ -570,6 +835,13 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
         }
         [defaults setObject:latest forKey:@"amethyst.updateCheck.lastTag"];
         [defaults setObject:NSDate.date forKey:@"amethyst.updateCheck.lastDate"];
+        if (!wasManual) {
+            // Automatic check: the menu banner (refreshed above with the
+            // icon) is the announcement. No alert nag on every launch
+            // for the same version.
+            NSLog(@"[UpdateCheck] %@ shown in menu banner, no alert", latest);
+            return;
+        }
 
         dispatch_async(dispatch_get_main_queue(), ^{
             UIViewController *top = [self amethystTopViewController];
@@ -591,6 +863,7 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self restoreHighlightedSelection];
+    [self refreshUpdateBanner];
     // Same as the Setup screen: listening lets a WireGuard handshake flip
     // the VPN sign to a check on its own.
     [LoopbackVPN.shared start];
@@ -785,6 +1058,7 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
             @"gearshape": @"gear",
             @"wrench.and.screwdriver": @"wrench",
             @"paperplane": @"square.and.arrow.up",
+            @"chart.bar.fill": @"chart.bar",
         };
         NSString *fallback = fallbacks[item.imageName];
         if (fallback) origImage = [UIImage systemImageNamed:fallback withConfiguration:config];
