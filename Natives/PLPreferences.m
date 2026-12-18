@@ -99,6 +99,11 @@
             @"custom_background": @NO,
             @"custom_color": @"",
             @"christmas_theme": @YES,
+            @"theme_pack": @"None",
+            @"appearance": @"Auto",
+            @"animated_background": @YES,
+            @"tinted_glass": @YES,
+            @"battery_saver": @YES,
             @"whats_new_seen_version": @"",
             @"jit_setup": @""
         };

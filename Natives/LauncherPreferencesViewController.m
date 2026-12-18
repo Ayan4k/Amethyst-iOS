@@ -108,9 +108,51 @@
               },
               @"pickKeys": @[
                   @"AppIcon-Light",
+                  @"AppIcon-Dark",
+                  @"AppIcon-Amethyst",
+                  @"AppIcon-Midnight",
+                  @"AppIcon-Christmas",
+                  @"AppIcon-Development",
               ],
               @"pickList": @[
-                  localize(@"preference.title.appicon-default", nil)
+                  localize(@"preference.title.appicon-default", nil),
+                  localize(@"preference.title.appicon-dark", nil),
+                  localize(@"preference.title.appicon-amethyst", nil),
+                  localize(@"preference.title.appicon-midnight", nil),
+                  localize(@"preference.title.appicon-christmas", nil),
+                  localize(@"preference.title.appicon-development", nil)
+              ]
+            },
+            @{@"key": @"theme_pack",
+              @"hasDetail": @YES,
+              @"icon": @"paintbrush.pointed",
+              @"type": self.typePickField,
+              @"enableCondition": whenNotInGame,
+              @"action": ^void(NSString *pack) {
+                  applyThemePack(pack);
+                  [self.tableView reloadData]; // Christmas switch follows
+              },
+              @"pickKeys": @[@"None", @"Amethyst Purple", @"Midnight", @"Christmas"],
+              @"pickList": @[
+                  localize(@"preference.title.theme_pack-none", nil),
+                  localize(@"preference.title.theme_pack-amethyst", nil),
+                  localize(@"preference.title.theme_pack-midnight", nil),
+                  localize(@"preference.title.theme_pack-christmas", nil)
+              ]
+            },
+            @{@"key": @"appearance",
+              @"hasDetail": @YES,
+              @"icon": @"circle.lefthalf.filled",
+              @"type": self.typePickField,
+              @"enableCondition": whenNotInGame,
+              @"action": ^void(NSString *appearance) {
+                  applyCustomTheme(); // applies live, Auto follows system
+              },
+              @"pickKeys": @[@"Auto", @"Light", @"Dark"],
+              @"pickList": @[
+                  localize(@"preference.title.appearance-auto", nil),
+                  localize(@"preference.title.appearance-light", nil),
+                  localize(@"preference.title.appearance-dark", nil)
               ]
             },
             @{@"key": @"custom_background",
@@ -134,6 +176,33 @@
               @"enableCondition": whenNotInGame,
               @"action": ^(BOOL enabled){
                   applyCustomTheme(); // snow + accent update live
+              }
+            },
+            @{@"key": @"animated_background",
+              @"hasDetail": @YES,
+              @"icon": @"wand.and.stars",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame,
+              @"action": ^(BOOL enabled){
+                  applyCustomTheme(); // star layer updates live
+              }
+            },
+            @{@"key": @"tinted_glass",
+              @"hasDetail": @YES,
+              @"icon": @"eyedropper.halffull",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame,
+              @"action": ^(BOOL enabled){
+                  applyCustomTheme(); // glass capsules update live
+              }
+            },
+            @{@"key": @"battery_saver",
+              @"hasDetail": @YES,
+              @"icon": @"leaf",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame,
+              @"action": ^(BOOL enabled){
+                  applyCustomTheme(); // pause/resume effects immediately
               }
             },
             @{@"key": @"whats_new",

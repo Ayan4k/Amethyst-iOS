@@ -225,19 +225,215 @@ UIColor *getCustomAccentColor(void) {
 
 BOOL isChristmasThemeEnabled(void) {
     // Default on (see PLPreferences defaults); the Settings toggle turns
-    // the whole theme, snow included, fully off.
+    // the snow fully off. It is the only thing that controls the snow:
+    // theme packs set it once when applied, then it is manual again.
     return getPrefBool(@"general.christmas_theme");
 }
 
+#pragma mark Theme packs
+
+NSString *getThemePack(void) {
+    NSString *pack = getPrefObject(@"general.theme_pack");
+    if ([pack isEqualToString:@"Amethyst Purple"] ||
+        [pack isEqualToString:@"Midnight"] ||
+        [pack isEqualToString:@"Christmas"]) {
+        return pack;
+    }
+    return @"";
+}
+
+static UIColor *themePackAccentColor(void) {
+    NSString *pack = getThemePack();
+    if ([pack isEqualToString:@"Midnight"]) {
+        return [UIColor colorWithRed:91/255.0 green:127/255.0 blue:255/255.0 alpha:1.0];
+    }
+    if ([pack isEqualToString:@"Christmas"]) {
+        return [UIColor colorWithRed:198/255.0 green:32/255.0 blue:39/255.0 alpha:1.0];
+    }
+    if ([pack isEqualToString:@"Amethyst Purple"]) {
+        return [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:1.0];
+    }
+    return nil;
+}
+
+NSArray<UIColor *> *getThemeGradientColors(BOOL darkAppearance) {
+    // Top-to-bottom background gradient for the pack, kept pale in light
+    // appearance and deep in dark so grouped cards and labels stay
+    // readable. A custom background image replaces this entirely.
+    NSString *pack = getThemePack();
+    if ([pack isEqualToString:@"Amethyst Purple"]) {
+        return darkAppearance ? @[
+            [UIColor colorWithRed:42/255.0 green:21/255.0 blue:64/255.0 alpha:1.0],
+            [UIColor colorWithRed:21/255.0 green:10/255.0 blue:36/255.0 alpha:1.0],
+        ] : @[
+            [UIColor colorWithRed:233/255.0 green:222/255.0 blue:245/255.0 alpha:1.0],
+            [UIColor colorWithRed:247/255.0 green:242/255.0 blue:252/255.0 alpha:1.0],
+        ];
+    }
+    if ([pack isEqualToString:@"Midnight"]) {
+        return darkAppearance ? @[
+            [UIColor colorWithRed:11/255.0 green:16/255.0 blue:38/255.0 alpha:1.0],
+            [UIColor colorWithRed:5/255.0 green:7/255.0 blue:15/255.0 alpha:1.0],
+        ] : @[
+            [UIColor colorWithRed:220/255.0 green:227/255.0 blue:242/255.0 alpha:1.0],
+            [UIColor colorWithRed:238/255.0 green:241/255.0 blue:248/255.0 alpha:1.0],
+        ];
+    }
+    if ([pack isEqualToString:@"Christmas"]) {
+        return darkAppearance ? @[
+            [UIColor colorWithRed:14/255.0 green:42/255.0 blue:26/255.0 alpha:1.0],
+            [UIColor colorWithRed:30/255.0 green:14/255.0 blue:18/255.0 alpha:1.0],
+        ] : @[
+            [UIColor colorWithRed:223/255.0 green:240/255.0 blue:226/255.0 alpha:1.0],
+            [UIColor colorWithRed:246/255.0 green:239/255.0 blue:234/255.0 alpha:1.0],
+        ];
+    }
+    return nil;
+}
+
+void applyThemePack(NSString *pack) {
+    setPrefObject(@"general.theme_pack", pack ?: @"None");
+    // One tap sets the snow to match the pack; afterwards the Christmas
+    // toggle is manual again and is never fought by the pack (turning
+    // snow back on under Midnight gives snow with the Midnight accent).
+    // "None" leaves the toggle exactly as the user left it.
+    if ([pack isEqualToString:@"Christmas"]) {
+        setPrefBool(@"general.christmas_theme", YES);
+    } else if ([pack isEqualToString:@"Amethyst Purple"] ||
+               [pack isEqualToString:@"Midnight"]) {
+        setPrefBool(@"general.christmas_theme", NO);
+    }
+    applyCustomTheme();
+}
+
 UIColor *getAccentColor(void) {
-    // A user-picked custom colour always wins. Otherwise the Christmas
-    // theme swaps the default Amethyst purple for a festive red.
+    // Precedence: a user-picked custom colour always wins, then the
+    // theme pack, then the Christmas toggle's festive red, then the
+    // default Amethyst purple.
     UIColor *custom = getCustomAccentColor();
     if (custom) return custom;
+    UIColor *pack = themePackAccentColor();
+    if (pack) return pack;
     if (isChristmasThemeEnabled()) {
         return [UIColor colorWithRed:198/255.0 green:32/255.0 blue:39/255.0 alpha:1.0];
     }
     return [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:1.0];
+}
+
+#pragma mark Appearance / animated background / tinted glass / battery saver
+
+NSString *getAppearanceSetting(void) {
+    NSString *appearance = getPrefObject(@"general.appearance");
+    if ([appearance isEqualToString:@"Light"] ||
+        [appearance isEqualToString:@"Dark"]) {
+        return appearance;
+    }
+    return @"Auto";
+}
+
+BOOL isAnimatedBackgroundEnabled(void) {
+    return getPrefBool(@"general.animated_background");
+}
+
+BOOL isTintedGlassEnabled(void) {
+    return getPrefBool(@"general.tinted_glass");
+}
+
+BOOL isBatterySaverEnabled(void) {
+    return getPrefBool(@"general.battery_saver");
+}
+
+static void registerBatterySaverObservers(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        // Battery level/state are only reported with monitoring on.
+        UIDevice.currentDevice.batteryMonitoringEnabled = YES;
+        // Any change may flip the saver on or off; observers (split
+        // view) re-read isBatterySaverActive() and pause/resume the
+        // snow and star layer, so recovery restores effects by itself.
+        void (^notify)(NSNotification *) = ^(NSNotification *note) {
+            [NSNotificationCenter.defaultCenter
+                postNotificationName:LauncherThemeDidChangeNotification
+                              object:nil];
+        };
+        for (NSString *name in @[UIDeviceBatteryLevelDidChangeNotification,
+                                 UIDeviceBatteryStateDidChangeNotification,
+                                 NSProcessInfoPowerStateDidChangeNotification]) {
+            [NSNotificationCenter.defaultCenter addObserverForName:name
+                object:nil queue:NSOperationQueue.mainQueue usingBlock:notify];
+        }
+    });
+}
+
+BOOL isBatterySaverActive(void) {
+    registerBatterySaverObservers();
+    if (!isBatterySaverEnabled()) return NO; // manual override wins
+    if (NSProcessInfo.processInfo.isLowPowerModeEnabled) return YES;
+    UIDevice *device = UIDevice.currentDevice;
+    float level = device.batteryLevel; // -1 when unknown
+    BOOL unplugged = device.batteryState == UIDeviceBatteryStateUnplugged ||
+                     device.batteryState == UIDeviceBatteryStateUnknown;
+    return level >= 0 && level <= 0.20f && unplugged;
+}
+
+static UIColor *customBackgroundAverageColor(void) {
+    UIImage *image = getCustomBackgroundImage();
+    if (!image) return nil;
+    // One-pixel draw = average colour; cached by the image identity,
+    // which getCustomBackgroundImage() already caches by file date.
+    static UIImage *cachedImage;
+    static UIColor *cachedColor;
+    if (cachedImage == image) return cachedColor;
+    unsigned char pixel[4] = {0, 0, 0, 0};
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(pixel, 1, 1, 8, 4, space,
+        kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    if (!ctx) return nil;
+    CGContextDrawImage(ctx, CGRectMake(0, 0, 1, 1), image.CGImage);
+    CGContextRelease(ctx);
+    cachedImage = image;
+    cachedColor = [UIColor colorWithRed:pixel[0] / 255.0
+                                  green:pixel[1] / 255.0
+                                   blue:pixel[2] / 255.0
+                                  alpha:1.0];
+    return cachedColor;
+}
+
+static UIColor *glassTintSourceColor(void) {
+    // The chosen background tints the glass when there is one;
+    // otherwise the accent colour does.
+    return customBackgroundAverageColor() ?: getAccentColor();
+}
+
+UIColor *getGlassTintColor(CGFloat alpha) {
+    if (!isTintedGlassEnabled()) return nil;
+    return [glassTintSourceColor() colorWithAlphaComponent:alpha];
+}
+
+UIColor *getPlayGlassTintColor(void) {
+    // Play keeps its established accent tint at alpha 0.5 (white title
+    // stays readable); with tinted glass on, a custom background blends
+    // halfway into it. Turning tinted glass off returns Play to the
+    // plain accent and the selector capsule to untinted glass.
+    UIColor *accent = getAccentColor();
+    UIColor *background = isTintedGlassEnabled() ?
+        customBackgroundAverageColor() : nil;
+    if (!background) return [accent colorWithAlphaComponent:0.5];
+    CGFloat ar, ag, ab, br, bg, bb;
+    [accent getRed:&ar green:&ag blue:&ab alpha:NULL];
+    [background getRed:&br green:&bg blue:&bb alpha:NULL];
+    return [UIColor colorWithRed:(ar + br) / 2 green:(ag + bg) / 2
+                            blue:(ab + bb) / 2 alpha:0.5];
+}
+
+BOOL hasThemedBackground(void) {
+    // Page/table backgrounds are cleared whenever something themed sits
+    // behind them: a custom image, a pack gradient, or the star layer
+    // (when it is actually running, i.e. not paused by battery saver).
+    if (hasCustomBackground()) return YES;
+    if (getThemeGradientColors(NO)) return YES;
+    return isAnimatedBackgroundEnabled() && !isBatterySaverActive();
 }
 
 NSString *getCustomBackgroundPath(void) {
@@ -269,14 +465,24 @@ UIImage *getCustomBackgroundImage(void) {
 }
 
 void applyCustomTheme(void) {
-    // Custom colour wins; Christmas red tints the window when no custom
-    // colour is set; nil restores the system default tint.
+    registerBatterySaverObservers();
+    // Custom colour wins; a theme pack or the Christmas red tints the
+    // window when no custom colour is set; nil restores the system
+    // default tint.
     UIColor *accent = getCustomAccentColor() ?:
-        (isChristmasThemeEnabled() ? getAccentColor() : nil);
+        (themePackAccentColor() || isChristmasThemeEnabled() ?
+            getAccentColor() : nil);
+    // Auto follows the system appearance live; Light/Dark force it.
+    NSString *appearance = getAppearanceSetting();
+    UIUserInterfaceStyle style = [appearance isEqualToString:@"Light"] ?
+        UIUserInterfaceStyleLight :
+        ([appearance isEqualToString:@"Dark"] ?
+            UIUserInterfaceStyleDark : UIUserInterfaceStyleUnspecified);
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
         for (UIWindow *window in ((UIWindowScene *)scene).windows) {
             window.tintColor = accent; // nil restores the system default tint
+            window.overrideUserInterfaceStyle = style;
         }
     }
     [NSNotificationCenter.defaultCenter postNotificationName:LauncherThemeDidChangeNotification object:nil];
@@ -286,7 +492,7 @@ static char kThemeOriginalBackgroundKey;
 
 void applyCustomBackgroundToViewTree(UIView *root) {
     if (!root) return;
-    BOOL custom = hasCustomBackground();
+    BOOL custom = hasThemedBackground();
     // Only page/table backgrounds are cleared so the image shows around the
     // (still opaque) grouped cards; cells and controls keep their colours,
     // which keeps text readable and the Liquid Glass look unchanged.

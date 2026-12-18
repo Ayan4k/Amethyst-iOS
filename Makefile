@@ -467,11 +467,13 @@ assets:
 	echo '[Amethyst v$(VERSION)] assets - start'
 	if [ '$(IOS)' = '0' ] && [ '$(DETECTPLAT)' = 'Darwin' ]; then \
 		mkdir -p $(WORKINGDIR)/AngelAuraAmethyst.app/Base.lproj; \
+		python3 $(SOURCEDIR)/scripts/generate-alt-icons.py || exit 1; \
 		xcrun actool $(SOURCEDIR)/Natives/Assets.xcassets \
 			--compile $(SOURCEDIR)/Natives/resources \
 			--platform iphoneos \
 			--minimum-deployment-target 14.0 \
 			--app-icon AppIcon-Light \
+			--include-all-app-icons \
 			--output-partial-info-plist /dev/null || exit 1; \
 	else \
 		echo 'Due to the required tools not being available, you cannot compile the extras for Angel Aura Amethyst with an iOS device.'; \

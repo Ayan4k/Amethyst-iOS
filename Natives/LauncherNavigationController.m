@@ -92,13 +92,21 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
 
 - (void)applyAccentColor {
-    // Play capsule follows the custom accent colour live; Cancel red is
-    // re-applied by setInteractionEnabled:forDownloading: when downloading.
+    // Play capsule follows the accent colour live (blended with the
+    // custom background when tinted glass is on); the profile-selector
+    // capsule takes a subtle tint from the same source, or stays plain
+    // glass when tinted glass is off. The two capsules stay separate.
+    // Cancel red is re-applied by setInteractionEnabled:forDownloading:
+    // when downloading.
     if (self.playGlassView) {
-        [self.playGlassView.effect setValue:[getAccentColor() colorWithAlphaComponent:0.5]
+        [self.playGlassView.effect setValue:getPlayGlassTintColor()
                                      forKey:@"tintColor"];
     } else if (self.buttonInstall) {
         self.buttonInstall.backgroundColor = getAccentColor();
+    }
+    if (self.selectorGlassView) {
+        [self.selectorGlassView.effect setValue:getGlassTintColor(0.2)
+                                         forKey:@"tintColor"];
     }
 }
 
@@ -195,10 +203,11 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         Class glassEffectClass = NSClassFromString(@"UIGlassEffect");
         if (glassEffectClass) {
             id selectorEffect = [glassEffectClass effectWithStyle:0];
+            [selectorEffect setValue:getGlassTintColor(0.2) forKey:@"tintColor"];
             [selectorEffect setValue:@YES forKey:@"interactive"];
             self.selectorGlassView = [[UIVisualEffectView alloc] initWithEffect:selectorEffect];
             id playEffect = [glassEffectClass effectWithStyle:0];
-            [playEffect setValue:[getAccentColor() colorWithAlphaComponent:0.5]
+            [playEffect setValue:getPlayGlassTintColor()
                           forKey:@"tintColor"];
             [playEffect setValue:@YES forKey:@"interactive"];
             self.playGlassView = [[UIVisualEffectView alloc] initWithEffect:playEffect];
@@ -277,9 +286,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     self.progressText = [[UILabel alloc] initWithFrame:self.versionTextField.frame];
     self.progressText.adjustsFontSizeToFitWidth = YES;
     self.progressText.autoresizingMask = AUTORESIZE_MASKS;
-    // Monospaced digits: the percent/bytes/speed text updates several
-    // times a second and must not shift sideways while downloading.
-    self.progressText.font = [UIFont monospacedDigitSystemFontOfSize:16 weight:UIFontWeightRegular];
+    self.progressText.font = [self.progressText.font fontWithSize:16];
     self.progressText.textAlignment = NSTextAlignmentCenter;
     self.progressText.userInteractionEnabled = NO;
     
@@ -601,7 +608,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
                 // like the old bar button item.
                 self.buttonInstall.backgroundColor = UIColor.clearColor;
                 [self.playGlassView.effect setValue:enabled ?
-                    [getAccentColor() colorWithAlphaComponent:0.5] :
+                    getPlayGlassTintColor() :
                     [UIColor.systemRedColor colorWithAlphaComponent:0.5]
                     forKey:@"tintColor"];
             } else {
@@ -862,13 +869,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     }
 
     dispatch_async(dispatch_get_main_queue(), ^{
-        // Percent first, then the bytes/speed/ETA description
-        // NSProgress builds from throughput + estimatedTimeRemaining.
-        NSString *detail = progress.localizedAdditionalDescription;
-        int percent = (int)MIN(100.0, MAX(0.0, progress.fractionCompleted * 100));
-        self.progressText.text = detail.length
-            ? [NSString stringWithFormat:@"%d%% · %@", percent, detail]
-            : [NSString stringWithFormat:@"%d%%", percent];
+        self.progressText.text = progress.localizedAdditionalDescription;
 
         if (!progress.finished) return;
         [self.progressVC dismissModalViewControllerAnimated:NO];

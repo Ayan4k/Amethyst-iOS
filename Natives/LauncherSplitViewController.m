@@ -11,6 +11,11 @@ extern NSMutableDictionary *prefDict;
 @interface LauncherSplitViewController ()<UISplitViewControllerDelegate>
 @property(nonatomic) UIImageView *customBackgroundView;
 @property(nonatomic) UIVisualEffectView *customBackgroundOverlay;
+@property(nonatomic) UIView *themeGradientView;
+@property(nonatomic) CAGradientLayer *themeGradientLayer;
+@property(nonatomic) UIView *starsView;
+@property(nonatomic) CAEmitterLayer *starsEmitter;
+@property(nonatomic) UIColor *starsTint;
 @property(nonatomic) UIView *snowView;
 @property(nonatomic) CAEmitterLayer *snowEmitter;
 @end
@@ -56,10 +61,55 @@ extern NSMutableDictionary *prefDict;
             [background.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
         ]];
     }
+    // Theme-pack gradient sits behind the custom background image (a
+    // chosen photo always wins over the pack) and stays hidden when no
+    // pack is selected, so the default look is unchanged.
+    self.themeGradientView = [[UIView alloc] init];
+    self.themeGradientView.accessibilityIdentifier = @"custom-background";
+    self.themeGradientView.userInteractionEnabled = NO;
+    self.themeGradientView.backgroundColor = UIColor.clearColor;
+    self.themeGradientView.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view insertSubview:self.themeGradientView atIndex:0];
+    self.themeGradientLayer = [CAGradientLayer layer];
+    [self.themeGradientView.layer addSublayer:self.themeGradientLayer];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.themeGradientView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [self.themeGradientView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [self.themeGradientView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [self.themeGradientView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+    ]];
+
+    // Calm animated stars behind the menu: a cheap, non-interactive
+    // particle layer above the background (image/gradient) but below
+    // the split content, whose page backgrounds are cleared while it
+    // runs. Coexists with the snow, which falls above everything.
+    self.starsView = [[UIView alloc] init];
+    self.starsView.accessibilityIdentifier = @"animated-background";
+    self.starsView.userInteractionEnabled = NO;
+    self.starsView.backgroundColor = UIColor.clearColor;
+    self.starsView.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view insertSubview:self.starsView aboveSubview:self.customBackgroundOverlay];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.starsView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [self.starsView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [self.starsView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [self.starsView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+    ]];
+    self.starsEmitter = [CAEmitterLayer layer];
+    self.starsEmitter.emitterShape = kCAEmitterLayerRectangle;
+    [self.starsView.layer addSublayer:self.starsEmitter];
+
     [NSNotificationCenter.defaultCenter addObserver:self
         selector:@selector(refreshCustomBackground)
         name:LauncherThemeDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self
+        selector:@selector(refreshAnimatedBackground)
+        name:LauncherThemeDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self
+        selector:@selector(refreshAnimatedBackground)
+        name:UIApplicationDidBecomeActiveNotification object:nil];
     [self refreshCustomBackground];
+    [self refreshAnimatedBackground];
 
     // Christmas snow: a non-interactive particle layer above everything
     // (including the custom background), cheap enough to leave running
@@ -133,9 +183,79 @@ extern NSMutableDictionary *prefDict;
     self.customBackgroundView.image = image;
     self.customBackgroundView.hidden = image == nil;
     self.customBackgroundOverlay.hidden = image == nil;
-    self.view.backgroundColor = image ? UIColor.clearColor : UIColor.systemBackgroundColor;
-    // Clear (or restore) the page/table backgrounds above the image.
+    // A custom photo wins over the theme-pack gradient.
+    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    NSArray<UIColor *> *gradient = image ? nil : getThemeGradientColors(dark);
+    self.themeGradientView.hidden = gradient == nil;
+    if (gradient) {
+        NSMutableArray *colors = [NSMutableArray array];
+        for (UIColor *color in gradient) {
+            [colors addObject:(id)color.CGColor];
+        }
+        self.themeGradientLayer.colors = colors;
+    }
+    self.view.backgroundColor = (image || gradient) ?
+        UIColor.clearColor : UIColor.systemBackgroundColor;
+    // Clear (or restore) the page/table backgrounds above the themed
+    // background (photo, gradient, or star layer).
     applyCustomBackgroundToViewTree(self.view);
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if (previousTraitCollection.userInterfaceStyle !=
+        self.traitCollection.userInterfaceStyle) {
+        // Light/dark flip (system, or the Appearance setting): the pack
+        // gradient has a palette per appearance.
+        [self refreshCustomBackground];
+    }
+}
+
+- (CAEmitterCell *)starCellWithTint:(UIColor *)tint {
+    // One soft round star drawn once and reused by every particle;
+    // the cell colour tints it towards the accent colour.
+    static CGImageRef starImage;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        UIGraphicsBeginImageContextWithOptions(CGSizeMake(8, 8), NO, 0);
+        CGContextRef ctx = UIGraphicsGetCurrentContext();
+        CGContextSetFillColorWithColor(ctx, [UIColor colorWithWhite:1.0 alpha:0.9].CGColor);
+        CGContextFillEllipseInRect(ctx, CGRectMake(1, 1, 6, 6));
+        starImage = CGImageRetain(UIGraphicsGetImageFromCurrentImageContext().CGImage);
+        UIGraphicsEndImageContext();
+    });
+    CAEmitterCell *cell = [CAEmitterCell emitterCell];
+    cell.contents = (__bridge id)starImage;
+    cell.color = tint.CGColor;
+    cell.birthRate = 5;
+    cell.lifetime = 7;
+    cell.velocity = 7; // slow upward drift
+    cell.velocityRange = 4;
+    cell.emissionLongitude = -M_PI_2; // straight up
+    cell.emissionRange = 0.35;
+    cell.scale = 0.35;
+    cell.scaleRange = 0.2;
+    cell.alphaRange = 0.3;
+    cell.alphaSpeed = -0.06; // gentle fade, twinkle-like
+    return cell;
+}
+
+- (void)refreshAnimatedBackground {
+    BOOL enabled = isAnimatedBackgroundEnabled() &&
+        !isBatterySaverActive() &&
+        UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
+        self.view.window != nil;
+    self.starsView.hidden = !enabled;
+    self.starsEmitter.birthRate = enabled ? 1 : 0;
+    if (enabled) {
+        // Recreate the cell only when the tint actually changes, so
+        // battery-level notifications do not restart the particles.
+        UIColor *tint = [getAccentColor() colorWithAlphaComponent:0.55];
+        if (![tint isEqual:self.starsTint]) {
+            self.starsTint = tint;
+            self.starsEmitter.emitterCells = @[[self starCellWithTint:tint]];
+        }
+    }
 }
 
 - (CAEmitterCell *)snowCellWithBirthRate:(float)birthRate scale:(CGFloat)scale velocity:(CGFloat)velocity {
@@ -168,6 +288,7 @@ extern NSMutableDictionary *prefDict;
 
 - (void)refreshChristmasSnow {
     BOOL enabled = isChristmasThemeEnabled() &&
+        !isBatterySaverActive() &&
         UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
         self.view.window != nil;
     self.snowView.hidden = !enabled;
@@ -178,24 +299,33 @@ extern NSMutableDictionary *prefDict;
 }
 
 - (void)pauseChristmasSnow {
+    // Background / in game: pause snow and stars together; both resume
+    // through their refresh methods when the launcher returns.
     self.snowEmitter.birthRate = 0;
+    self.starsEmitter.birthRate = 0;
 }
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     self.snowEmitter.emitterPosition = CGPointMake(self.view.bounds.size.width / 2, -12);
     self.snowEmitter.emitterSize = CGSizeMake(self.view.bounds.size.width, 1);
+    self.themeGradientLayer.frame = self.themeGradientView.bounds;
+    self.starsEmitter.emitterPosition = CGPointMake(
+        self.view.bounds.size.width / 2, self.view.bounds.size.height / 2);
+    self.starsEmitter.emitterSize = self.view.bounds.size;
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     applyCustomTheme();
     [self refreshCustomBackground];
+    [self refreshAnimatedBackground];
     [self refreshChristmasSnow];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    [self refreshAnimatedBackground];
     [self refreshChristmasSnow];
     // What's New splash, once per version, after the main UI is on screen.
     dispatch_async(dispatch_get_main_queue(), ^{

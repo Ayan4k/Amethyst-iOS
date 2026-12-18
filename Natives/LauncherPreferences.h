@@ -34,6 +34,38 @@ void applyCustomTheme(void); // window tint + notify observers (split view, Play
 void applyCustomBackgroundToViewTree(UIView *root); // clear/restore table & page backgrounds
 BOOL isChristmasThemeEnabled(void); // Settings > General toggle, default on
 
+// Ready-made theme packs (Settings > General): one tap sets the accent
+// colour and the background gradient together. A manual custom colour or
+// custom background image still wins over the pack. The Christmas pack
+// also turns the Christmas snow toggle on (and the other packs turn it
+// off) at apply time only; after that the snow toggle is manual again.
+NSString *getThemePack(void); // @"", @"Amethyst Purple", @"Midnight", @"Christmas"
+void applyThemePack(NSString *pack);
+NSArray<UIColor *> *getThemeGradientColors(BOOL darkAppearance); // nil: no pack
+BOOL hasThemedBackground(void); // custom image, pack gradient, or star layer
+
+// Appearance (Settings > General): @"Auto" follows the system, or the
+// user forces @"Light" / @"Dark". Applied live by applyCustomTheme().
+NSString *getAppearanceSetting(void);
+
+// Calm animated star layer behind the menu (Settings > General, default
+// on, subtle). Paused in the background, in game, and by battery saver.
+BOOL isAnimatedBackgroundEnabled(void);
+
+// Liquid Glass capsules take a subtle tint from the accent / custom
+// background (Settings > General, default on). The Play capsule keeps
+// its established accent tint either way; the toggle controls the
+// profile-selector capsule (and the background-derived part of Play).
+BOOL isTintedGlassEnabled(void);
+UIColor *getGlassTintColor(CGFloat alpha); // nil when tinted glass is off
+UIColor *getPlayGlassTintColor(void);
+
+// Battery saver (Settings > General, default on): at <=20% battery
+// (unplugged) or in Low Power Mode, snow and the star layer pause until
+// the battery recovers. Turning the toggle off is a manual override.
+BOOL isBatterySaverEnabled(void);
+BOOL isBatterySaverActive(void);
+
 // What's New splash (shown once per version; reopenable from Settings)
 void presentWhatsNew(UIViewController *presenter);
 void presentWhatsNewIfNeeded(UIViewController *presenter);

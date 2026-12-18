@@ -23,6 +23,27 @@
 					<string>AppIcon-Dark60x60</string>
 				</array>
 			</dict>
+			<key>AppIcon-Amethyst</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIcon-Amethyst60x60</string>
+				</array>
+			</dict>
+			<key>AppIcon-Midnight</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIcon-Midnight60x60</string>
+				</array>
+			</dict>
+			<key>AppIcon-Christmas</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIcon-Christmas60x60</string>
+				</array>
+			</dict>
 			<key>AppIcon-Development</key>
 			<dict>
 				<key>CFBundleIconFiles</key>
@@ -51,6 +72,30 @@
 				<array>
 					<string>AppIcon-Dark60x60</string>
 					<string>AppIcon-Dark76x76</string>
+				</array>
+			</dict>
+			<key>AppIcon-Amethyst</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIcon-Amethyst60x60</string>
+					<string>AppIcon-Amethyst76x76</string>
+				</array>
+			</dict>
+			<key>AppIcon-Midnight</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIcon-Midnight60x60</string>
+					<string>AppIcon-Midnight76x76</string>
+				</array>
+			</dict>
+			<key>AppIcon-Christmas</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIcon-Christmas60x60</string>
+					<string>AppIcon-Christmas76x76</string>
 				</array>
 			</dict>
 			<key>AppIcon-Development</key>
