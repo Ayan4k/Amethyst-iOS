@@ -14,6 +14,7 @@
 #import "PickTextField.h"
 #import "PLPickerView.h"
 #import "PLProfiles.h"
+#import "SurfaceViewController.h"
 #import "UZKArchive.h"
 #import "UIKit+AFNetworking.h"
 #import "UIKit+hook.h"
@@ -758,6 +759,76 @@ static void *ProgressObserverContext = &ProgressObserverContext;
             sender = ((UIBarButtonItem *)sender).buttonGlassView;
         }
         [self launchMinecraft:sender];
+    }
+}
+
+// Quick action / deep link / widget Play. Deliberately NOT
+// performInstallOrCancelDownload:: that is the Play button, whose second
+// tap cancels a running download. An external Play request must never
+// cancel anything -- if a download/launch is already in progress, or the
+// game is already running, bringing the app to the foreground is enough.
+- (void)playProfileFromExternalRequest:(NSString *)profileName {
+    [self playProfileFromExternalRequest:profileName retriesLeft:20];
+}
+
+- (void)playProfileFromExternalRequest:(NSString *)profileName retriesLeft:(int)retriesLeft {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self playProfileFromExternalRequest:profileName retriesLeft:retriesLeft];
+        });
+        return;
+    }
+    if (SurfaceViewController.isRunning) {
+        NSLog(@"[ExternalPlay] Game already running, foreground only");
+        return;
+    }
+    if (self.task) {
+        NSLog(@"[ExternalPlay] Download/launch already in progress, foreground only");
+        return;
+    }
+    [self loadViewIfNeeded];
+    // A Microsoft token refresh on startup disables Play until it finishes;
+    // a tap could not get through then either, so wait for it (up to ~10s)
+    // instead of launching with a half-refreshed account.
+    if (self.buttonInstall && !self.buttonInstall.enabled) {
+        if (retriesLeft > 0) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                [self playProfileFromExternalRequest:profileName retriesLeft:retriesLeft - 1];
+            });
+        } else {
+            NSLog(@"[ExternalPlay] Play stayed disabled, giving up");
+        }
+        return;
+    }
+    if (profileName.length && PLProfiles.current.profiles[profileName]) {
+        // Select through the picker so the selector text, profile icon and
+        // saved selectedProfile all move together, same as a manual pick.
+        NSUInteger row = [PLProfiles.current.orderedProfileNames indexOfObject:profileName];
+        if (row != NSNotFound && self.versionPickerView) {
+            [self.versionPickerView reloadAllComponents];
+            [self.versionPickerView selectRow:(NSInteger)row inComponent:0 animated:NO];
+            [self pickerView:self.versionPickerView didSelectRow:(NSInteger)row inComponent:0];
+        } else {
+            PLProfiles.current.selectedProfileName = profileName;
+            self.versionTextField.text = profileName;
+        }
+    } else if (profileName.length) {
+        NSLog(@"[ExternalPlay] Profile %@ not found, playing last selected instead", profileName);
+    }
+    if (!self.versionTextField.hasText) {
+        self.versionTextField.text = PLProfiles.current.selectedProfileName;
+    }
+    NSLog(@"[ExternalPlay] Starting Play for profile %@", self.versionTextField.text);
+    // launchMinecraft: presents its pre-launch alerts (and the account
+    // picker) from this controller, so clear anything already presented
+    // here first or those alerts would never show.
+    if (self.presentedViewController) {
+        [self dismissViewControllerAnimated:YES completion:^{
+            [self launchMinecraft:self.buttonInstall];
+        }];
+    } else {
+        [self launchMinecraft:self.buttonInstall];
     }
 }
 

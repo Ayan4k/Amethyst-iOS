@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The app group is what lets the widget read the last-profile /
+	     playtime values the app mirrors into the shared defaults suite
+	     (AMWidgetAppGroup in Natives/AppDelegate.m). The main app needs
+	     the same entitlement, and both must be covered by the
+	     provisioning profile used to sign them. That is exactly what the
+	     current free-sideload / LiveContainer paths cannot provide, so
+	     this file is not applied anywhere yet. See Widget/README.md. -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.org.angelauramc.amethyst</string>
+	</array>
+</dict>
+</plist>

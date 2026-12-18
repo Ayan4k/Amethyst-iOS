@@ -135,6 +135,19 @@
 	<string>Angel Aura Amethyst uses the local network for JIT device discovery, AltServer, and LAN servers.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Angel Aura Amethyst uses the microphone to enable support for voice chat mods.</string>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>org.angelauramc.amethyst.play</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Play</string>
+			<key>UIApplicationShortcutItemSubtitle</key>
+			<string>Last selected profile</string>
+			<key>UIApplicationShortcutItemIconType</key>
+			<string>UIApplicationShortcutIconTypePlay</string>
+		</dict>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

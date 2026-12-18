@@ -17,5 +17,13 @@ NSMutableArray<NSDictionary *> *localVersionList, *remoteVersionList;
                           completion:(void (^)(BOOL success, NSString *message))completion;
 - (void)fetchLocalVersionList;
 - (void)setInteractionEnabled:(BOOL)enable forDownloading:(BOOL)downloading;
+// Play from a home screen quick action / amethyst:// deep link / widget.
+// profileName nil (or unknown) plays the last selected profile; a known
+// name is selected first, exactly as if picked in the profile selector.
+// Goes through launchMinecraft:, so every pre-launch check the Play button
+// respects (Essential+MixinBooter, Iris+Metal, account picker) still runs.
+// No-op (foreground only) when the game is already running or a download /
+// launch is already in progress -- unlike the Play button it never cancels.
+- (void)playProfileFromExternalRequest:(NSString *)profileName;
 
 @end
