@@ -1222,7 +1222,7 @@ static NSString *AMEUniqueWorldName(NSString *base, NSString *savesDir) {
         style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
             NSFileManager *fm = NSFileManager.defaultManager;
             [fm removeItemAtPath:entry[@"path"] error:nil];
-            [fm removeItemAtPath:[entry[@"path"].stringByDeletingPathExtension
+            [fm removeItemAtPath:[((NSString *)entry[@"path"]).stringByDeletingPathExtension
                 stringByAppendingPathExtension:@"json"] error:nil];
             self.entries = [AMEWorldsHistory crashHistoryEntries];
             [self.tableView reloadData];

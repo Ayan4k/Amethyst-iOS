@@ -350,7 +350,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         cell.accessoryView = valueLabel;
         NSDictionary *profile = weakSelf.profile.copy;
         __weak UILabel *weakLabel = valueLabel;
-        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_UTILITY, 0), ^{
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             NSDictionary<NSString *, NSNumber *> *sizes =
                 [PLProfiles.current storageBreakdownForProfile:profile];
             NSString *text = [NSString stringWithFormat:@"%@\n%@ %@ · %@ %@ · %@ %@",
@@ -499,7 +499,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     NSDictionary *profile = self.profile.copy;
     NSString *name = self.profile[@"name"] ?: @"";
     __weak LauncherProfileEditorViewController *weakSelf = self;
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_UTILITY, 0), ^{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         unsigned long long cacheSize = [PLProfiles cacheSizeForProfile:profile];
         dispatch_async(dispatch_get_main_queue(), ^{
             LauncherProfileEditorViewController *strongSelf = weakSelf;
@@ -528,7 +528,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
             [confirmAlert addAction:[UIAlertAction
                 actionWithTitle:localize(@"Clean cache", nil)
                 style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-                    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_UTILITY, 0), ^{
+                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
                         unsigned long long freed = [PLProfiles cleanCacheForProfile:profile];
                         dispatch_async(dispatch_get_main_queue(), ^{
                             // Refresh the size row with the new numbers.

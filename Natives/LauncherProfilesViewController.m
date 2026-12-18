@@ -291,7 +291,7 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
     if (![self.sizeComputing containsObject:gameDir]) {
         [self.sizeComputing addObject:gameDir];
         __weak LauncherProfilesViewController *weakSelf = self;
-        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_UTILITY, 0), ^{
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             unsigned long long size = [PLProfiles sizeOfDirectoryAtPath:gameDir];
             dispatch_async(dispatch_get_main_queue(), ^{
                 LauncherProfilesViewController *strongSelf = weakSelf;
@@ -609,7 +609,7 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
     NSDictionary *profile = PLProfiles.current.profiles[name];
     if (!profile) return;
     __weak LauncherProfilesViewController *weakSelf = self;
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_UTILITY, 0), ^{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         unsigned long long cacheSize = [PLProfiles cacheSizeForProfile:profile];
         dispatch_async(dispatch_get_main_queue(), ^{
             LauncherProfilesViewController *strongSelf = weakSelf;
@@ -638,7 +638,7 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
             [confirmAlert addAction:[UIAlertAction
                 actionWithTitle:localize(@"Clean cache", nil)
                 style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-                    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_UTILITY, 0), ^{
+                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
                         unsigned long long freed = [PLProfiles cleanCacheForProfile:profile];
                         dispatch_async(dispatch_get_main_queue(), ^{
                             [strongSelf.sizeCache removeObjectForKey:
