@@ -637,6 +637,9 @@
 "launcher.menu.setup" = "Setup";
 "setup.memory_limit.detail" = "Enable Increased Memory Limit for this app.";
 "setup.jit.detail" = "Set up JIT so the game can run.";
+"setup.status.loading" = "Checking";
+"setup.status.enabled" = "Enabled";
+"setup.status.disabled" = "Not enabled";
 
 /* Memory Limit settings */
 "preference.section.memory" = "Memory Limit";
