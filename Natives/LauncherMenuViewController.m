@@ -153,6 +153,13 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
         [self presentViewController:activityVC animated:YES completion:nil];
     }]];
     
+    [self.options addObject:
+     (id)[LauncherMenuCustomItem
+          title:localize(@"launcher.menu.join_discord", nil)
+          imageName:@"bubble.left.and.bubble.right.fill" imageColor:[UIColor colorWithRed:0.35 green:0.40 blue:0.95 alpha:1] action:^{
+        openLink(self, [NSURL URLWithString:@"https://discord.gg/angelauramc-discord-1359064958872195143"]);
+    }]];
+    
     NSDateFormatter *dateFormatter = [[NSDateFormatter alloc] init];
     dateFormatter.dateFormat = @"MM-dd";
     NSString* date = [dateFormatter stringFromDate:NSDate.date];
