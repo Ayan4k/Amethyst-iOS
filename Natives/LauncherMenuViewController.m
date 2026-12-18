@@ -9,6 +9,7 @@
 #import "LauncherPreferencesViewController.h"
 #import "LauncherSetupViewController.h"
 #import "LauncherProfilesViewController.h"
+#import "jit/LoopbackVPN.h"
 #import "installer/ModrinthModsViewController.h"
 #import "PLProfiles.h"
 #import "UIButton+AFNetworking.h"
@@ -55,8 +56,20 @@
 
 @end
 
+typedef NS_ENUM(NSInteger, AMEMenuStatus) {
+    AMEMenuStatusLoading = 0,
+    AMEMenuStatusEnabled,
+    AMEMenuStatusDisabled,
+};
+
 @interface LauncherMenuViewController()
 @property(nonatomic) NSMutableArray<LauncherMenuCustomItem*> *options;
+// VPN / Memory Limit status bar at the bottom of the main menu.
+@property(nonatomic) UIView *vpnSignContainer;
+@property(nonatomic) UIView *memorySignContainer;
+@property(nonatomic) AMEMenuStatus vpnMenuStatus;
+@property(nonatomic) AMEMenuStatus memoryMenuStatus;
+@property(nonatomic, strong) NSTimer *menuStatusTimer;
 @property(nonatomic) UILabel *statusLabel;
 @property(nonatomic) UIActivityIndicatorView *statusIndicator;
 @property(nonatomic) UIBarButtonItem *statusIndicatorItem;
@@ -152,6 +165,9 @@
     }
     
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
+    [self installMenuStatusBar];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(menuStatusDidChange:)
+        name:LoopbackVPNStatusDidChangeNotification object:nil];
     
     self.navigationController.toolbarHidden = NO;
     // JIT status toast in the toolbar. The text lives in a label that
@@ -240,6 +256,8 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
 
 - (void)applicationDidBecomeActive:(NSNotification *)notification {
     [self checkForAmethystUpdateManual:NO];
+    [LoopbackVPN.shared refreshStatus];
+    [self refreshMenuStatus];
 }
 
 - (void)dealloc {
@@ -552,6 +570,147 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self restoreHighlightedSelection];
+    // Same as the Setup screen: listening lets a WireGuard handshake flip
+    // the VPN sign to a check on its own.
+    [LoopbackVPN.shared start];
+    [self refreshMenuStatus];
+    [self.menuStatusTimer invalidate];
+    __weak LauncherMenuViewController *weakSelf = self;
+    self.menuStatusTimer = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *timer) {
+        [LoopbackVPN.shared refreshStatus];
+        [weakSelf refreshMenuStatus];
+    }];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self.menuStatusTimer invalidate];
+    self.menuStatusTimer = nil;
+}
+
+// Compact status bar under the menu items: VPN and Memory Limit, each
+// with the same check / cross / spinner signs as the Setup screen, so
+// both can be seen without opening Setup.
+- (void)installMenuStatusBar {
+    UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 60)];
+    UIVisualEffectView *bar = [[UIVisualEffectView alloc]
+        initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
+    bar.layer.cornerRadius = 14;
+    bar.layer.cornerCurve = kCACornerCurveContinuous;
+    bar.clipsToBounds = YES;
+    bar.translatesAutoresizingMaskIntoConstraints = NO;
+    [footer addSubview:bar];
+    [NSLayoutConstraint activateConstraints:@[
+        [bar.leadingAnchor constraintEqualToAnchor:footer.leadingAnchor constant:16],
+        [bar.trailingAnchor constraintEqualToAnchor:footer.trailingAnchor constant:-16],
+        [bar.topAnchor constraintEqualToAnchor:footer.topAnchor constant:10],
+        [bar.bottomAnchor constraintEqualToAnchor:footer.bottomAnchor constant:-6],
+    ]];
+
+    self.vpnSignContainer = [self menuStatusItemWithTitle:@"VPN" inBar:bar leading:YES];
+    self.memorySignContainer = [self menuStatusItemWithTitle:@"Memory" inBar:bar leading:NO];
+    self.vpnMenuStatus = AMEMenuStatusLoading;
+    self.memoryMenuStatus = AMEMenuStatusLoading;
+    [self updateMenuStatusSigns];
+    self.tableView.tableFooterView = footer;
+}
+
+// One "label + sign" item pinned to one half of the bar; returns the
+// fixed-size sign container whose contents swap with the status.
+- (UIView *)menuStatusItemWithTitle:(NSString *)title inBar:(UIVisualEffectView *)bar leading:(BOOL)leading {
+    UILabel *label = [[UILabel alloc] init];
+    label.text = title;
+    label.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    label.textColor = UIColor.labelColor;
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    UIView *sign = [[UIView alloc] init];
+    sign.translatesAutoresizingMaskIntoConstraints = NO;
+    [bar.contentView addSubview:label];
+    [bar.contentView addSubview:sign];
+    NSMutableArray<NSLayoutConstraint *> *constraints = @[
+        [label.centerYAnchor constraintEqualToAnchor:bar.contentView.centerYAnchor],
+        [sign.centerYAnchor constraintEqualToAnchor:bar.contentView.centerYAnchor],
+        [sign.widthAnchor constraintEqualToConstant:22],
+        [sign.heightAnchor constraintEqualToConstant:22],
+        [sign.leadingAnchor constraintEqualToAnchor:label.trailingAnchor constant:6],
+    ].mutableCopy;
+    if (leading) {
+        [constraints addObject:[label.leadingAnchor constraintEqualToAnchor:bar.contentView.leadingAnchor constant:16]];
+        [constraints addObject:[sign.trailingAnchor constraintLessThanOrEqualToAnchor:bar.contentView.centerXAnchor constant:-8]];
+    } else {
+        [constraints addObject:[label.leadingAnchor constraintEqualToAnchor:bar.contentView.centerXAnchor constant:8]];
+        [constraints addObject:[sign.trailingAnchor constraintLessThanOrEqualToAnchor:bar.contentView.trailingAnchor constant:-12]];
+    }
+    [NSLayoutConstraint activateConstraints:constraints];
+    return sign;
+}
+
+- (void)menuStatusDidChange:(NSNotification *)notification { [self refreshMenuStatus]; }
+
+- (void)refreshMenuStatus {
+    // Entitlement read stays off the main thread, like the Setup screen;
+    // the spinner shows until the first result lands.
+    __weak LauncherMenuViewController *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BOOL memoryEnabled = getEntitlementValue(@"com.apple.developer.kernel.increased-memory-limit");
+        LoopbackVPNStatus vpn = LoopbackVPN.shared.status;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LauncherMenuViewController *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            strongSelf.memoryMenuStatus = memoryEnabled ? AMEMenuStatusEnabled : AMEMenuStatusDisabled;
+            switch (vpn) {
+                case LoopbackVPNStatusWireGuardConnected:
+                case LoopbackVPNStatusLocalDevVPNConnected:
+                    strongSelf.vpnMenuStatus = AMEMenuStatusEnabled;
+                    break;
+                case LoopbackVPNStatusWireGuardWaiting:
+                case LoopbackVPNStatusUnknown:
+                    strongSelf.vpnMenuStatus = AMEMenuStatusLoading;
+                    break;
+                default:
+                    strongSelf.vpnMenuStatus = AMEMenuStatusDisabled;
+                    break;
+            }
+            [strongSelf updateMenuStatusSigns];
+        });
+    });
+}
+
+- (void)updateMenuStatusSigns {
+    [self setMenuStatus:self.vpnMenuStatus inContainer:self.vpnSignContainer];
+    [self setMenuStatus:self.memoryMenuStatus inContainer:self.memorySignContainer];
+}
+
+- (void)setMenuStatus:(AMEMenuStatus)status inContainer:(UIView *)container {
+    if (!container) return;
+    for (UIView *subview in container.subviews) [subview removeFromSuperview];
+    UIView *sign;
+    NSString *label;
+    if (status == AMEMenuStatusLoading) {
+        UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc]
+            initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+        [spinner startAnimating];
+        sign = spinner;
+        label = localize(@"setup.status.loading", nil);
+    } else {
+        BOOL enabled = status == AMEMenuStatusEnabled;
+        UIImageView *imageView = [[UIImageView alloc] initWithImage:
+            [UIImage systemImageNamed:enabled ? @"checkmark.circle.fill" : @"xmark.circle.fill"]];
+        imageView.tintColor = enabled ? UIColor.systemGreenColor : UIColor.systemRedColor;
+        imageView.contentMode = UIViewContentModeScaleAspectFit;
+        sign = imageView;
+        label = localize(enabled ? @"setup.status.enabled" : @"setup.status.disabled", nil);
+    }
+    sign.isAccessibilityElement = YES;
+    sign.accessibilityLabel = label;
+    sign.translatesAutoresizingMaskIntoConstraints = NO;
+    [container addSubview:sign];
+    [NSLayoutConstraint activateConstraints:@[
+        [sign.leadingAnchor constraintEqualToAnchor:container.leadingAnchor],
+        [sign.trailingAnchor constraintEqualToAnchor:container.trailingAnchor],
+        [sign.topAnchor constraintEqualToAnchor:container.topAnchor],
+        [sign.bottomAnchor constraintEqualToAnchor:container.bottomAnchor],
+    ]];
 }
 
 - (UIBarButtonItem *)drawAccountButton {
