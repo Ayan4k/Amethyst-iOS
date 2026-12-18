@@ -153,7 +153,7 @@ static const NSUInteger kMaxLogLines = 2000;
 - (void)actionShareLatestlog {
     if (shareInProgress) return;
     shareInProgress = YES;
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_USER_INITIATED, 0), ^{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSURL *shareURL = [self preparedShareURLForLatestlog];
         dispatch_async(dispatch_get_main_queue(), ^{
             shareInProgress = NO;
@@ -216,7 +216,7 @@ static const NSUInteger kMaxLogLines = 2000;
 - (void)actionReportCrashOnGitHub {
     // Build the (already length-capped) issue URL off the main thread so
     // the crash screen buttons never wait on file reading or regexes.
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_USER_INITIATED, 0), ^{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSURL *issueURL = [self crashReportIssueURL];
         if (!issueURL) return;
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -387,7 +387,7 @@ static const NSUInteger kMaxLogLines = 2000;
     // line, which froze the crash screen on large logs. The short
     // delay lets the logging thread flush the last lines first.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
-        dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_USER_INITIATED, 0), ^{
+        dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         const char *home = getenv("AME_HOME");
         if (!home) return;
         NSString *path = [NSString stringWithFormat:@"%s/latestlog.txt", home];

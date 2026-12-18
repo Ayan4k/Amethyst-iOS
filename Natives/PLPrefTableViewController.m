@@ -266,7 +266,7 @@
         if (!self.prefIsSearching && !self.prefSectionsVisibility[original].boolValue) {
             continue;
         }
-        for (int row = 0; row < displayContents[section].count; row++) {
+        for (int row = 0; row < ((NSArray *)displayContents[section]).count; row++) {
             if (displayContents[section][row][@"type"] == self.typeChildPane) {
                 [indexPaths addObject:[NSIndexPath indexPathForRow:row inSection:section]];
             }
