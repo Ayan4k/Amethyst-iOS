@@ -11,9 +11,13 @@
 #import "ios_uikit_bridge.h"
 #import "utils.h"
 
-@interface PLPrefTableViewController()<UIContextMenuInteractionDelegate>{}
+@interface PLPrefTableViewController()<UIContextMenuInteractionDelegate, UISearchBarDelegate>{}
 @property(nonatomic) UIMenu* currentMenu;
 @property(nonatomic) UIBarButtonItem *helpBtn;
+@property(nonatomic) UISearchBar *prefSearchBar;
+@property(nonatomic) NSString *prefSearchText;
+@property(nonatomic) NSArray<NSArray<NSDictionary*>*> *prefFilteredContents;
+@property(nonatomic) NSArray<NSNumber*> *prefFilteredSections;
 
 @end
 
@@ -40,7 +44,199 @@
         // Display one singe section if prefSection is unspecified
         self.prefSectionsVisibility = (id)@[@YES];
     }
+    if (self.prefSearchEnabled) {
+        [self setupPrefSearchBar];
+    }
 }
+
+#pragma mark Settings search
+
+- (void)setupPrefSearchBar {
+    self.prefSearchBar = [UISearchBar new];
+    self.prefSearchBar.delegate = self;
+    self.prefSearchBar.searchBarStyle = UISearchBarStyleMinimal;
+    self.prefSearchBar.placeholder = localize(@"preference.search_placeholder", nil);
+    self.prefSearchBar.autocorrectionType = UITextAutocorrectionTypeNo;
+    self.prefSearchBar.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    self.prefSearchBar.accessibilityIdentifier = @"settings-search";
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 52)];
+    self.prefSearchBar.translatesAutoresizingMaskIntoConstraints = NO;
+    [header addSubview:self.prefSearchBar];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.prefSearchBar.topAnchor constraintEqualToAnchor:header.topAnchor constant:4],
+        [self.prefSearchBar.leadingAnchor constraintEqualToAnchor:header.safeAreaLayoutGuide.leadingAnchor constant:12],
+        [self.prefSearchBar.trailingAnchor constraintEqualToAnchor:header.safeAreaLayoutGuide.trailingAnchor constant:-12],
+        [self.prefSearchBar.bottomAnchor constraintEqualToAnchor:header.bottomAnchor constant:-4]
+    ]];
+    self.tableView.tableHeaderView = header;
+}
+
+- (BOOL)prefIsSearching {
+    return self.prefSearchEnabled &&
+        [self.prefSearchText stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0;
+}
+
+- (NSInteger)prefOriginalSectionForDisplaySection:(NSInteger)section {
+    if (self.prefIsSearching && section >= 0 && section < (NSInteger)self.prefFilteredSections.count) {
+        return self.prefFilteredSections[section].integerValue;
+    }
+    return section;
+}
+
+- (NSArray<NSArray<NSDictionary*>*> *)prefDisplayContents {
+    return self.prefIsSearching ? self.prefFilteredContents : self.prefContents;
+}
+
+- (NSString *)prefSectionKeyForDisplaySection:(NSInteger)section {
+    NSInteger original = [self prefOriginalSectionForDisplaySection:section];
+    if (original >= 0 && original < (NSInteger)self.prefSections.count) {
+        return self.prefSections[original];
+    }
+    return nil;
+}
+
+- (NSDictionary *)prefItemAtDisplayIndexPath:(NSIndexPath *)indexPath {
+    return [self prefDisplayContents][indexPath.section][indexPath.row];
+}
+
+- (NSString *)prefSearchKeywordsForKey:(NSString *)key {
+    // Common synonyms so e.g. "fps" finds the frame rate settings
+    static NSDictionary<NSString*, NSString*> *keywords;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        keywords = @{
+            @"max_framerate": @"fps frame rate hz refresh 120",
+            @"vsync": @"fps frame sync tearing",
+            @"frame_pacing": @"fps frame latency pacing",
+            @"renderer": @"zink metal vulkan opengl gl graphics gpu",
+            @"resolution": @"scale render size performance fps",
+            @"dynamic_resolution": @"scale performance fps",
+            @"allocated_memory": @"ram memory heap",
+            @"auto_ram": @"ram memory heap",
+            @"java_args": @"jvm arguments flags",
+            @"env_variables": @"environment variables",
+            @"manage_runtime": @"java jre jdk runtime",
+            @"mouse_speed": @"cursor sensitivity",
+            @"mouse_scale": @"cursor size",
+            @"mouse_cursor": @"cursor pointer",
+            @"virtmouse_enable": @"virtual mouse cursor",
+            @"gesture_mouse": @"touch cursor",
+            @"gyroscope_enable": @"gyro motion tilt",
+            @"gyroscope_sensitivity": @"gyro motion",
+            @"debug_always_attached_jit": @"jit",
+            @"debug_skip_wait_jit": @"jit",
+            @"appicon": @"icon app icon",
+            @"hidden_sidebar": @"sidebar menu hide",
+            @"performance_hud": @"fps overlay hud stats",
+            @"silence_other_audio": @"sound audio mute",
+            @"silence_with_switch": @"sound audio mute silent",
+            @"allow_microphone": @"mic voice audio",
+            @"fullscreen_airplay": @"airplay external display tv",
+            @"curseforge_api_key": @"curseforge mods api key",
+            @"reset_settings": @"reset defaults erase",
+            @"reset_warnings": @"reset warnings",
+        };
+    });
+    return keywords[key] ?: @"";
+}
+
+- (BOOL)prefText:(NSString *)text matchesTokens:(NSArray<NSString*> *)tokens {
+    NSString *haystack = text.lowercaseString;
+    for (NSString *token in tokens) {
+        if (![haystack containsString:token]) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
+- (void)updatePrefSearchFilter {
+    NSString *query = [self.prefSearchText stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
+    if (!query.length) {
+        self.prefFilteredContents = nil;
+        self.prefFilteredSections = nil;
+        self.tableView.backgroundView = nil;
+        [self.tableView reloadData];
+        return;
+    }
+    NSArray<NSString*> *tokens = [query componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    tokens = [tokens filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]];
+
+    NSMutableArray *filteredContents = [NSMutableArray array];
+    NSMutableArray *filteredSections = [NSMutableArray array];
+    for (NSInteger section = 0; section < (NSInteger)self.prefContents.count; section++) {
+        NSArray<NSDictionary*> *rows = self.prefContents[section];
+        if (!rows.count) continue;
+        NSString *sectionKey = section < (NSInteger)self.prefSections.count ? self.prefSections[section] : @"";
+        NSString *sectionTitle = localize(([NSString stringWithFormat:@"preference.section.%@", sectionKey]), nil);
+        BOOL sectionMatches = [self prefText:[NSString stringWithFormat:@"%@ %@", sectionTitle, sectionKey]
+                              matchesTokens:tokens];
+        NSMutableArray *matched = [NSMutableArray array];
+        for (NSInteger row = 1; row < (NSInteger)rows.count; row++) {
+            NSDictionary *item = rows[row];
+            NSString *key = item[@"key"] ?: @"";
+            if (sectionMatches) {
+                [matched addObject:item];
+                continue;
+            }
+            NSString *title = localize((item[@"title"] ? item[@"title"] :
+                [NSString stringWithFormat:@"preference.title.%@", key]), nil);
+            NSString *detail = localize(([NSString stringWithFormat:@"preference.detail.%@", key]), nil);
+            if ([detail hasPrefix:@"preference.detail."]) detail = @"";
+            NSString *pickList = [item[@"pickList"] isKindOfClass:NSArray.class] ?
+                [item[@"pickList"] componentsJoinedByString:@" "] : @"";
+            NSString *haystack = [NSString stringWithFormat:@"%@ %@ %@ %@ %@ %@",
+                title, detail, [key stringByReplacingOccurrencesOfString:@"_" withString:@" "],
+                sectionTitle, pickList, [self prefSearchKeywordsForKey:key]];
+            if ([self prefText:haystack matchesTokens:tokens]) {
+                [matched addObject:item];
+            }
+        }
+        if (matched.count) {
+            [filteredContents addObject:[@[rows[0]] arrayByAddingObjectsFromArray:matched]];
+            [filteredSections addObject:@(section)];
+        }
+    }
+    self.prefFilteredContents = filteredContents;
+    self.prefFilteredSections = filteredSections;
+
+    if (filteredContents.count) {
+        self.tableView.backgroundView = nil;
+    } else {
+        UILabel *label = [[UILabel alloc] init];
+        label.text = localize(@"preference.search_no_results", nil);
+        label.textColor = UIColor.secondaryLabelColor;
+        label.textAlignment = NSTextAlignmentCenter;
+        label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        self.tableView.backgroundView = label;
+    }
+    [self.tableView reloadData];
+}
+
+- (void)searchBarTextDidBeginEditing:(UISearchBar *)searchBar {
+    [searchBar setShowsCancelButton:YES animated:YES];
+}
+
+- (void)searchBarTextDidEndEditing:(UISearchBar *)searchBar {
+    [searchBar setShowsCancelButton:NO animated:YES];
+}
+
+- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
+    self.prefSearchText = searchText;
+    [self updatePrefSearchFilter];
+}
+
+- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
+    [searchBar resignFirstResponder];
+}
+
+- (void)searchBarCancelButtonClicked:(UISearchBar *)searchBar {
+    searchBar.text = @"";
+    self.prefSearchText = @"";
+    [searchBar resignFirstResponder];
+    [self updatePrefSearchFilter];
+}
+
 
 - (UIBarButtonItem *)drawHelpButton {
     if (!self.helpBtn) {
@@ -60,12 +256,14 @@
     // Scan for child pane cells and reload them
     // FIXME: any cheaper operations?
     NSMutableArray *indexPaths = [[NSMutableArray alloc] init];
-    for (int section = 0; section < self.prefContents.count; section++) {
-        if (!self.prefSectionsVisibility[section].boolValue) {
+    NSArray *displayContents = [self prefDisplayContents];
+    for (int section = 0; section < displayContents.count; section++) {
+        NSInteger original = [self prefOriginalSectionForDisplaySection:section];
+        if (!self.prefIsSearching && !self.prefSectionsVisibility[original].boolValue) {
             continue;
         }
-        for (int row = 0; row < self.prefContents[section].count; row++) {
-            if (self.prefContents[section][row][@"type"] == self.typeChildPane) {
+        for (int row = 0; row < displayContents[section].count; row++) {
+            if (displayContents[section][row][@"type"] == self.typeChildPane) {
                 [indexPaths addObject:[NSIndexPath indexPathForRow:row inSection:section]];
             }
         }
@@ -81,10 +279,16 @@
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    if (self.prefIsSearching) {
+        return self.prefFilteredContents.count;
+    }
     return self.prefSectionsVisibility.count;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if (self.prefIsSearching) {
+        return self.prefFilteredContents[section].count;
+    }
     if (self.prefSectionsVisibility[section].boolValue) {
         return self.prefContents[section].count;
     }
@@ -92,7 +296,7 @@
 }
 
 - (UITableViewCell *)tableView:(nonnull UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    NSDictionary *item = self.prefContents[indexPath.section][indexPath.row];
+    NSDictionary *item = [self prefItemAtDisplayIndexPath:indexPath];
 
     NSString *cellID;
     UITableViewCellStyle cellStyle;
@@ -122,14 +326,14 @@
 
     NSString *key = item[@"key"];
     if (indexPath.row == 0 && self.prefSections) {
-        key = self.prefSections[indexPath.section];
+        key = [self prefSectionKeyForDisplaySection:indexPath.section];
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
         cell.textLabel.text = localize(([NSString stringWithFormat:@"preference.section.%@", key]), nil);
     } else {
         CreateView createView = item[@"type"];
-        createView(cell, self.prefSections[indexPath.section], key, item);
+        createView(cell, [self prefSectionKeyForDisplaySection:indexPath.section], key, item);
         if (cell.accessoryView) {
-            objc_setAssociatedObject(cell.accessoryView, @"section", self.prefSections[indexPath.section], OBJC_ASSOCIATION_ASSIGN);
+            objc_setAssociatedObject(cell.accessoryView, @"section", [self prefSectionKeyForDisplaySection:indexPath.section], OBJC_ASSOCIATION_ASSIGN);
             objc_setAssociatedObject(cell.accessoryView, @"key", key, OBJC_ASSOCIATION_ASSIGN);
             objc_setAssociatedObject(cell.accessoryView, @"item", item, OBJC_ASSOCIATION_ASSIGN);
         }
@@ -291,12 +495,16 @@
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:NO];
     if (indexPath.row == 0 && self.prefSections) {
+        if (self.prefIsSearching) {
+            return;
+        }
         self.prefSectionsVisibility[indexPath.section] = @(![self.prefSectionsVisibility[indexPath.section] boolValue]);
         [tableView reloadSections:[NSIndexSet indexSetWithIndex:indexPath.section] withRowAnimation:UITableViewRowAnimationFade];
         return;
     }
 
-    NSDictionary *item = self.prefContents[indexPath.section][indexPath.row];
+    [self.prefSearchBar resignFirstResponder];
+    NSDictionary *item = [self prefItemAtDisplayIndexPath:indexPath];
 
     if (item[@"type"] == self.typeButton) {
         [self tableView:tableView invokeActionWithPromptAtIndexPath:indexPath];
@@ -323,7 +531,7 @@
 #pragma mark External UITableView functions
 
 - (void)tableView:(UITableView *)tableView openChildPaneAtIndexPath:(NSIndexPath *)indexPath {
-    NSDictionary *item = self.prefContents[indexPath.section][indexPath.row];
+    NSDictionary *item = [self prefItemAtDisplayIndexPath:indexPath];
     UIViewController *vc = [item[@"class"] new];
     if ([item[@"canDismissWithSwipe"] boolValue]) {
         [self.navigationController pushViewController:vc animated:YES];
@@ -351,7 +559,7 @@
 
 - (void)tableView:(UITableView *)tableView openPickerAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [tableView cellForRowAtIndexPath:indexPath];
-    NSDictionary *item = self.prefContents[indexPath.section][indexPath.row];
+    NSDictionary *item = [self prefItemAtDisplayIndexPath:indexPath];
 
     NSString *message = nil;
     if ([item[@"hasDetail"] boolValue]) {
@@ -367,7 +575,7 @@
             image:nil identifier:nil
             handler:^(UIAction *action) {
                 cell.detailTextLabel.text = pickKeys[i];
-                self.setPreference(self.prefSections[indexPath.section], item[@"key"], pickKeys[i]);
+                self.setPreference([self prefSectionKeyForDisplaySection:indexPath.section], item[@"key"], pickKeys[i]);
                 void(^invokeAction)(NSString *) = item[@"action"];
                 if (invokeAction) {
                     invokeAction(pickKeys[i]);
@@ -386,7 +594,7 @@
 
 - (void)tableView:(UITableView *)tableView invokeActionWithPromptAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *view = [self.tableView cellForRowAtIndexPath:indexPath];
-    NSDictionary *item = self.prefContents[indexPath.section][indexPath.row];
+    NSDictionary *item = [self prefItemAtDisplayIndexPath:indexPath];
     NSString *key = item[@"key"];
 
     if ([item[@"showConfirmPrompt"] boolValue]) {
@@ -409,7 +617,7 @@
 }
 
 - (void)tableView:(UITableView *)tableView invokeActionAtIndexPath:(NSIndexPath *)indexPath {
-    NSDictionary *item = self.prefContents[indexPath.section][indexPath.row];
+    NSDictionary *item = [self prefItemAtDisplayIndexPath:indexPath];
     NSString *key = item[@"key"];
 
     void(^invokeAction)(void) = item[@"action"];

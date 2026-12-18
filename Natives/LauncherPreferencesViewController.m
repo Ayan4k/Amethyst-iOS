@@ -44,6 +44,7 @@
     };
     
     self.hasDetail = YES;
+    self.prefSearchEnabled = YES;
     self.prefDetailVisible = self.navigationController == nil;
     
     self.prefSections = @[@"general", @"video", @"control", @"java", @"debug"];
@@ -530,6 +531,10 @@
 #pragma mark UITableView
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    if (self.prefIsSearching) {
+        return nil;
+    }
+    section = [self prefOriginalSectionForDisplaySection:section];
     if (section == 0) { // Add to general section
         return [NSString stringWithFormat:@"Angel Aura Amethyst %@-%s (%s/%s)\n%@ on %@ (%s)\nPID: %d",
             NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"],
