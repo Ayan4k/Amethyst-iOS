@@ -175,6 +175,7 @@ add_executable(AngelAuraAmethyst
   LauncherPrefJITViewController.m
   LauncherPrefMemoryLimitViewController.m
   LauncherSetupViewController.m
+  LauncherWorldsHistory.m
   LauncherProfileEditorViewController.m
   LauncherProfilesViewController.m
   LauncherSplitViewController.m

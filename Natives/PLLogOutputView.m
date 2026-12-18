@@ -1,4 +1,5 @@
 #import "PLLogOutputView.h"
+#import "LauncherWorldsHistory.h"
 #import "SurfaceViewController.h"
 #import "utils.h"
 
@@ -396,6 +397,9 @@ static const NSUInteger kMaxLogLines = 2000;
     // delay lets the logging thread flush the last lines first.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
         dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        // Keep a bounded copy in the crash history (last 10) so it can
+        // be viewed/shared later from the menu or Settings.
+        [AMEWorldsHistory archiveCrashLogWithExitCode:code];
         const char *home = getenv("AME_HOME");
         if (!home) return;
         NSString *path = [NSString stringWithFormat:@"%s/latestlog.txt", home];

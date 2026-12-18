@@ -153,6 +153,9 @@
             @"backup_import": @"backup restore export import profile share",
             @"world_backup_reminder": @"backup world worlds reminder save",
             @"world_backup_now": @"backup world worlds save copy",
+            @"storage_warning": @"storage space disk free full warning gb",
+            @"storage_usage": @"storage space disk free usage size gb worlds",
+            @"crash_history": @"crash crashes log logs history error report",
         };
     });
     return keywords[key] ?: @"";

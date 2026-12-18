@@ -9,6 +9,7 @@
 #import "LauncherPreferencesViewController.h"
 #import "LauncherPrefContCfgViewController.h"
 #import "LauncherPrefMouseCursorViewController.h"
+#import "LauncherWorldsHistory.h"
 #import "LauncherPrefManageJREViewController.h"
 #import "PLBackupManager.h"
 #import "UIKit+hook.h"
@@ -297,6 +298,26 @@
               @"action": ^(BOOL enabled){
                   applyCustomTheme(); // main-menu news card shows/hides live
               }
+            },
+            @{@"key": @"storage_warning",
+              @"hasDetail": @YES,
+              @"icon": @"internaldrive",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame
+            },
+            @{@"key": @"storage_usage",
+              @"hasDetail": @YES,
+              @"icon": @"chart.bar",
+              @"type": self.typeButton,
+              @"enableCondition": whenNotInGame,
+              @"action": ^void(){ [AMEWorldsHistory presentStorageUsageFromViewController:self]; }
+            },
+            @{@"key": @"crash_history",
+              @"hasDetail": @YES,
+              @"icon": @"exclamationmark.triangle",
+              @"type": self.typeButton,
+              @"enableCondition": whenNotInGame,
+              @"action": ^void(){ [AMEWorldsHistory presentCrashHistoryFromViewController:self]; }
             },
             @{@"key": @"hidden_sidebar",
               @"hasDetail": @YES,

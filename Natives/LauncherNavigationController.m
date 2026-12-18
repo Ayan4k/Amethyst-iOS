@@ -9,6 +9,7 @@
 #import "LauncherMenuViewController.h"
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
+#import "LauncherWorldsHistory.h"
 #import "MinecraftResourceDownloadTask.h"
 #import "MinecraftResourceUtils.h"
 #import "PickTextField.h"
@@ -731,6 +732,9 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         return;
     }
 
+    // Remember this launch for Quick Launch / last played world.
+    [AMEWorldsHistory recordLaunchOfProfile:self.versionTextField.text];
+
     [self setInteractionEnabled:NO forDownloading:YES];
 
     NSString *versionId = PLProfiles.current.profiles[self.versionTextField.text][@"lastVersionId"];
@@ -988,6 +992,27 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     } completion:^(BOOL finished) {
         [overlay removeFromSuperview];
     }];
+}
+
+- (void)quickLaunchLastProfile {
+    if (self.task) return; // a download/launch is already running
+    NSString *lastProfile = [AMEWorldsHistory lastLaunchedProfileName];
+    if (lastProfile && PLProfiles.current.profiles[lastProfile]) {
+        PLProfiles.current.selectedProfileName = lastProfile;
+        [self reloadProfileList];
+    }
+    if (BaseAuthenticator.current == nil) {
+        // No account yet: open the account switcher (which includes
+        // the guest/offline entry) instead of launching.
+        LauncherMenuViewController *menu =
+            [(UINavigationController *)self.splitViewController.viewControllers[0]
+                viewControllers][0];
+        [menu selectAccount:menu.accountButton];
+        return;
+    }
+    // Same entry point as the Play button, so the pre-launch check
+    // and the Essential/MixinBooter and Iris/Metal checks still apply.
+    [self launchMinecraftWithPrelaunchCheck:self.buttonInstall];
 }
 
 - (void)performInstallOrCancelDownload:(id)sender {

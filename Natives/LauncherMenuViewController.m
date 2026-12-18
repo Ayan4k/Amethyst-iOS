@@ -8,6 +8,7 @@
 #import "LauncherPreferences.h"
 #import "LauncherPreferencesViewController.h"
 #import "LauncherSetupViewController.h"
+#import "LauncherWorldsHistory.h"
 #import "LauncherProfilesViewController.h"
 #import "jit/LoopbackVPN.h"
 #import "installer/ModrinthModsViewController.h"
@@ -239,6 +240,7 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
 @property(nonatomic) UIBarButtonItem *statusIndicatorItem;
 @property(nonatomic) UIBarButtonItem *statusLabelItem;
 @property(nonatomic) NSInteger statusGeneration;
+@property(nonatomic) LauncherMenuCustomItem *quickLaunchItem;
 @property(nonatomic) int lastSelectedIndex;
 // Update status icon in the top bar: 0 checking, 1 up to date,
 // 2 update available, 3 check failed/unknown.
@@ -343,6 +345,43 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
         [PLLogOutputView shareLatestlogFromPresenter:top sourceView:top.view];
     }]];
     
+    // Quick Launch goes through the normal Play path (pre-launch
+    // checks included) with the last played profile selected. The
+    // Java launcher has no direct-to-world argument, so the world
+    // itself is not opened directly; the title says profile only.
+    self.quickLaunchItem = (id)[LauncherMenuCustomItem
+         title:localize(@"launcher.menu.quick_launch", nil)
+         imageName:@"bolt.fill" imageColor:[UIColor colorWithRed:0.98 green:0.75 blue:0.14 alpha:1] action:^{
+        if (![AMEWorldsHistory lastLaunchedProfileName]) {
+            showDialog(localize(@"launcher.menu.quick_launch", nil),
+                       localize(@"launcher.menu.quick_launch.empty", nil));
+            return;
+        }
+        [contentNavigationController quickLaunchLastProfile];
+    }];
+    [self.options addObject:self.quickLaunchItem];
+
+    [self.options addObject:
+     (id)[LauncherMenuCustomItem
+          title:localize(@"worlds.title", nil)
+          imageName:@"globe" imageColor:[UIColor colorWithRed:0.16 green:0.65 blue:0.45 alpha:1] action:^{
+        [AMEWorldsHistory presentWorldsFromViewController:self];
+    }]];
+
+    [self.options addObject:
+     (id)[LauncherMenuCustomItem
+          title:localize(@"launcher.menu.switch_account", nil)
+          imageName:@"person.2.fill" imageColor:[UIColor colorWithRed:0.55 green:0.35 blue:0.90 alpha:1] action:^{
+        [self selectAccount:self.accountButton];
+    }]];
+
+    [self.options addObject:
+     (id)[LauncherMenuCustomItem
+          title:localize(@"crash_history.title", nil)
+          imageName:@"exclamationmark.triangle.fill" imageColor:[UIColor colorWithRed:0.90 green:0.35 blue:0.25 alpha:1] action:^{
+        [AMEWorldsHistory presentCrashHistoryFromViewController:self];
+    }]];
+
     NSDateFormatter *dateFormatter = [[NSDateFormatter alloc] init];
     dateFormatter.dateFormat = @"MM-dd";
     NSString* date = [dateFormatter stringFromDate:NSDate.date];
@@ -437,6 +476,7 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
                                                name:UIApplicationDidBecomeActiveNotification
                                              object:nil];
     [self checkForAmethystUpdateManual:NO];
+    [AMEWorldsHistory checkStorageAndWarnFromViewController:self];
 }
 
 // The Amethyst release this build belongs to. Bump this in the same commit
@@ -885,6 +925,18 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    NSString *lastProfile = [AMEWorldsHistory lastLaunchedProfileName];
+    if (self.quickLaunchItem) {
+        self.quickLaunchItem.title = lastProfile
+            ? [NSString stringWithFormat:localize(@"launcher.menu.quick_launch.profile", nil), lastProfile]
+            : localize(@"launcher.menu.quick_launch", nil);
+        NSUInteger quickIndex = [self.options indexOfObject:self.quickLaunchItem];
+        if (quickIndex != NSNotFound) {
+            [self.tableView reloadRowsAtIndexPaths:
+                @[[NSIndexPath indexPathForRow:(NSInteger)quickIndex inSection:0]]
+                withRowAnimation:UITableViewRowAnimationNone];
+        }
+    }
     [self restoreHighlightedSelection];
     [self refreshUpdateBanner];
     // Same as the Setup screen: listening lets a WireGuard handshake flip

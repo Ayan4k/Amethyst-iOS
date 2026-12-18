@@ -113,6 +113,8 @@
             @"news_dismissed_tag": @"",
             @"wallpaper_id": @"",
             @"whats_new_seen_version": @"",
+            @"storage_warning": @YES,
+            @"storage_warning_dismissed": @"",
             @"jit_setup": @""
         };
         [defaults[@"general"] addEntriesFromDictionary:general];
@@ -139,6 +141,9 @@
         }.mutableCopy;
         // TODO: isolate this or add account picker into profile editor(?)
         defaults[@"internal"][@"selected_account"] = @"";
+        defaults[@"internal"][@"last_launch_profile"] = @"";
+        defaults[@"internal"][@"last_launch_world"] = @"";
+        defaults[@"internal"][@"last_launch_date"] = @"";
     }
 
     return defaults;

@@ -16,6 +16,9 @@ NSMutableArray<NSDictionary *> *localVersionList, *remoteVersionList;
                            presenter:(UIViewController *)presenter
                           completion:(void (^)(BOOL success, NSString *message))completion;
 - (void)fetchLocalVersionList;
+// Quick Launch: select the last played profile and go through the
+// normal Play path, including its pre-launch checks.
+- (void)quickLaunchLastProfile;
 - (void)setInteractionEnabled:(BOOL)enable forDownloading:(BOOL)downloading;
 // Play from a home screen quick action / amethyst:// deep link / widget.
 // profileName nil (or unknown) plays the last selected profile; a known

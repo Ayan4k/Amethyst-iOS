@@ -39,12 +39,17 @@
         }
     }
 
+    [self.accountList sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [a[@"username"] localizedCaseInsensitiveCompare:b[@"username"]];
+    }];
+
     [self.tableView setSeparatorStyle:UITableViewCellSeparatorStyleSingleLine];
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
 {
-    return self.accountList.count + 1;
+    // Saved accounts + "Add account" + guest (offline) entry.
+    return self.accountList.count + 2;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
@@ -55,9 +60,23 @@
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"cell"];
     }
 
+    cell.accessoryType = UITableViewCellAccessoryNone;
+    cell.detailTextLabel.text = nil;
     if (indexPath.row == self.accountList.count) {
         cell.imageView.image = [UIImage imageNamed:@"IconAdd"];
         cell.textLabel.text = localize(@"login.option.add", nil);
+        return cell;
+    }
+    if (indexPath.row == self.accountList.count + 1) {
+        // Guest mode is the existing local/offline account path
+        // (LocalAuthenticator): a plain username, no Microsoft
+        // sign-in and no token. Labelled as such, never as online.
+        cell.imageView.image = [UIImage imageNamed:@"DefaultAccount"];
+        cell.textLabel.text = localize(@"login.option.guest", nil);
+        cell.detailTextLabel.text = localize(@"login.option.guest.detail", nil);
+        if ([getPrefObject(@"internal.selected_account") isEqualToString:@"Guest"]) {
+            cell.accessoryType = UITableViewCellAccessoryCheckmark;
+        }
         return cell;
     }
 
@@ -75,6 +94,16 @@
         cell.detailTextLabel.text = selected[@"xboxGamertag"];
     }
 
+    if ([selected[@"username"] isEqualToString:getPrefObject(@"internal.selected_account")]) {
+        cell.accessoryType = UITableViewCellAccessoryCheckmark;
+        if (cell.detailTextLabel.text.length) {
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@",
+                localize(@"login.option.current", nil), cell.detailTextLabel.text];
+        } else {
+            cell.detailTextLabel.text = localize(@"login.option.current", nil);
+        }
+    }
+
     cell.imageView.contentMode = UIViewContentModeCenter;
     [cell.imageView setImageWithURL:[NSURL URLWithString:[selected[@"profilePicURL"] stringByReplacingOccurrencesOfString:@"\\/" withString:@"/"]] placeholderImage:[UIImage imageNamed:@"DefaultAccount"]];
 
@@ -87,6 +116,10 @@
 
     if (indexPath.row == self.accountList.count) {
         [self actionAddAccount:cell];
+        return;
+    }
+    if (indexPath.row == self.accountList.count + 1) {
+        [self actionGuestAccount:cell];
         return;
     }
 
@@ -124,7 +157,7 @@
 
 - (UITableViewCellEditingStyle)tableView:(UITableView *)tableView editingStyleForRowAtIndexPath:(NSIndexPath *)indexPath
 {
-    if (indexPath.row == self.accountList.count) {
+    if (indexPath.row >= self.accountList.count) {
         return UITableViewCellEditingStyleNone;
     } else {
         return UITableViewCellEditingStyleDelete;
@@ -138,6 +171,46 @@
         result[item.name] = item.value;
     }
     return result;
+}
+
+- (void)actionGuestAccount:(UITableViewCell *)sender {
+    // Reuse an existing Guest local account if there is one.
+    for (NSDictionary *account in self.accountList) {
+        if ([account[@"username"] isEqualToString:@"Guest"]) {
+            id callback = ^(id status, BOOL success) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (success) {
+                        self.whenItemSelected();
+                        [self dismissViewControllerAnimated:YES completion:nil];
+                    }
+                });
+            };
+            [[BaseAuthenticator loadSavedName:@"Guest"] refreshTokenWithCallback:callback];
+            return;
+        }
+    }
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:localize(@"login.option.guest", nil)
+        message:localize(@"login.warn.message.guest", nil)
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
+        style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"login.option.guest.continue", nil)
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            id callback = ^(id status, BOOL success) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (success) {
+                        self.whenItemSelected();
+                        [self dismissViewControllerAnimated:YES completion:nil];
+                    } else {
+                        showDialog(localize(@"Error", nil),
+                            localize(@"login.error.guest", nil));
+                    }
+                });
+            };
+            [[[LocalAuthenticator alloc] initWithInput:@"Guest"] loginWithCallback:callback];
+        }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)actionAddAccount:(UITableViewCell *)sender {
