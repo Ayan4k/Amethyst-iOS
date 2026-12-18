@@ -48,6 +48,8 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 @property(nonatomic) int profileSelectedAt;
 // Pre-launch check + launch loading overlay.
 @property(nonatomic) BOOL prelaunchCheckInFlight;
+@property(nonatomic) BOOL modWarningBypassOnce;
+- (NSArray<NSString *> *)modCompatibilityWarnings;
 @property(nonatomic) UIView *launchLoadingView;
 @property(nonatomic) UILabel *launchLoadingStatusLabel;
 @property(nonatomic) NSInteger launchLoadingGeneration;
@@ -660,6 +662,62 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     UIApplication.sharedApplication.idleTimerDisabled = !enabled;
 }
 
+
+#pragma mark - Mod compatibility check
+
+// Enabled jars in the current profile's mods folder, by lowercase name.
+- (NSDictionary<NSString *, NSString *> *)enabledModJarsByToken {
+    NSString *modsDir = [NSString stringWithFormat:@"%s/instances/%@/%@/mods",
+        getenv("AME_HOME"), getPrefObject(@"general.game_directory"),
+        [PLProfiles resolveKeyForCurrentProfile:@"gameDir"]].stringByStandardizingPath;
+    // Token -> actual jar file name, so warnings name the real files.
+    // Matching is by file name only, the same evidence the existing
+    // Essential/MixinBooter and Iris/Metal guards below already use;
+    // the Modrinth dependency resolver only runs at install time and
+    // needs network metadata, so it cannot be reused offline here.
+    NSDictionary<NSString *, NSString *> *tokens = @{
+        @"optifine": @"optifine", @"embeddium": @"embeddium",
+        @"sodium": @"sodium", @"rubidium": @"rubidium",
+        @"iris": @"iris", @"oculus": @"oculus",
+    };
+    NSMutableDictionary *found = [NSMutableDictionary dictionary];
+    for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:modsDir error:nil]) {
+        NSString *lower = name.lowercaseString;
+        if (![lower hasSuffix:@".jar"] || [lower hasSuffix:@".jar.disabled"]) continue;
+        for (NSString *token in tokens) {
+            BOOL matches = [token isEqualToString:@"iris"]
+                ? [lower hasPrefix:@"iris"] : [lower containsString:tokens[token]];
+            if (!found[token] && matches) {
+                found[token] = name;
+            }
+        }
+    }
+    return found;
+}
+
+// Known conflicts that are not proven fatal for every version: warn,
+// naming both jars, and let the player Launch anyway. Essential +
+// MixinBooter 12.7 and Iris + Metal stay blocking in launchMinecraft:
+// below -- Mohamed's decision, no Launch anyway for those.
+- (NSArray<NSString *> *)modCompatibilityWarnings {
+    NSDictionary<NSString *, NSString *> *mods = [self enabledModJarsByToken];
+    NSArray<NSArray<NSString *> *> *pairs = @[
+        @[@"optifine", @"embeddium"], @[@"optifine", @"sodium"],
+        @[@"optifine", @"iris"], @[@"optifine", @"oculus"],
+        @[@"embeddium", @"sodium"], @[@"embeddium", @"rubidium"],
+        @[@"sodium", @"rubidium"],
+    ];
+    NSMutableArray<NSString *> *warnings = [NSMutableArray array];
+    for (NSArray<NSString *> *pair in pairs) {
+        NSString *a = mods[pair[0]], *b = mods[pair[1]];
+        if (a && b) {
+            [warnings addObject:[NSString stringWithFormat:
+                localize(@"modcompat.pair", nil), a, b]];
+        }
+    }
+    return warnings;
+}
+
 - (void)launchMinecraft:(UIButton *)sender {
     // Essential + MixinBooter 12.7 crashes on launch (NoSuchMethodError:
     // IMixinTransformer.couldTransformClass, absent from Essential's Mixin
@@ -726,6 +784,34 @@ static void *ProgressObserverContext = &ProgressObserverContext;
             return;
         }
     }
+    // Non-blocking known conflicts: warn once per Play press, naming
+    // the jars. Launch anyway re-enters with the bypass set; the
+    // blocking checks above run again either way.
+    if (!self.modWarningBypassOnce) {
+        NSArray<NSString *> *warnings = [self modCompatibilityWarnings];
+        if (warnings.count) {
+            UIAlertController *alert = [UIAlertController
+                alertControllerWithTitle:localize(@"modcompat.title", nil)
+                message:[NSString stringWithFormat:@"%@\n\n%@",
+                    localize(@"modcompat.message", nil),
+                    [warnings componentsJoinedByString:@"\n"]]
+                preferredStyle:UIAlertControllerStyleAlert];
+            __weak LauncherNavigationController *weakSelf = self;
+            [alert addAction:[UIAlertAction
+                actionWithTitle:localize(@"prelaunch.launch_anyway", nil)
+                style:UIAlertActionStyleDefault
+                handler:^(UIAlertAction *action) {
+                    weakSelf.modWarningBypassOnce = YES;
+                    [weakSelf launchMinecraft:sender];
+                }]];
+            [alert addAction:[UIAlertAction
+                actionWithTitle:localize(@"Cancel", nil)
+                style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:alert animated:YES completion:nil];
+            return;
+        }
+    }
+    self.modWarningBypassOnce = NO;
     if (!self.versionTextField.hasText) {
         [self.versionTextField becomeFirstResponder];
         return;
@@ -891,9 +977,11 @@ static void *ProgressObserverContext = &ProgressObserverContext;
             // tunnel that attach needs.
             BOOL jitOK = notApplicable || jitEnabled ||
                 (hasPairing && !jitUnavailable);
-            NSLog(@"[Prelaunch] vpn=%d memory=%d jit=%d (status=%ld pairing=%d unavailable=%d)",
-                  vpnOK, memoryOK, jitOK, (long)vpn, hasPairing, jitUnavailable);
-            if (vpnOK && memoryOK && jitOK) {
+            NSArray<NSString *> *modWarnings = [strongSelf modCompatibilityWarnings];
+            NSLog(@"[Prelaunch] vpn=%d memory=%d jit=%d mods=%lu (status=%ld pairing=%d unavailable=%d)",
+                  vpnOK, memoryOK, jitOK, (unsigned long)modWarnings.count,
+                  (long)vpn, hasPairing, jitUnavailable);
+            if (vpnOK && memoryOK && jitOK && !modWarnings.count) {
                 [strongSelf launchMinecraft:sender];
                 return;
             }
@@ -902,6 +990,11 @@ static void *ProgressObserverContext = &ProgressObserverContext;
                 vpnOK ? @"\u2713" : @"\u2717", localize(@"prelaunch.vpn", nil),
                 memoryOK ? @"\u2713" : @"\u2717", localize(@"prelaunch.memory", nil),
                 jitOK ? @"\u2713" : @"\u2717", localize(@"prelaunch.jit", nil)];
+            if (modWarnings.count) {
+                message = [message stringByAppendingFormat:@"\n\n%@\n%@",
+                    localize(@"modcompat.message", nil),
+                    [modWarnings componentsJoinedByString:@"\n"]];
+            }
             UIAlertController *alert = [UIAlertController
                 alertControllerWithTitle:localize(@"prelaunch.title", nil)
                 message:message
@@ -910,6 +1003,10 @@ static void *ProgressObserverContext = &ProgressObserverContext;
                 actionWithTitle:localize(@"prelaunch.launch_anyway", nil)
                 style:UIAlertActionStyleDefault
                 handler:^(UIAlertAction *action) {
+                    // The sheet already named the conflicting mods, so
+                    // do not warn a second time. Blocking checks
+                    // (Essential+MixinBooter 12.7, Iris+Metal) still run.
+                    strongSelf.modWarningBypassOnce = YES;
                     [strongSelf launchMinecraft:sender];
                 }]];
             [alert addAction:[UIAlertAction
@@ -1054,6 +1151,52 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     } completion:^(BOOL finished) {
         [overlay removeFromSuperview];
     }];
+}
+
+
+#pragma mark - Keyboard / controller launcher navigation
+
+- (void)playFromKeyboardShortcut {
+    if (SurfaceViewController.isRunning || self.task) return;
+    if (self.buttonInstall && !self.buttonInstall.enabled) return;
+    [self launchMinecraftWithPrelaunchCheck:self.buttonInstall];
+}
+
+- (BOOL)handleLauncherBack {
+    if (SurfaceViewController.isRunning) return NO;
+    if (self.presentedViewController) {
+        [self dismissViewControllerAnimated:YES completion:nil];
+        return YES;
+    }
+    if (self.viewControllers.count > 1) {
+        [self popViewControllerAnimated:YES];
+        return YES;
+    }
+    return NO;
+}
+
+// Cmd+Return = Play, Esc = back. Plain keys are left to the sidebar /
+// list controllers, and nothing here fires while a text field is being
+// edited (wantsPriorityOverSystemBehavior stays NO).
+- (NSArray<UIKeyCommand *> *)keyCommands {
+    UIKeyCommand *play = [UIKeyCommand keyCommandWithInput:@"\r"
+        modifierFlags:UIKeyModifierCommand action:@selector(playFromKeyboardShortcut)];
+    play.discoverabilityTitle = localize(@"shortcut.play", nil);
+    UIKeyCommand *back = [UIKeyCommand keyCommandWithInput:UIKeyInputEscape
+        modifierFlags:0 action:@selector(handleLauncherBackKey)];
+    back.discoverabilityTitle = localize(@"shortcut.back", nil);
+    return @[play, back];
+}
+
+- (void)handleLauncherBackKey {
+    // Esc first leaves text editing, then navigates back.
+    UIView *first = nil;
+    for (UIView *v in self.view.window.subviews) {
+        if (v.isFirstResponder) first = v;
+    }
+    if (first) { [first resignFirstResponder]; return; }
+    [self.view endEditing:YES];
+    [self handleLauncherBack];
 }
 
 - (void)quickLaunchLastProfile {

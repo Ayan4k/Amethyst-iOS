@@ -22,5 +22,9 @@ typedef void (^SetPreferenceBlock)(NSString *, NSString *, id);
 - (NSInteger)prefOriginalSectionForDisplaySection:(NSInteger)section;
 
 - (UIBarButtonItem *)drawHelpButton;
+// Keyboard (Cmd+F) / controller navigation in Settings lists.
+- (void)focusPrefSearchBar;
+- (void)prefMoveFocusBy:(NSInteger)delta;
+- (void)prefActivateFocused;
 
 @end

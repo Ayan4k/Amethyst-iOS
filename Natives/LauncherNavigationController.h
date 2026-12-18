@@ -28,5 +28,10 @@ NSMutableArray<NSDictionary *> *localVersionList, *remoteVersionList;
 // No-op (foreground only) when the game is already running or a download /
 // launch is already in progress -- unlike the Play button it never cancels.
 - (void)playProfileFromExternalRequest:(NSString *)profileName;
+// Hardware-keyboard Play (Cmd+Return): same path as the Play button,
+// but never cancels a running download/launch.
+- (void)playFromKeyboardShortcut;
+// Esc / controller B in the launcher: dismiss or pop, never in game.
+- (BOOL)handleLauncherBack;
 
 @end

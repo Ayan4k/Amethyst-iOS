@@ -25,6 +25,8 @@
 @interface LauncherPreferencesViewController()<PHPickerViewControllerDelegate, UIColorPickerViewControllerDelegate>
 @property(nonatomic) NSArray<NSString*> *rendererKeys, *rendererList;
 - (void)openWallpaperLibrary;
+- (void)showPerformancePresets;
+- (void)showKeyboardShortcuts;
 @end
 
 @implementation LauncherPreferencesViewController
@@ -382,6 +384,14 @@
               @"pickKeys": self.rendererKeys,
               @"pickList": self.rendererList
             },
+            @{@"key": @"performance_preset",
+              @"hasDetail": @YES,
+              @"icon": @"gauge.with.needle",
+              @"type": self.typeButton,
+              @"suppressDoneAlert": @YES,
+              @"enableCondition": whenNotInGame,
+              @"action": ^void(){ [self showPerformancePresets]; }
+            },
             @{@"key": @"resolution",
               @"hasDetail": @YES,
               @"icon": @"viewfinder",
@@ -518,6 +528,20 @@
                 @"enableCondition": whenNotInGame,
                 @"canDismissWithSwipe": @NO,
                 @"class": LauncherPrefContCfgViewController.class
+            },
+            @{@"key": @"controller_navigation",
+                @"icon": @"gamecontroller",
+                @"hasDetail": @YES,
+                @"type": self.typeSwitch,
+                @"enableCondition": whenNotInGame,
+            },
+            @{@"key": @"keyboard_shortcuts",
+                @"icon": @"keyboard",
+                @"hasDetail": @YES,
+                @"type": self.typeButton,
+                @"suppressDoneAlert": @YES,
+                @"enableCondition": whenNotInGame,
+                @"action": ^void(){ [self showKeyboardShortcuts]; }
             },
             @{@"key": @"hardware_hide",
                 @"icon": @"eye.slash",
@@ -762,6 +786,113 @@
     return footer;
 }
 
+
+
+#pragma mark Performance presets / keyboard shortcuts
+
+// Presets only set preference keys that already exist (PLPreferences
+// defaults / the rows in this screen). The renderer is deliberately
+// untouched: the right renderer depends on the Minecraft version.
+- (NSDictionary<NSString *, NSDictionary<NSString *, id> *> *)performancePresets {
+    return @{
+        @"fps": @{
+            @"video.resolution": @75, @"video.max_framerate": @YES,
+            @"video.dynamic_resolution": @YES,
+            @"video.dynamic_resolution_target": @120,
+            @"video.vsync": @NO, @"video.frame_pacing": @"low_latency",
+            @"video.moltenvk_fast_math": @YES,
+            @"video.moltenvk_argument_buffers": @YES,
+        },
+        @"quality": @{
+            @"video.resolution": @100, @"video.max_framerate": @YES,
+            @"video.dynamic_resolution": @NO,
+            @"video.vsync": @YES, @"video.frame_pacing": @"stable",
+            @"video.moltenvk_fast_math": @YES,
+            @"video.moltenvk_argument_buffers": @YES,
+            @"video.moltenvk_smooth_scaling": @YES,
+        },
+        @"battery": @{
+            @"video.resolution": @50, @"video.max_framerate": @NO,
+            @"video.dynamic_resolution": @YES,
+            @"video.dynamic_resolution_target": @30,
+            @"video.vsync": @YES, @"video.frame_pacing": @"stable",
+            @"general.battery_saver": @YES,
+        },
+    };
+}
+
+- (NSString *)describePreset:(NSDictionary<NSString *, id> *)preset {
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    for (NSString *key in [preset.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        id value = preset[key];
+        NSSet<NSString *> *boolKeys = [NSSet setWithArray:@[
+            @"video.max_framerate", @"video.dynamic_resolution",
+            @"video.vsync", @"video.moltenvk_fast_math",
+            @"video.moltenvk_argument_buffers",
+            @"video.moltenvk_smooth_scaling", @"general.battery_saver"]];
+        NSString *shown = [boolKeys containsObject:key]
+            ? ([value boolValue] ? @"On" : @"Off") : [value description];
+        [lines addObject:[NSString stringWithFormat:@"%@ = %@", key, shown]];
+    }
+    return [lines componentsJoinedByString:@"\n"];
+}
+
+- (void)applyPerformancePreset:(NSString *)name {
+    NSDictionary<NSString *, id> *preset = [self performancePresets][name];
+    NSMutableArray<NSString *> *changed = [NSMutableArray array];
+    for (NSString *key in [preset.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        id old = getPrefObject(key);
+        if (![old isEqual:preset[key]]) {
+            [changed addObject:[NSString stringWithFormat:@"%@: %@ -> %@",
+                key, old ?: @"-", preset[key]]];
+        }
+        setPrefObject(key, preset[key]);
+    }
+    [self.tableView reloadData];
+    playUISuccessSound();
+    playUISuccessHaptic();
+    NSString *message = changed.count
+        ? [changed componentsJoinedByString:@"\n"]
+        : localize(@"preset.already_set", nil);
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:localize(
+            [NSString stringWithFormat:@"preset.applied.%@", name], nil)
+        message:message preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil)
+        style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)showPerformancePresets {
+    NSDictionary *presets = [self performancePresets];
+    NSString *message = [NSString stringWithFormat:@"%@\n\n%@\n%@\n\n%@\n%@\n\n%@\n%@",
+        localize(@"preset.message", nil),
+        localize(@"preset.fps", nil), [self describePreset:presets[@"fps"]],
+        localize(@"preset.quality", nil), [self describePreset:presets[@"quality"]],
+        localize(@"preset.battery", nil), [self describePreset:presets[@"battery"]]];
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:localize(@"preference.title.performance_preset", nil)
+        message:message preferredStyle:UIAlertControllerStyleAlert];
+    for (NSString *name in @[@"fps", @"quality", @"battery"]) {
+        [alert addAction:[UIAlertAction
+            actionWithTitle:localize([NSString stringWithFormat:@"preset.%@", name], nil)
+            style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *action) { [self applyPerformancePreset:name]; }]];
+    }
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
+        style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)showKeyboardShortcuts {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:localize(@"preference.title.keyboard_shortcuts", nil)
+        message:localize(@"shortcut.list", nil)
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil)
+        style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
 
 #pragma mark Custom background / colour
 

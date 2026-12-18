@@ -199,7 +199,7 @@
 "backup.reminder.later" = "Remind me later";
 "backup.reminder.turn_off" = "Turn off reminders";
 "preference.title.prelaunch_check" = "Pre-launch check";
-"preference.detail.prelaunch_check" = "Before playing, check that the VPN is connected, the Memory Limit entitlement is active, and JIT is ready. If something is not ready, Amethyst warns you first and lets you launch anyway. Turn this off to always launch immediately.";
+"preference.detail.prelaunch_check" = "Before playing, check that the VPN is connected, the Memory Limit entitlement is active, JIT is ready, and no known mod conflicts are enabled. If something is not ready, Amethyst warns you first and lets you launch anyway. Turn this off to always launch immediately.";
 "launcher.menu.share_log" = "Share log";
 "launcher.menu.statistics" = "Statistics";
 "statistics.title" = "Statistics";
@@ -890,3 +890,28 @@
 "downloads.retry" = "Retry";
 "downloads.resume" = "Resume";
 "downloads.remove" = "Remove";
+
+/* Group J: mod compatibility, performance presets, keyboard/controller */
+"modcompat.title" = "Possible mod conflicts";
+"modcompat.message" = "These enabled mods are known to conflict and may crash the game:";
+"modcompat.pair" = "%@ + %@";
+"preference.title.performance_preset" = "Performance preset";
+"preference.detail.performance_preset" = "One tap sets resolution, framerate, vsync and frame pacing for FPS, Quality or Battery. You see exactly what will change before applying, and what changed after. The renderer is not touched.";
+"preset.message" = "Applying a preset only changes the settings listed. The renderer stays as you set it.";
+"preset.fps" = "FPS";
+"preset.quality" = "Quality";
+"preset.battery" = "Battery";
+"preset.applied.fps" = "FPS preset applied";
+"preset.applied.quality" = "Quality preset applied";
+"preset.applied.battery" = "Battery preset applied";
+"preset.already_set" = "Everything in this preset was already set.";
+"preference.title.keyboard_shortcuts" = "Keyboard shortcuts";
+"preference.detail.keyboard_shortcuts" = "Hardware keyboard shortcuts for navigating the launcher, playing, and searching Settings.";
+"preference.title.controller_navigation" = "Controller navigation";
+"preference.detail.controller_navigation" = "Use a game controller's D-pad or left stick and A/B buttons to navigate the sidebar and Settings lists. This never affects in-game controls.";
+"shortcut.move" = "Move selection";
+"shortcut.activate" = "Open / activate";
+"shortcut.back" = "Back";
+"shortcut.play" = "Play";
+"shortcut.search" = "Search Settings";
+"shortcut.list" = "Up / Down arrows — move in the sidebar or Settings list\nReturn — open / activate the highlighted item\nCmd + Return — Play\nCmd + F — search Settings\nEsc — back (or leave text editing)\n\nController: D-pad / left stick — move, A — open / activate, B — back. In Settings, press A on the Settings item to enter its list, B to return to the sidebar.";

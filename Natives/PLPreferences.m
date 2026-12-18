@@ -51,6 +51,7 @@
             @"touch_input_mode": @"auto",
             @"touch_layout": @"TouchController.json",
             @"touch_shortcuts": @YES,
+            @"controller_navigation": @YES,
             @"gesture_mouse": @YES,
             @"gesture_hotbar": @YES,
             @"disable_haptics": @NO,

@@ -15,6 +15,9 @@
 #import "installer/ModrinthModsViewController.h"
 #import "PLLogOutputView.h"
 #import "PLProfiles.h"
+#import "PLPrefTableViewController.h"
+#import "SurfaceViewController.h"
+#import <GameController/GameController.h>
 #import "UIButton+AFNetworking.h"
 #import "UIImageView+AFNetworking.h"
 #import "UIKit+hook.h"
@@ -244,6 +247,12 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
 @property(nonatomic) NSInteger statusGeneration;
 @property(nonatomic) LauncherMenuCustomItem *quickLaunchItem;
 @property(nonatomic) int lastSelectedIndex;
+@property(nonatomic) NSInteger focusedMenuIndex;
+@property(nonatomic) BOOL menuFocusVisible;
+@property(nonatomic) BOOL controllerStickLatched;
+@property(nonatomic) BOOL controllerInSettingsList;
+@property(nonatomic) BOOL controllerObserverInstalled;
+- (void)setupControllerNavigation;
 // Update status icon in the top bar: 0 checking, 1 up to date,
 // 2 update available, 3 check failed/unknown.
 @property(nonatomic) UIBarButtonItem *updateBtnItem;
@@ -397,6 +406,8 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
     }
     
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
+    self.focusedMenuIndex = 1;
+    [self setupControllerNavigation];
     [self installMenuStatusBar];
     // News card: cached copy shows instantly, fresh data replaces it
     // when it lands; offline it simply stays cached or hidden. The
@@ -941,6 +952,7 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
         }
     }
     [self restoreHighlightedSelection];
+    [self setupControllerNavigation]; // restore after a game session
     [self refreshUpdateBanner];
     // Same as the Setup screen: listening lets a WireGuard handshake flip
     // the VPN sign to a check on its own.
@@ -1289,6 +1301,13 @@ self.tableView.tableFooterView = footer;
         cell.imageView.layer.minificationFilter = kCAFilterNearest;
         cell.imageView.image = [[UIImage imageNamed:item.imageName] _imageWithSize:CGSizeMake(40, 40)];
     }
+    // Visible keyboard/controller focus, distinct from the selected
+    // destination highlight. Only shown after arrows/D-pad are used,
+    // so the untouched sidebar look is unchanged.
+    BOOL focused = self.menuFocusVisible && indexPath.row == self.focusedMenuIndex;
+    cell.layer.borderWidth = focused ? 2 : 0;
+    cell.layer.borderColor = focused ? self.view.tintColor.CGColor : nil;
+    cell.layer.cornerRadius = focused ? 10 : 0;
     return cell;
 }
 
@@ -1326,6 +1345,204 @@ self.tableView.tableFooterView = footer;
             selected.vcArray[0].navigationItem.leftItemsSupplementBackButton = true;
         }
     }
+}
+
+
+#pragma mark Keyboard / controller launcher navigation
+
+- (BOOL)launcherNavigationAllowed {
+    // Never in game, never over a presented sheet/alert, never while
+    // typing. In-game controller/keyboard handling stays untouched.
+    if (SurfaceViewController.isRunning) return NO;
+    if (!self.view.window) return NO;
+    if (self.presentedViewController || self.splitViewController.presentedViewController) return NO;
+    UIViewController *top = contentNavigationController.topViewController;
+    if (top.presentedViewController) return NO;
+    return YES;
+}
+
+- (PLPrefTableViewController *)visiblePrefController {
+    UIViewController *top = contentNavigationController.topViewController;
+    return [top isKindOfClass:PLPrefTableViewController.class]
+        ? (PLPrefTableViewController *)top : nil;
+}
+
+- (void)moveMenuFocusBy:(NSInteger)delta {
+    if (![self launcherNavigationAllowed] || !self.options.count) return;
+    NSInteger old = self.focusedMenuIndex;
+    if (!self.menuFocusVisible) {
+        self.menuFocusVisible = YES;
+        self.focusedMenuIndex = self.lastSelectedIndex;
+    } else {
+        self.focusedMenuIndex = MAX(0, MIN((NSInteger)self.options.count - 1,
+                                           self.focusedMenuIndex + delta));
+    }
+    NSMutableArray *reload = [NSMutableArray arrayWithObject:
+        [NSIndexPath indexPathForRow:self.focusedMenuIndex inSection:0]];
+    if (old != self.focusedMenuIndex) {
+        [reload addObject:[NSIndexPath indexPathForRow:old inSection:0]];
+    }
+    [self.tableView reloadRowsAtIndexPaths:reload withRowAnimation:UITableViewRowAnimationNone];
+    [self.tableView scrollToRowAtIndexPath:reload.firstObject
+        atScrollPosition:UITableViewScrollPositionMiddle animated:YES];
+    playUISelectionHaptic();
+}
+
+- (void)activateMenuFocus {
+    if (![self launcherNavigationAllowed]) return;
+    if (!self.menuFocusVisible) { [self moveMenuFocusBy:0]; return; }
+    NSIndexPath *path = [NSIndexPath indexPathForRow:self.focusedMenuIndex inSection:0];
+    [self.tableView selectRowAtIndexPath:path animated:YES
+        scrollPosition:UITableViewScrollPositionNone];
+    [self tableView:self.tableView didSelectRowAtIndexPath:path];
+}
+
+- (void)launcherBack {
+    if (![self launcherNavigationAllowed]) return;
+    if (self.controllerInSettingsList) {
+        self.controllerInSettingsList = NO;
+        return;
+    }
+    [self.view.window endEditing:YES];
+    if (![contentNavigationController handleLauncherBack]) {
+        self.menuFocusVisible = NO;
+        [self.tableView reloadData];
+    }
+}
+
+- (void)focusSettingsSearch {
+    if (![self launcherNavigationAllowed]) return;
+    // Settings is sidebar row 2 (Setup, Profiles, Settings, ...).
+    self.focusedMenuIndex = 2;
+    self.menuFocusVisible = YES;
+    [self activateMenuFocus];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [[self visiblePrefController] focusPrefSearchBar];
+    });
+}
+
+- (BOOL)canBecomeFirstResponder { return YES; }
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    // Become first responder so hardware-keyboard commands arrive,
+    // unless something (a text field) already is.
+    if (!SurfaceViewController.isRunning) [self becomeFirstResponder];
+}
+
+// Up/Down move, Return activates, Cmd+Return plays, Cmd+F focuses
+// Settings search, Esc goes back. Plain keys keep
+// wantsPriorityOverSystemBehavior = NO so text fields keep theirs.
+- (NSArray<UIKeyCommand *> *)keyCommands {
+    NSMutableArray *commands = [NSMutableArray array];
+    NSArray<NSString *> *inputs = @[UIKeyInputUpArrow, UIKeyInputDownArrow,
+        @"\r", UIKeyInputEscape];
+    NSArray<NSString *> *actions = @[@"menuKeyUp", @"menuKeyDown",
+        @"activateMenuFocus", @"launcherBack"];
+    NSArray<NSString *> *titles = @[@"shortcut.move", @"shortcut.move",
+        @"shortcut.activate", @"shortcut.back"];
+    for (NSUInteger i = 0; i < inputs.count; i++) {
+        UIKeyCommand *cmd = [UIKeyCommand keyCommandWithInput:inputs[i]
+            modifierFlags:0 action:NSSelectorFromString(actions[i])];
+        cmd.discoverabilityTitle = localize(titles[i], nil);
+        [commands addObject:cmd];
+    }
+    UIKeyCommand *play = [UIKeyCommand keyCommandWithInput:@"\r"
+        modifierFlags:UIKeyModifierCommand action:@selector(menuKeyPlay)];
+    play.discoverabilityTitle = localize(@"shortcut.play", nil);
+    [commands addObject:play];
+    UIKeyCommand *search = [UIKeyCommand keyCommandWithInput:@"f"
+        modifierFlags:UIKeyModifierCommand action:@selector(focusSettingsSearch)];
+    search.discoverabilityTitle = localize(@"shortcut.search", nil);
+    [commands addObject:search];
+    return commands;
+}
+- (void)menuKeyUp { [self moveMenuFocusBy:-1]; }
+- (void)menuKeyDown { [self moveMenuFocusBy:1]; }
+- (void)menuKeyPlay {
+    if ([self launcherNavigationAllowed]) {
+        [contentNavigationController playFromKeyboardShortcut];
+    }
+}
+
+// D-pad / left stick move, A activates, B goes back. In Settings the
+// same inputs drive the settings list. Toggle: Settings > Control >
+// Controller navigation (control.controller_navigation, default on).
+- (void)setupControllerNavigation {
+    __weak LauncherMenuViewController *weakSelf = self;
+    void (^configure)(GCController *) = ^(GCController *controller) {
+        GCExtendedGamepad *pad = controller.extendedGamepad;
+        if (!pad) return;
+        // Already ours (menu re-appeared): do not wrap ourselves again.
+        id ours = objc_getAssociatedObject(pad, @"ameLauncherPadHandler");
+        if (ours && pad.valueChangedHandler == (GCExtendedGamepadValueChangedHandler)ours) return;
+        // Chain any handler the game installed instead of replacing
+        // it: while the game runs, inputs go to that handler only.
+        GCExtendedGamepadValueChangedHandler previous = pad.valueChangedHandler;
+        pad.valueChangedHandler = ^(GCExtendedGamepad *gamepad, GCControllerElement *element) {
+            if (SurfaceViewController.isRunning) {
+                if (previous) previous(gamepad, element);
+                return;
+            }
+            LauncherMenuViewController *strongSelf = weakSelf;
+            if (!strongSelf || !getPrefBool(@"control.controller_navigation")) return;
+            if (![strongSelf launcherNavigationAllowed]) return;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (element == gamepad.dpad.up && gamepad.dpad.up.isPressed) {
+                    [strongSelf controllerMoveBy:-1];
+                } else if (element == gamepad.dpad.down && gamepad.dpad.down.isPressed) {
+                    [strongSelf controllerMoveBy:1];
+                } else if (element == gamepad.buttonA && gamepad.buttonA.isPressed) {
+                    [strongSelf controllerActivate];
+                } else if (element == gamepad.buttonB && gamepad.buttonB.isPressed) {
+                    [strongSelf launcherBack];
+                } else if (element == gamepad.leftThumbstick) {
+                    float y = gamepad.leftThumbstick.yAxis.value;
+                    if (fabsf(y) < 0.3) {
+                        strongSelf.controllerStickLatched = NO;
+                    } else if (!strongSelf.controllerStickLatched && fabsf(y) > 0.6) {
+                        strongSelf.controllerStickLatched = YES;
+                        [strongSelf controllerMoveBy:(y > 0 ? -1 : 1)];
+                    }
+                }
+            });
+        };
+        objc_setAssociatedObject(pad, @"ameLauncherPadHandler",
+            pad.valueChangedHandler, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    };
+    for (GCController *controller in GCController.controllers) configure(controller);
+    if (self.controllerObserverInstalled) return;
+    self.controllerObserverInstalled = YES;
+    [NSNotificationCenter.defaultCenter addObserverForName:GCControllerDidConnectNotification
+        object:nil queue:NSOperationQueue.mainQueue
+        usingBlock:^(NSNotification *note) { configure(note.object); }];
+}
+
+- (void)controllerMoveBy:(NSInteger)delta {
+    PLPrefTableViewController *pref = [self visiblePrefController];
+    if (self.controllerInSettingsList && pref) {
+        [pref prefMoveFocusBy:delta];
+        return;
+    }
+    self.controllerInSettingsList = NO;
+    [self moveMenuFocusBy:delta];
+}
+
+- (void)controllerActivate {
+    PLPrefTableViewController *pref = [self visiblePrefController];
+    if (self.controllerInSettingsList && pref) {
+        [pref prefActivateFocused];
+        return;
+    }
+    // A on the already-open Settings destination enters its list;
+    // A anywhere else opens the focused sidebar destination.
+    if (pref && self.menuFocusVisible && self.focusedMenuIndex == 2) {
+        self.controllerInSettingsList = YES;
+        [pref prefMoveFocusBy:0];
+        return;
+    }
+    [self activateMenuFocus];
 }
 
 - (void)selectAccount:(UIButton *)sender {

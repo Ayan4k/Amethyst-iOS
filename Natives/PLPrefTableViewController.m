@@ -18,6 +18,7 @@
 @property(nonatomic) NSString *prefSearchText;
 @property(nonatomic) NSArray<NSArray<NSDictionary*>*> *prefFilteredContents;
 @property(nonatomic) NSArray<NSNumber*> *prefFilteredSections;
+@property(nonatomic) NSIndexPath *prefFocusedIndexPath;
 
 @end
 
@@ -156,6 +157,10 @@
             @"storage_warning": @"storage space disk free full warning gb",
             @"storage_usage": @"storage space disk free usage size gb worlds",
             @"crash_history": @"crash crashes log logs history error report",
+            @"performance_preset": @"performance preset fps quality battery fast smooth profile",
+            @"keyboard_shortcuts": @"keyboard shortcuts keys hotkeys command escape arrows play search",
+            @"controller_navigation": @"controller gamepad xbox playstation dualsense dpad navigation menu",
+            @"prelaunch_check": @"prelaunch pre-launch check vpn memory jit mods compatibility conflict",
         };
     });
     return keywords[key] ?: @"";
@@ -268,6 +273,13 @@
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    // Hardware-keyboard context: arrows/Return/Cmd+F act on this list
+    // while Settings is the visible screen.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.view.window && !self.prefSearchBar.isFirstResponder) {
+            [self becomeFirstResponder];
+        }
+    });
 
     // Put navigation buttons back in place if we're first of the navigation controller
     if (self.hasDetail && self.navigationController) {
@@ -379,6 +391,13 @@
     cell.userInteractionEnabled = !checkEnable || checkEnable();
     cell.textLabel.enabled = cell.detailTextLabel.enabled = cell.userInteractionEnabled;
     [(id)cell.accessoryView setEnabled:cell.userInteractionEnabled];
+
+    // Visible keyboard/controller focus (selection style is None on
+    // most rows, so selection alone would be invisible).
+    BOOL focused = [indexPath isEqual:self.prefFocusedIndexPath];
+    cell.layer.borderWidth = focused ? 2 : 0;
+    cell.layer.borderColor = focused ? self.view.tintColor.CGColor : nil;
+    cell.layer.cornerRadius = focused ? 10 : 0;
 
     return cell;
 }
@@ -653,10 +672,117 @@
     if (invokeAction) {
         invokeAction();
     }
+    // Rows that present their own sheet/alert (presets, shortcuts)
+    // opt out of the generic "done" alert stacking on top of it.
+    if ([item[@"suppressDoneAlert"] boolValue]) return;
 
     UIView *view = [self.tableView cellForRowAtIndexPath:indexPath];
     NSString *title = localize(([NSString stringWithFormat:@"preference.title.done.%@", key]), nil);
     [self showAlertOnView:view title:title message:nil];
+}
+
+
+#pragma mark Keyboard / controller navigation
+
+- (void)focusPrefSearchBar {
+    if (self.prefSearchBar) {
+        [self.tableView setContentOffset:CGPointZero animated:YES];
+        [self.prefSearchBar becomeFirstResponder];
+    }
+}
+
+- (NSArray<NSIndexPath *> *)prefFocusableIndexPaths {
+    NSMutableArray<NSIndexPath *> *paths = [NSMutableArray array];
+    for (NSInteger section = 0; section < [self numberOfSectionsInTableView:self.tableView]; section++) {
+        for (NSInteger row = 0; row < [self tableView:self.tableView numberOfRowsInSection:section]; row++) {
+            [paths addObject:[NSIndexPath indexPathForRow:row inSection:section]];
+        }
+    }
+    return paths;
+}
+
+- (void)prefMoveFocusBy:(NSInteger)delta {
+    NSArray<NSIndexPath *> *paths = [self prefFocusableIndexPaths];
+    if (!paths.count) return;
+    NSInteger index = [paths indexOfObject:self.prefFocusedIndexPath ?: paths.firstObject];
+    if (index == NSNotFound) index = 0;
+    else if (self.prefFocusedIndexPath) {
+        index = MAX(0, MIN((NSInteger)paths.count - 1, index + delta));
+    }
+    NSIndexPath *old = self.prefFocusedIndexPath;
+    self.prefFocusedIndexPath = paths[index];
+    NSMutableArray *reload = [NSMutableArray arrayWithObject:self.prefFocusedIndexPath];
+    if (old && ![old isEqual:self.prefFocusedIndexPath]) [reload addObject:old];
+    [self.tableView reloadRowsAtIndexPaths:reload withRowAnimation:UITableViewRowAnimationNone];
+    [self.tableView scrollToRowAtIndexPath:self.prefFocusedIndexPath
+        atScrollPosition:UITableViewScrollPositionMiddle animated:YES];
+}
+
+- (void)prefActivateFocused {
+    if (!self.prefFocusedIndexPath) { [self prefMoveFocusBy:0]; return; }
+    NSIndexPath *path = self.prefFocusedIndexPath;
+    NSDictionary *item = [self prefItemAtDisplayIndexPath:path];
+    // Switch rows toggle on A/Return too, like tvOS selection does.
+    if (path.row > 0 && item[@"type"] == self.typeSwitch) {
+        UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:path];
+        UISwitch *toggle = (id)cell.accessoryView;
+        if ([toggle isKindOfClass:UISwitch.class] && toggle.isEnabled) {
+            toggle.on = !toggle.isOn;
+            [toggle sendActionsForControlEvents:UIControlEventValueChanged];
+            return;
+        }
+    }
+    [self tableView:self.tableView didSelectRowAtIndexPath:path];
+}
+
+- (BOOL)canBecomeFirstResponder { return YES; }
+
+// Arrows/Return move and activate the focused row, Cmd+F focuses
+// search, Esc leaves search/editing then goes back. Text fields keep
+// their keys: wantsPriorityOverSystemBehavior stays NO, and the
+// handlers no-op while the search bar or a text field is editing
+// (except Esc, which resigns it).
+- (NSArray<UIKeyCommand *> *)keyCommands {
+    NSMutableArray *commands = [NSMutableArray array];
+    NSArray<NSString *> *inputs = @[UIKeyInputUpArrow, UIKeyInputDownArrow,
+        @"\r", UIKeyInputEscape];
+    NSArray<NSString *> *actions = @[@"prefKeyUp", @"prefKeyDown",
+        @"prefActivateFocusedKey", @"prefKeyBack"];
+    NSArray<NSString *> *titles = @[@"shortcut.move", @"shortcut.move",
+        @"shortcut.activate", @"shortcut.back"];
+    for (NSUInteger i = 0; i < inputs.count; i++) {
+        UIKeyCommand *cmd = [UIKeyCommand keyCommandWithInput:inputs[i]
+            modifierFlags:0 action:NSSelectorFromString(actions[i])];
+        cmd.discoverabilityTitle = localize(titles[i], nil);
+        [commands addObject:cmd];
+    }
+    if (self.prefSearchEnabled) {
+        UIKeyCommand *search = [UIKeyCommand keyCommandWithInput:@"f"
+            modifierFlags:UIKeyModifierCommand action:@selector(focusPrefSearchBar)];
+        search.discoverabilityTitle = localize(@"shortcut.search", nil);
+        [commands addObject:search];
+    }
+    return commands;
+}
+
+- (BOOL)prefIsEditingText {
+    if (self.prefSearchBar.isFirstResponder) return YES;
+    for (UITableViewCell *cell in self.tableView.visibleCells) {
+        if ([cell.accessoryView isKindOfClass:UITextField.class] &&
+            cell.accessoryView.isFirstResponder) return YES;
+    }
+    return NO;
+}
+- (void)prefKeyUp { if (![self prefIsEditingText]) [self prefMoveFocusBy:-1]; }
+- (void)prefKeyDown { if (![self prefIsEditingText]) [self prefMoveFocusBy:1]; }
+- (void)prefActivateFocusedKey { if (![self prefIsEditingText]) [self prefActivateFocused]; }
+- (void)prefKeyBack {
+    if ([self prefIsEditingText]) { [self.view endEditing:YES]; return; }
+    if (self.presentedViewController && self.navigationController.viewControllers.firstObject == self) {
+        [self dismissViewControllerAnimated:YES completion:nil];
+    } else if (self.navigationController.viewControllers.count > 1) {
+        [self.navigationController popViewControllerAnimated:YES];
+    }
 }
 
 #pragma mark UITextField
