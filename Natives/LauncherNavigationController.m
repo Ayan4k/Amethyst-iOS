@@ -89,9 +89,25 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     [self setGlassCapsule:self.selectorGlassView control:self.versionTextField stretched:NO];
 }
 
+
+- (void)applyAccentColor {
+    // Play capsule follows the custom accent colour live; Cancel red is
+    // re-applied by setInteractionEnabled:forDownloading: when downloading.
+    if (self.playGlassView) {
+        [self.playGlassView.effect setValue:[getAccentColor() colorWithAlphaComponent:0.5]
+                                     forKey:@"tintColor"];
+    } else if (self.buttonInstall) {
+        self.buttonInstall.backgroundColor = getAccentColor();
+    }
+}
+
 - (void)viewDidLoad
 {
     [super viewDidLoad];
+
+    [NSNotificationCenter.defaultCenter addObserver:self
+        selector:@selector(applyAccentColor)
+        name:LauncherThemeDidChangeNotification object:nil];
 
     if ([self respondsToSelector:@selector(setNeedsUpdateOfScreenEdgesDeferringSystemGestures)]) {
         [self setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
@@ -181,7 +197,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
             [selectorEffect setValue:@YES forKey:@"interactive"];
             self.selectorGlassView = [[UIVisualEffectView alloc] initWithEffect:selectorEffect];
             id playEffect = [glassEffectClass effectWithStyle:0];
-            [playEffect setValue:[UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:0.5]
+            [playEffect setValue:[getAccentColor() colorWithAlphaComponent:0.5]
                           forKey:@"tintColor"];
             [playEffect setValue:@YES forKey:@"interactive"];
             self.playGlassView = [[UIVisualEffectView alloc] initWithEffect:playEffect];
@@ -244,7 +260,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         setButtonPointerInteraction(self.buttonInstall);
         [self.buttonInstall setTitle:localize(@"Play", nil) forState:UIControlStateNormal];
         self.buttonInstall.autoresizingMask = AUTORESIZE_MASKS;
-        self.buttonInstall.backgroundColor = [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:1.0];
+        self.buttonInstall.backgroundColor = getAccentColor();
         self.buttonInstall.layer.cornerRadius = 5;
         self.buttonInstall.frame = CGRectMake(self.toolbar.frame.size.width * 0.8, 4, self.toolbar.frame.size.width * 0.2, self.toolbar.frame.size.height - 8);
         self.buttonInstall.tintColor = UIColor.whiteColor;
@@ -582,12 +598,12 @@ static void *ProgressObserverContext = &ProgressObserverContext;
                 // like the old bar button item.
                 self.buttonInstall.backgroundColor = UIColor.clearColor;
                 [self.playGlassView.effect setValue:enabled ?
-                    [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:0.5] :
+                    [getAccentColor() colorWithAlphaComponent:0.5] :
                     [UIColor.systemRedColor colorWithAlphaComponent:0.5]
                     forKey:@"tintColor"];
             } else {
                 self.buttonInstall.backgroundColor = enabled ?
-                    [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:1.0] :
+                    getAccentColor() :
                     UIColor.systemRedColor;
             }
             self.buttonInstall.enabled = YES;

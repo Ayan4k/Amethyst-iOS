@@ -589,6 +589,8 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"cell"];
     }
 
+    // Sidebar rows sit directly on the custom background when one is set.
+    cell.backgroundColor = hasCustomBackground() ? UIColor.clearColor : nil;
     cell.textLabel.text = [self.options[indexPath.row] title];
     
     LauncherMenuCustomItem *item = self.options[indexPath.row];

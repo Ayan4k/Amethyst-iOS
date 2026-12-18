@@ -7,8 +7,9 @@
 
 extern NSMutableDictionary *prefDict;
 
-@interface LauncherSplitViewController ()<UISplitViewControllerDelegate>{
-}
+@interface LauncherSplitViewController ()<UISplitViewControllerDelegate>
+@property(nonatomic) UIImageView *customBackgroundView;
+@property(nonatomic) UIVisualEffectView *customBackgroundOverlay;
 @end
 
 @implementation LauncherSplitViewController
@@ -27,6 +28,35 @@ extern NSMutableDictionary *prefDict;
     detailVc.toolbarHidden = NO;
 
     self.viewControllers = @[masterVc, detailVc];
+
+    // Custom background sits behind everything; the blur overlay keeps
+    // sidebar/settings text readable over any photo. Both stay hidden
+    // until the user picks an image, so the default look is unchanged.
+    self.customBackgroundView = [[UIImageView alloc] init];
+    self.customBackgroundView.accessibilityIdentifier = @"custom-background";
+    self.customBackgroundView.contentMode = UIViewContentModeScaleAspectFill;
+    self.customBackgroundView.clipsToBounds = YES;
+    self.customBackgroundView.userInteractionEnabled = NO;
+    self.customBackgroundView.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view insertSubview:self.customBackgroundView atIndex:0];
+    self.customBackgroundOverlay = [[UIVisualEffectView alloc]
+        initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
+    self.customBackgroundOverlay.accessibilityIdentifier = @"custom-background";
+    self.customBackgroundOverlay.userInteractionEnabled = NO;
+    self.customBackgroundOverlay.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view insertSubview:self.customBackgroundOverlay aboveSubview:self.customBackgroundView];
+    for (UIView *background in @[self.customBackgroundView, self.customBackgroundOverlay]) {
+        [NSLayoutConstraint activateConstraints:@[
+            [background.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+            [background.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+            [background.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+            [background.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        ]];
+    }
+    [NSNotificationCenter.defaultCenter addObserver:self
+        selector:@selector(refreshCustomBackground)
+        name:LauncherThemeDidChangeNotification object:nil];
+    [self refreshCustomBackground];
     [self changeDisplayModeForSize:self.view.frame.size];
     
     self.maximumPrimaryColumnWidth = self.view.bounds.size.width * 0.95;
@@ -60,6 +90,22 @@ extern NSMutableDictionary *prefDict;
     self.preferredSplitBehavior = isPortrait ?
         UISplitViewControllerSplitBehaviorOverlay :
         UISplitViewControllerSplitBehaviorTile;
+}
+
+- (void)refreshCustomBackground {
+    UIImage *image = getCustomBackgroundImage();
+    self.customBackgroundView.image = image;
+    self.customBackgroundView.hidden = image == nil;
+    self.customBackgroundOverlay.hidden = image == nil;
+    self.view.backgroundColor = image ? UIColor.clearColor : UIColor.systemBackgroundColor;
+    // Clear (or restore) the page/table backgrounds above the image.
+    applyCustomBackgroundToViewTree(self.view);
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    applyCustomTheme();
+    [self refreshCustomBackground];
 }
 
 - (void)dismissViewController {

@@ -5,6 +5,7 @@
 #import "PLPreferences.h"
 #import "UIKit+hook.h"
 #import <CoreFoundation/CoreFoundation.h>
+#import <objc/runtime.h>
 
 static PLPreferences* pref;
 
@@ -200,4 +201,97 @@ NSArray* getRendererNames(BOOL containsDefault) {
     }
 
     return array;
+}
+
+
+#pragma mark Custom background / accent colour
+
+NSString *const LauncherThemeDidChangeNotification = @"LauncherThemeDidChange";
+
+UIColor *getCustomAccentColor(void) {
+    NSString *hex = getPrefObject(@"general.custom_color");
+    if (![hex isKindOfClass:NSString.class] || hex.length != 7 || ![hex hasPrefix:@"#"]) {
+        return nil;
+    }
+    unsigned int rgb = 0;
+    if (![[NSScanner scannerWithString:[hex substringFromIndex:1]] scanHexInt:&rgb]) {
+        return nil;
+    }
+    return [UIColor colorWithRed:((rgb >> 16) & 0xFF) / 255.0
+                           green:((rgb >> 8) & 0xFF) / 255.0
+                            blue:(rgb & 0xFF) / 255.0
+                           alpha:1.0];
+}
+
+UIColor *getAccentColor(void) {
+    // Default Amethyst purple, as used by the Play capsule.
+    return getCustomAccentColor() ?:
+        [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:1.0];
+}
+
+NSString *getCustomBackgroundPath(void) {
+    const char *home = getenv("AME_HOME");
+    if (!home) return nil;
+    return [NSString stringWithFormat:@"%s/custom_background.jpg", home];
+}
+
+BOOL hasCustomBackground(void) {
+    NSString *path = getCustomBackgroundPath();
+    return getPrefBool(@"general.custom_background") && path &&
+        [NSFileManager.defaultManager fileExistsAtPath:path];
+}
+
+UIImage *getCustomBackgroundImage(void) {
+    if (!hasCustomBackground()) return nil;
+    // Cache by file modification date so picking a new image (or removing
+    // it) is picked up without restarting, without re-decoding every time.
+    static UIImage *cachedImage;
+    static NSDate *cachedDate;
+    NSString *path = getCustomBackgroundPath();
+    NSDate *date = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil][NSFileModificationDate];
+    if (cachedImage && [cachedDate isEqualToDate:date]) {
+        return cachedImage;
+    }
+    cachedImage = [UIImage imageWithContentsOfFile:path];
+    cachedDate = date;
+    return cachedImage;
+}
+
+void applyCustomTheme(void) {
+    UIColor *accent = getCustomAccentColor();
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            window.tintColor = accent; // nil restores the system default tint
+        }
+    }
+    [NSNotificationCenter.defaultCenter postNotificationName:LauncherThemeDidChangeNotification object:nil];
+}
+
+static char kThemeOriginalBackgroundKey;
+
+void applyCustomBackgroundToViewTree(UIView *root) {
+    if (!root) return;
+    BOOL custom = hasCustomBackground();
+    // Only page/table backgrounds are cleared so the image shows around the
+    // (still opaque) grouped cards; cells and controls keep their colours,
+    // which keeps text readable and the Liquid Glass look unchanged.
+    BOOL isPageBackground = [root isKindOfClass:UITableView.class] ||
+        [root isKindOfClass:UICollectionView.class] ||
+        [root.backgroundColor isEqual:UIColor.systemBackgroundColor] ||
+        [root.backgroundColor isEqual:UIColor.systemGroupedBackgroundColor];
+    if (isPageBackground && ![root isKindOfClass:UITableViewCell.class] &&
+        ![root.accessibilityIdentifier isEqualToString:@"custom-background"]) {
+        id original = objc_getAssociatedObject(root, &kThemeOriginalBackgroundKey);
+        if (!original) {
+            original = root.backgroundColor ?: NSNull.null;
+            objc_setAssociatedObject(root, &kThemeOriginalBackgroundKey, original,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        root.backgroundColor = custom ? UIColor.clearColor :
+            (original == NSNull.null ? nil : original);
+    }
+    for (UIView *subview in root.subviews) {
+        applyCustomBackgroundToViewTree(subview);
+    }
 }

@@ -23,5 +23,15 @@ void setSafeArea(CGSize screenSize, CGRect safeArea);
 
 NSString* getSelectedJavaHome(NSString* defaultJRETag, int minVersion);
 
+// Custom background / accent colour (Settings > General)
+extern NSString *const LauncherThemeDidChangeNotification;
+UIColor *getCustomAccentColor(void); // nil when the default Amethyst purple is used
+UIColor *getAccentColor(void);       // custom colour, or the default purple
+NSString *getCustomBackgroundPath(void);
+BOOL hasCustomBackground(void);
+UIImage *getCustomBackgroundImage(void); // nil when unset/unreadable
+void applyCustomTheme(void); // window tint + notify observers (split view, Play capsule)
+void applyCustomBackgroundToViewTree(UIView *root); // clear/restore table & page backgrounds
+
 NSArray* getRendererKeys(BOOL containsDefault);
 NSArray* getRendererNames(BOOL containsDefault);

@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <PhotosUI/PhotosUI.h>
 
 #import "DBNumberedSlider.h"
 #import "HostManagerBridge.h"
@@ -16,7 +17,7 @@
 #import "utils.h"
 #import "installer/modpack/CurseForgeAPI.h"
 
-@interface LauncherPreferencesViewController()
+@interface LauncherPreferencesViewController()<PHPickerViewControllerDelegate, UIColorPickerViewControllerDelegate>
 @property(nonatomic) NSArray<NSString*> *rendererKeys, *rendererList;
 @end
 
@@ -105,6 +106,20 @@
               @"pickList": @[
                   localize(@"preference.title.appicon-default", nil)
               ]
+            },
+            @{@"key": @"custom_background",
+              @"hasDetail": @YES,
+              @"icon": @"photo.on.rectangle.angled",
+              @"type": self.typeButton,
+              @"enableCondition": whenNotInGame,
+              @"action": ^void(){ [self editCustomBackground]; }
+            },
+            @{@"key": @"custom_color",
+              @"hasDetail": @YES,
+              @"icon": @"paintpalette",
+              @"type": self.typeButton,
+              @"enableCondition": whenNotInGame,
+              @"action": ^void(){ [self editCustomColor]; }
             },
             @{@"key": @"hidden_sidebar",
               @"hasDetail": @YES,
@@ -547,6 +562,106 @@
         return nil;
     }
     return footer;
+}
+
+
+#pragma mark Custom background / colour
+
+- (void)editCustomBackground {
+    UIAlertController *sheet = [UIAlertController
+        alertControllerWithTitle:localize(@"preference.title.custom_background", nil)
+        message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    [sheet addAction:[UIAlertAction actionWithTitle:localize(@"Choose from Photos", nil)
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        PHPickerConfiguration *configuration = [[PHPickerConfiguration alloc] init];
+        configuration.filter = [PHPickerFilter imagesFilter];
+        configuration.selectionLimit = 1;
+        PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:configuration];
+        picker.delegate = self;
+        [self presentViewController:picker animated:YES completion:nil];
+    }]];
+    if (hasCustomBackground()) {
+        [sheet addAction:[UIAlertAction actionWithTitle:localize(@"Remove background", nil)
+            style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            [NSFileManager.defaultManager removeItemAtPath:getCustomBackgroundPath() error:nil];
+            setPrefBool(@"general.custom_background", NO);
+            applyCustomTheme();
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
+        style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.view;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(
+        CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    NSItemProvider *provider = results.firstObject.itemProvider;
+    if (![provider canLoadObjectOfClass:UIImage.class]) return;
+    [provider loadObjectOfClass:UIImage.class completionHandler:^(__kindof id<NSItemProviderReading> object, NSError *error) {
+        if (![object isKindOfClass:UIImage.class]) return;
+        UIImage *source = object;
+        // Downscale before saving: a full-resolution photo as a background
+        // wastes memory and disk for no visible gain.
+        CGFloat maxDimension = 2048;
+        CGFloat scale = MIN(1.0, maxDimension / MAX(source.size.width, source.size.height));
+        CGSize target = CGSizeMake(round(source.size.width * scale), round(source.size.height * scale));
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:target];
+        UIImage *resized = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+            [source drawInRect:CGRectMake(0, 0, target.width, target.height)];
+        }];
+        NSData *jpeg = UIImageJPEGRepresentation(resized, 0.85);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSError *writeError;
+            if (!jpeg || ![jpeg writeToFile:getCustomBackgroundPath()
+                                    options:NSDataWritingAtomic error:&writeError]) {
+                showDialog(localize(@"Error", nil),
+                           writeError.localizedDescription ?: localize(@"Could not save the background image.", nil));
+                return;
+            }
+            setPrefBool(@"general.custom_background", YES);
+            applyCustomTheme();
+        });
+    }];
+}
+
+- (void)editCustomColor {
+    UIAlertController *sheet = [UIAlertController
+        alertControllerWithTitle:localize(@"preference.title.custom_color", nil)
+        message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    [sheet addAction:[UIAlertAction actionWithTitle:localize(@"Pick a color", nil)
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        UIColorPickerViewController *picker = [[UIColorPickerViewController alloc] init];
+        picker.delegate = self;
+        picker.supportsAlpha = NO;
+        picker.selectedColor = getAccentColor();
+        [self presentViewController:picker animated:YES completion:nil];
+    }]];
+    if (getCustomAccentColor()) {
+        [sheet addAction:[UIAlertAction actionWithTitle:localize(@"Reset to default", nil)
+            style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            setPrefObject(@"general.custom_color", @"");
+            applyCustomTheme();
+            [self.tableView reloadData];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
+        style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.view;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(
+        CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController *)viewController {
+    CGFloat red = 0, green = 0, blue = 0, alpha = 0;
+    if (![viewController.selectedColor getRed:&red green:&green blue:&blue alpha:&alpha]) return;
+    NSString *hex = [NSString stringWithFormat:@"#%02X%02X%02X",
+        (int)round(red * 255), (int)round(green * 255), (int)round(blue * 255)];
+    setPrefObject(@"general.custom_color", hex);
+    applyCustomTheme(); // live: window tint + Play capsule update immediately
 }
 
 - (void)editCurseForgeKey {
