@@ -96,6 +96,8 @@
             @"playtime": @YES,
             @"hidden_sidebar": @(realUIIdiom == UIUserInterfaceIdiomPhone),
             @"appicon": @"AppIcon-Light",
+            @"custom_background": @NO,
+            @"custom_color": @"",
             @"jit_setup": @""
         };
         [defaults[@"general"] addEntriesFromDictionary:general];

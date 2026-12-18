@@ -159,6 +159,10 @@
 "preference.detail.debug_logging" = "Logs internal settings and actions to latestlog.txt. This helps the developers find issues easier, but Minecraft may run slower as the logs will be written to more often.";
 "preference.title.appicon" = "Set app icon";
 "preference.detail.appicon" = "Allows you to choose between different Home Screen icons for Amethyst.";
+"preference.title.custom_background" = "Custom background";
+"preference.detail.custom_background" = "Pick an image from Photos to use as the app background, or remove it to go back to the default.";
+"preference.title.custom_color" = "Custom color";
+"preference.detail.custom_color" = "Pick an accent color for buttons and highlights, or reset it to the default Amethyst purple.";
 "preference.title.appicon-default" = "Familiar Amethyst light";
 "preference.title.appicon-dark" = "Familiar Amethyst dark";
 "preference.title.appicon-development" = "Penciled Development";
