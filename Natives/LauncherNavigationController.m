@@ -622,22 +622,34 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         // Iris rejects the Metal backend itself on 26.3/26.4
         // (IllegalArgumentException: unsupported Iris graphics backend:
         // Metal, from Iris's GraphicsBackend.fromName during renderer
-        // init). The metallum Iris bridge only ships a 26.2 class set
-        // (classes262iris), so there is no bridge to save 26.3/26.4.
-        // Block with a clear message instead of a cryptic crash.
+        // init) unless a metallum Iris bridge covers the version: the
+        // agent ships a 26.2 class set (classes262iris), and Fabric
+        // 26.4.1+ gets the bundled MetalUniversal 1.0.2+mc26.4.1 mod
+        // instead of the agent. Every other 26.x has no bridge, so
+        // block it with a clear message instead of a cryptic crash.
+        // The 26.4.1+ exemption also requires "fabric" in the version
+        // id: Iris is a Fabric mod and the bridge is a Fabric mod, so
+        // a Vanilla 26.4.1 profile must not slip past this guard.
         if (hasIris && [[PLProfiles resolveKeyForCurrentProfile:@"renderer"]
                 isEqualToString:@"metallum-metal"]) {
             NSString *versionId = self.versionTextField.hasText
                 ? PLProfiles.current.profiles[self.versionTextField.text][@"lastVersionId"] : nil;
-            NSRange r = [versionId ?: @"" rangeOfString:@"26\\.[0-9]+"
+            NSRange r = [versionId ?: @"" rangeOfString:@"26\\.[0-9]+(\\.[0-9]+)?"
                 options:NSRegularExpressionSearch];
             NSString *mcVersion = r.location == NSNotFound ? nil
                 : [versionId substringWithRange:r];
-            if (mcVersion && ![mcVersion isEqualToString:@"26.2"]) {
+            NSArray<NSString *> *mcParts = [mcVersion componentsSeparatedByString:@"."];
+            BOOL irisBridge2641 = mcParts.count == 3 &&
+                [mcParts[0] isEqualToString:@"26"] &&
+                [mcParts[1] isEqualToString:@"4"] &&
+                mcParts[2].intValue >= 1 &&
+                [versionId rangeOfString:@"fabric"
+                    options:NSCaseInsensitiveSearch].location != NSNotFound;
+            if (mcVersion && ![mcVersion isEqualToString:@"26.2"] && !irisBridge2641) {
                 UIAlertController *alert = [UIAlertController
                     alertControllerWithTitle:@"Incompatible mods detected"
                     message:[NSString stringWithFormat:
-                        @"Iris does not support the Metal renderer on Minecraft %@ yet, and the game will crash on launch.\n\nPlease remove Iris, switch the renderer to Zink or Vulkan, or play on Minecraft 26.2.",
+                        @"Iris does not support the Metal renderer on Minecraft %@ yet, and the game will crash on launch.\n\nPlease remove Iris, switch the renderer to Zink or Vulkan, or play on Minecraft 26.2 or Fabric 26.4.1+.",
                         mcVersion]
                     preferredStyle:UIAlertControllerStyleAlert];
                 [alert addAction:[UIAlertAction actionWithTitle:@"OK"

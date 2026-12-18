@@ -44,7 +44,10 @@ LWJGL343_MODULES := lwjgl lwjgl-freetype lwjgl-jemalloc lwjgl-openal lwjgl-openg
 
 # metallum (Metal backend for Minecraft 26.x, from herbrine8403/Amethyst-iOS-MyRemastered,
 # GPL-3.0 like this repo). Pinned to an exact upstream commit; fetched at build time like
-# the JNA/DH jars above, so the binaries are never committed here.
+# the JNA/DH jars above, so the binaries are never committed here. One deliberate
+# exception: MetalUniversal-1.0.2+mc26.4.1.jar (the Fabric 26.4.1 Iris bridge mod) is
+# built locally and has no upstream to fetch from, so it is committed under
+# Natives/resources/mods_preload/ and copied into the app in payload below.
 METALLUM_COMMIT ?= 76baae8bb3bd2bef1cd8a92428bfadd0ecfd0fca
 METALLUM_BASE ?= https://raw.githubusercontent.com/herbrine8403/Amethyst-iOS-MyRemastered/$(METALLUM_COMMIT)
 
@@ -539,7 +542,7 @@ dep_sidesign:
 dep_metallum:
 	echo '[Amethyst v$(VERSION)] dep_metallum - start'
 	mkdir -p $(WORKINGDIR)/metallum
-	@for f in metallum_agent.jar MetalUniversal-1.0.4.jar libmetallum.dylib libmetallum_iris.dylib libspvc.dylib; do \
+	@for f in metallum_agent.jar MetalUniversal-1.0.4.jar libmetallum.dylib libmetallum_iris.dylib libspvc.dylib libglslang.dylib; do \
 		if [ -f $(WORKINGDIR)/metallum/$$f ] && ! python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(WORKINGDIR)/metallum/$$f; then rm -f $(WORKINGDIR)/metallum/$$f; fi; \
 	done
 	@if [ ! -s $(WORKINGDIR)/metallum/metallum_agent.jar ]; then curl -fsSL --retry 3 -o $(WORKINGDIR)/metallum/metallum_agent.jar '$(METALLUM_BASE)/JavaApp/libs/others/metallum_agent.jar' || exit 1; fi
@@ -547,7 +550,15 @@ dep_metallum:
 	@if [ ! -s $(WORKINGDIR)/metallum/libmetallum.dylib ]; then curl -fsSL --retry 3 -o $(WORKINGDIR)/metallum/libmetallum.dylib '$(METALLUM_BASE)/Natives/resources/Frameworks/libmetallum.dylib' || exit 1; fi
 	@if [ ! -s $(WORKINGDIR)/metallum/libmetallum_iris.dylib ]; then curl -fsSL --retry 3 -o $(WORKINGDIR)/metallum/libmetallum_iris.dylib '$(METALLUM_BASE)/Natives/resources/Frameworks/libmetallum_iris.dylib' || exit 1; fi
 	@if [ ! -s $(WORKINGDIR)/metallum/libspvc.dylib ]; then curl -fsSL --retry 3 -o $(WORKINGDIR)/metallum/libspvc.dylib '$(METALLUM_BASE)/Natives/resources/Frameworks/libspvc.dylib' || exit 1; fi
-	for f in metallum_agent.jar MetalUniversal-1.0.4.jar libmetallum.dylib libmetallum_iris.dylib libspvc.dylib; do \
+	# libglslang: GLSL -> SPIR-V for the Fabric 26.4.1 Iris bridge mod
+	# (shaderpacks). The bridge jar bundles no natives and resolves the
+	# glslang C API from symbols already loaded in the launcher process,
+	# so JavaLauncher pre-dlopens this copy RTLD_GLOBAL. Adding it here
+	# is safe against the CI deps cache: every workflow's deps cache key
+	# hashes this Makefile, so a cached metallum dir without libglslang
+	# is never restored for a Makefile that expects it.
+	@if [ ! -s $(WORKINGDIR)/metallum/libglslang.dylib ]; then curl -fsSL --retry 3 -o $(WORKINGDIR)/metallum/libglslang.dylib '$(METALLUM_BASE)/Natives/resources/Frameworks/libglslang.dylib' || exit 1; fi
+	for f in metallum_agent.jar MetalUniversal-1.0.4.jar libmetallum.dylib libmetallum_iris.dylib libspvc.dylib libglslang.dylib; do \
 		test -s $(WORKINGDIR)/metallum/$$f || exit 1; \
 	done
 	# The upstream agent rewrites RenderSystem.initRenderer on 26.2 and
@@ -595,13 +606,19 @@ endif
 	cp $(WORKINGDIR)/metallum/metallum_agent.jar $(WORKINGDIR)/AngelAuraAmethyst.app/libs/ || exit 1
 	mkdir -p $(WORKINGDIR)/AngelAuraAmethyst.app/mods_preload || exit 1
 	cp $(WORKINGDIR)/metallum/MetalUniversal-1.0.4.jar $(WORKINGDIR)/AngelAuraAmethyst.app/mods_preload/ || exit 1
-	cp $(WORKINGDIR)/metallum/libmetallum.dylib $(WORKINGDIR)/metallum/libmetallum_iris.dylib $(WORKINGDIR)/metallum/libspvc.dylib $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1
+	# Fabric 26.4.1 Iris bridge mod, committed in-repo (see METALLUM_COMMIT
+	# note above). The cp -R of Natives/resources already carried it into
+	# the app; copy explicitly with a size guard so a missing/empty jar
+	# fails the build instead of shipping a launcher that warns at launch.
+	test -s $(SOURCEDIR)/Natives/resources/mods_preload/MetalUniversal-1.0.2+mc26.4.1.jar || exit 1
+	cp $(SOURCEDIR)/Natives/resources/mods_preload/MetalUniversal-1.0.2+mc26.4.1.jar $(WORKINGDIR)/AngelAuraAmethyst.app/mods_preload/ || exit 1
+	cp $(WORKINGDIR)/metallum/libmetallum.dylib $(WORKINGDIR)/metallum/libmetallum_iris.dylib $(WORKINGDIR)/metallum/libspvc.dylib $(WORKINGDIR)/metallum/libglslang.dylib $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1
 	# The metallum dylibs arrive adhoc-signed by upstream, and that signature
 	# is rejected on device (dlopen: code signature invalid, MetalNativeBridge
 	# falls back to extracting its jar copy into tmp, which iOS also refuses).
 	# Give them the same treatment as the LWJGL natives above: @rpath install
 	# name, then a fresh ldid adhoc signature, before the bundle is signed.
-	for f in libmetallum.dylib libmetallum_iris.dylib libspvc.dylib; do \
+	for f in libmetallum.dylib libmetallum_iris.dylib libspvc.dylib libglslang.dylib; do \
 		install_name_tool -id "@rpath/$$f" $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/$$f || exit 1; \
 		ldid -S $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/$$f || exit 1; \
 	done

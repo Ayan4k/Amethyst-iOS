@@ -379,14 +379,20 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
             NSString *agent = [bundle stringByAppendingPathComponent:@"libs/metallum_agent.jar"];
             NSString *nativeLib = [bundle stringByAppendingPathComponent:@"Frameworks/libmetallum.dylib"];
             NSString *spvcLib = [bundle stringByAppendingPathComponent:@"Frameworks/libspvc.dylib"];
+            NSString *glslangLib = [bundle stringByAppendingPathComponent:@"Frameworks/libglslang.dylib"];
             NSFileManager *files = NSFileManager.defaultManager;
+            // libglslang is deliberately NOT part of the packaged gate: only
+            // the Fabric 26.4.1 Iris bridge mod needs it (GLSL -> SPIR-V for
+            // shaderpacks), so a packaging regression there must not kill
+            // Vanilla Metal, which never touches glslang.
             BOOL packaged = [files fileExistsAtPath:agent] && [files fileExistsAtPath:nativeLib]
                 && [files fileExistsAtPath:spvcLib];
-            NSLog(@"[Metallum] selected gameHasBackendInterface=%@ agent=%@ libmetallum=%@ libspvc=%@",
+            NSLog(@"[Metallum] selected gameHasBackendInterface=%@ agent=%@ libmetallum=%@ libspvc=%@ libglslang=%@",
                   gameHasVulkanBackend ? @"YES" : @"NO",
                   [files fileExistsAtPath:agent] ? @"present" : @"missing",
                   [files fileExistsAtPath:nativeLib] ? @"present" : @"missing",
-                  [files fileExistsAtPath:spvcLib] ? @"present" : @"missing");
+                  [files fileExistsAtPath:spvcLib] ? @"present" : @"missing",
+                  [files fileExistsAtPath:glslangLib] ? @"present" : @"missing");
             if (!gameHasVulkanBackend) {
                 NSLog(@"[Metallum] fallback to Zink: metallum needs Minecraft 26.2+ (26.x graphics backend)");
                 showDialog(localize(@"Error", nil),
@@ -411,7 +417,13 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
                 // libmetallum.dylib signature error on 26.2. If these
                 // dlopens fail, the log now names the Frameworks copy and
                 // the real dyld error instead of the tmp fallback.
-                for (NSString *lib in @[@"libspvc.dylib", @"libmetallum.dylib", @"libmetallum_iris.dylib"]) {
+                // libglslang rides along for the Fabric 26.4.1 Iris bridge
+                // mod: its GlslangBridge tries System.loadLibrary("glslang")
+                // (Frameworks is not on java.library.path, so that fails
+                // harmlessly) and then falls back to SymbolLookup
+                // .loaderLookup(), which only finds the glslang C API if
+                // the dylib is already loaded into this process RTLD_GLOBAL.
+                for (NSString *lib in @[@"libspvc.dylib", @"libglslang.dylib", @"libmetallum.dylib", @"libmetallum_iris.dylib"]) {
                     NSString *path = [[bundle stringByAppendingPathComponent:@"Frameworks"]
                         stringByAppendingPathComponent:lib];
                     dlerror();
@@ -420,6 +432,15 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
                         NSLog(@"[Metallum] dlopen Frameworks/%@ ok", lib);
                     } else {
                         NSLog(@"[Metallum] dlopen Frameworks/%@ FAILED: %s", lib, dlerror());
+                        if ([lib isEqualToString:@"libglslang.dylib"]) {
+                            // Non-fatal by design (Vanilla Metal and Iris
+                            // with shaders off never touch glslang), but
+                            // make a packaging/signing miss impossible to
+                            // miss at the top of the log: on Fabric
+                            // 26.4.1 + Iris, shaderpacks will fail to
+                            // compile without these symbols loaded.
+                            NSLog(@"[Metallum] WARNING: libglslang.dylib missing/failed to load; Iris shaderpacks on Fabric 26.4.1 will fail to compile");
+                        }
                     }
                 }
                 NSLog(@"[Metallum] active for 26.x (JIT required); PreferredGraphicsApi injection via agent/mod");
@@ -768,37 +789,99 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
     } else {
         margv[++margc] = [NSString stringWithFormat:@"-javaagent:%@/patchjna_agent.jar=", librariesPath].UTF8String;
         if (!getenv("AME_METALLUM")) {
-            NSString *staleMod = [[gameDir stringByAppendingPathComponent:@"mods"]
-                stringByAppendingPathComponent:@"MetalUniversal-1.0.4.jar"];
-            if ([fm fileExistsAtPath:staleMod]) {
-                [fm removeItemAtPath:staleMod error:nil];
-                NSLog(@"[Metallum] removed bundled Fabric mod (renderer is not Metal): %@", staleMod);
+            for (NSString *staleName in @[@"MetalUniversal-1.0.4.jar",
+                                          @"MetalUniversal-1.0.2+mc26.4.1.jar"]) {
+                NSString *staleMod = [[gameDir stringByAppendingPathComponent:@"mods"]
+                    stringByAppendingPathComponent:staleName];
+                if ([fm fileExistsAtPath:staleMod]) {
+                    [fm removeItemAtPath:staleMod error:nil];
+                    NSLog(@"[Metallum] removed bundled Fabric mod (renderer is not Metal): %@", staleMod);
+                }
             }
         }
         if (getenv("AME_METALLUM")) {
-            // vanilla path: agent injects the Metal backend. Fabric installs
-            // use the MetalUniversal mod in the profile mods folder instead
-            // (26.2 only, handled below).
+            // Decision table (Metal selected):
+            //   Fabric + 26.4.1+ (26.4.x patch >= 1): no javaagent at all;
+            //     the bundled MetalUniversal 1.0.2+mc26.4.1 Fabric mod is
+            //     the Metal backend and carries the Iris bridge. The agent
+            //     has no 26.4 Iris class set and does not stand aside
+            //     usefully there, so adding it only breaks Iris.
+            //   Fabric + 26.2: unchanged -- agent added (it detects Fabric
+            //     Loader and steps aside) + MetalUniversal 1.0.4 mod.
+            //   Vanilla / other loaders / other 26.x: agent path as
+            //     before, and both bundled mods are removed from mods/ so
+            //     a profile switch cannot inherit the wrong one. Iris on
+            //     those versions stays blocked by the UI warning.
             NSString *agent = [NSString stringWithFormat:@"%@/metallum_agent.jar", librariesPath];
-            // Derived once: the agent picks its class set from it, and
-            // the Fabric mod below is gated on it.
+            // mcVersion stays truncated to 26.<minor>: the agent picks its
+            // class set from metallum.mc.version and expects e.g. 26.4,
+            // not 26.4.1. fullVersion keeps the patch level for gating
+            // the bridge mod, whose fabric.mod.json requires ~26.4.1-
+            // (bare 26.4 would stop Fabric at a dependency error).
             NSString *mcVersion = nil;
+            NSString *fullVersion = nil;
             for (NSString *candidate in @[targetInfo[@"inheritsFrom"] ?: @"", targetInfo[@"id"] ?: @""]) {
-                NSRange r = [candidate rangeOfString:@"26\\.[0-9]+" options:NSRegularExpressionSearch];
-                if (r.location != NSNotFound) {
-                    mcVersion = [candidate substringWithRange:r];
+                if (![candidate isKindOfClass:NSString.class]) continue;
+                NSRange r = [candidate rangeOfString:@"26\\.[0-9]+(\\.[0-9]+)?"
+                    options:NSRegularExpressionSearch];
+                // Keep the longest match: inheritsFrom may carry the
+                // truncated 26.4 while the Fabric id carries 26.4.1, and
+                // the patch level is what gates the bridge mod.
+                if (r.location != NSNotFound && r.length > fullVersion.length) {
+                    fullVersion = [candidate substringWithRange:r];
+                    NSArray<NSString *> *parts = [fullVersion componentsSeparatedByString:@"."];
+                    mcVersion = [NSString stringWithFormat:@"%@.%@", parts[0], parts[1]];
+                }
+            }
+            BOOL isFabric = NO;
+            for (NSString *candidate in @[targetInfo[@"id"] ?: @"",
+                                          targetInfo[@"inheritsFrom"] ?: @"",
+                                          targetInfo[@"mainClass"] ?: @""]) {
+                if ([candidate isKindOfClass:NSString.class] &&
+                    [candidate rangeOfString:@"fabric"
+                        options:NSCaseInsensitiveSearch].location != NSNotFound) {
+                    isFabric = YES;
                     break;
                 }
             }
-            if ([fm fileExistsAtPath:agent]) {
-                // without add-opens the agent cannot define its classes and
-                // the game silently stays on OpenGL
-                margv[++margc] = "--add-opens=java.base/java.lang=ALL-UNNAMED";
+            NSArray<NSString *> *fullParts = [fullVersion componentsSeparatedByString:@"."];
+            BOOL is2641Plus = fullParts.count == 3 &&
+                [fullParts[0] isEqualToString:@"26"] &&
+                [fullParts[1] isEqualToString:@"4"] &&
+                fullParts[2].intValue >= 1;
+            BOOL fabricMod2641 = isFabric && is2641Plus;
+            BOOL fabricMod262 = isFabric && [mcVersion isEqualToString:@"26.2"];
+            NSLog(@"[Metallum] path=%@ mc=%@ fabric=%@",
+                  fabricMod2641 ? @"fabric-mod-26.4.1"
+                      : (fabricMod262 ? @"fabric-mod-26.2" : @"agent"),
+                  fullVersion ?: @"unknown",
+                  isFabric ? @"YES" : @"NO");
+            // without add-opens the agent/mod cannot define its classes
+            // and the game silently stays on OpenGL
+            margv[++margc] = "--add-opens=java.base/java.lang=ALL-UNNAMED";
+            // Point LWJGL's SPIRV-Cross loader at the Frameworks copy.
+            // The agent/mod configureBundledSpvcLibrary would otherwise
+            // extract libspvc into $POJAV_HOME and set this property
+            // to that path, and iOS refuses to dlopen it from there
+            // (SPIRV-Cross setup failed). The embedded copy is also
+            // stripped from the agent jar at build time, so this
+            // property is what decides. Needed on the mod path too,
+            // which is why it lives outside the agent block below.
+            NSString *spvcPath = [[NSBundle.mainBundle.bundlePath
+                stringByAppendingPathComponent:@"Frameworks"]
+                stringByAppendingPathComponent:@"libspvc.dylib"];
+            margv[++margc] = [NSString stringWithFormat:@"-Dorg.lwjgl.spvc.libname=%@", spvcPath].UTF8String;
+            NSLog(@"[Metallum] org.lwjgl.spvc.libname=%@", spvcPath);
+            if (!fabricMod2641 && [fm fileExistsAtPath:agent]) {
                 // The agent picks its class set from metallum.mc.version.
                 // Without it, it cannot see renderpearl on the game
                 // classloader, falls back to the 26.2 set, its Metal
                 // classes fail to define (NoClassDefFoundError
                 // GpuSurfaceBackend etc.) and the game boots on Vulkan.
+                // The Iris bridge flag is agent-path only; the version
+                // property is also set on the mod path below (full
+                // version there) so logs and any future bridge check
+                // see the same signal on every Metal path.
                 if (mcVersion) {
                     margv[++margc] = [NSString stringWithFormat:@"-Dmetallum.mc.version=%@", mcVersion].UTF8String;
                     NSLog(@"[Metallum] metallum.mc.version=%@", mcVersion);
@@ -816,7 +899,8 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
                 // is no Iris variant to swap in and Iris itself rejects
                 // the Metal backend at renderer init. Keep the flag off
                 // there so the log does not claim a bridge that cannot
-                // run; the launcher blocks that combination up front.
+                // run; the launcher blocks that combination up front
+                // (except Fabric 26.4.1+, which never reaches this block).
                 BOOL irisInstalled = NO;
                 NSString *modsScanDir = [gameDir stringByAppendingPathComponent:@"mods"];
                 for (NSString *file in [fm contentsOfDirectoryAtPath:modsScanDir error:nil]) {
@@ -834,48 +918,51 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
                       irisBridge ? @"on" : @"off",
                       irisInstalled ? @"installed" : @"not installed",
                       mcVersion ?: @"unknown");
-                // Point LWJGL's SPIRV-Cross loader at the Frameworks copy.
-                // The agent's configureBundledSpvcLibrary would otherwise
-                // extract libspvc into $POJAV_HOME and set this property
-                // to that path, and iOS refuses to dlopen it from there
-                // (SPIRV-Cross setup failed). The embedded copy is also
-                // stripped from the agent jar at build time, so this
-                // property is what decides.
-                NSString *spvcPath = [[NSBundle.mainBundle.bundlePath
-                    stringByAppendingPathComponent:@"Frameworks"]
-                    stringByAppendingPathComponent:@"libspvc.dylib"];
-                margv[++margc] = [NSString stringWithFormat:@"-Dorg.lwjgl.spvc.libname=%@", spvcPath].UTF8String;
-                NSLog(@"[Metallum] org.lwjgl.spvc.libname=%@", spvcPath);
                 margv[++margc] = [NSString stringWithFormat:@"-javaagent:%@", agent].UTF8String;
                 NSLog(@"[Metallum] javaagent added: %@", agent);
+            } else if (fabricMod2641) {
+                NSLog(@"[Metallum] javaagent omitted: Fabric %@ uses the bundled MetalUniversal mod",
+                      fullVersion);
+                // Zero-cost consistency with the agent path: the bridge
+                // mod does not read this today, but logs and any future
+                // bridge/diagnostic check should not have to guess the
+                // version on the one path that omits the agent. Full
+                // version here (26.4.1), unlike the agent's truncated
+                // class-set key (26.4).
+                margv[++margc] = [NSString stringWithFormat:@"-Dmetallum.mc.version=%@", fullVersion].UTF8String;
+                NSLog(@"[Metallum] metallum.mc.version=%@", fullVersion);
             }
-            // Fabric: the agent detects Fabric Loader and steps aside for the
-            // MetalUniversal mod, so ship it into the profile mods folder.
-            // Vanilla ignores the mods folder, so this is harmless there.
-            // MetalUniversal 1.0.4 only supports 26.2: its fabric.mod.json
-            // requires ~26.2 and it is built against the old blaze3d API,
-            // so on 26.3/26.4 Fabric stops at a dependency error before
-            // the game opens. Install it on 26.2 only; on anything else
-            // remove a stale copy a previous 26.2 launch left behind and
-            // let the agent path carry Metal.
+            // Install exactly the bundled mod matching this path, remove
+            // the other (and both on the plain agent path). 1.0.4 only
+            // supports 26.2 and 1.0.2+mc26.4.1 only 26.4.1+; each jar's
+            // fabric.mod.json would stop Fabric at a dependency error on
+            // the wrong version, so a stale copy must never survive.
             NSString *modsDir = [gameDir stringByAppendingPathComponent:@"mods"];
-            NSString *preloadMod = [NSBundle.mainBundle.bundlePath
-                stringByAppendingPathComponent:@"mods_preload/MetalUniversal-1.0.4.jar"];
-            NSString *installedMod = [modsDir stringByAppendingPathComponent:@"MetalUniversal-1.0.4.jar"];
-            if ([mcVersion isEqualToString:@"26.2"]) {
-                if ([fm fileExistsAtPath:preloadMod]) {
-                    [fm createDirectoryAtPath:modsDir withIntermediateDirectories:YES attributes:nil error:nil];
-                    [fm removeItemAtPath:installedMod error:nil];
-                    if ([fm copyItemAtPath:preloadMod toPath:installedMod error:nil]) {
-                        NSLog(@"[Metallum] Fabric mod installed (26.2): %@", installedMod);
+            NSString *wantedMod = fabricMod2641 ? @"MetalUniversal-1.0.2+mc26.4.1.jar"
+                : (fabricMod262 ? @"MetalUniversal-1.0.4.jar" : nil);
+            for (NSString *modName in @[@"MetalUniversal-1.0.4.jar",
+                                        @"MetalUniversal-1.0.2+mc26.4.1.jar"]) {
+                NSString *installedMod = [modsDir stringByAppendingPathComponent:modName];
+                if ([modName isEqualToString:wantedMod]) {
+                    NSString *preloadMod = [NSBundle.mainBundle.bundlePath
+                        stringByAppendingPathComponent:
+                            [@"mods_preload" stringByAppendingPathComponent:modName]];
+                    if ([fm fileExistsAtPath:preloadMod]) {
+                        [fm createDirectoryAtPath:modsDir withIntermediateDirectories:YES attributes:nil error:nil];
+                        [fm removeItemAtPath:installedMod error:nil];
+                        if ([fm copyItemAtPath:preloadMod toPath:installedMod error:nil]) {
+                            NSLog(@"[Metallum] Fabric mod installed (%@): %@", fullVersion, installedMod);
+                        } else {
+                            NSLog(@"[Metallum] Fabric mod copy failed: %@", installedMod);
+                        }
                     } else {
-                        NSLog(@"[Metallum] Fabric mod copy failed: %@", installedMod);
+                        NSLog(@"[Metallum] WARNING: bundled Fabric mod missing from app: %@", preloadMod);
                     }
+                } else if ([fm fileExistsAtPath:installedMod]) {
+                    [fm removeItemAtPath:installedMod error:nil];
+                    NSLog(@"[Metallum] removed stale bundled Fabric mod (this is %@): %@",
+                          fullVersion ?: @"unknown", installedMod);
                 }
-            } else if ([fm fileExistsAtPath:installedMod]) {
-                [fm removeItemAtPath:installedMod error:nil];
-                NSLog(@"[Metallum] removed bundled Fabric mod (only supports 26.2, this is %@): %@",
-                      mcVersion ?: @"unknown", installedMod);
             }
         }
         if(getPrefBool(@"general.cosmetica")) {
