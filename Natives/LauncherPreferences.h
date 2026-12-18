@@ -32,6 +32,7 @@ BOOL hasCustomBackground(void);
 UIImage *getCustomBackgroundImage(void); // nil when unset/unreadable
 void applyCustomTheme(void); // window tint + notify observers (split view, Play capsule)
 void applyCustomBackgroundToViewTree(UIView *root); // clear/restore table & page backgrounds
+BOOL isChristmasThemeEnabled(void); // Settings > General toggle, default on
 
 NSArray* getRendererKeys(BOOL containsDefault);
 NSArray* getRendererNames(BOOL containsDefault);

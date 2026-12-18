@@ -127,6 +127,15 @@
               @"enableCondition": whenNotInGame,
               @"action": ^void(){ [self editCustomColor]; }
             },
+            @{@"key": @"christmas_theme",
+              @"hasDetail": @YES,
+              @"icon": @"snowflake",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame,
+              @"action": ^(BOOL enabled){
+                  applyCustomTheme(); // snow + accent update live
+              }
+            },
             @{@"key": @"hidden_sidebar",
               @"hasDetail": @YES,
               @"icon": @"sidebar.leading",

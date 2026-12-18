@@ -98,6 +98,7 @@
             @"appicon": @"AppIcon-Light",
             @"custom_background": @NO,
             @"custom_color": @"",
+            @"christmas_theme": @YES,
             @"jit_setup": @""
         };
         [defaults[@"general"] addEntriesFromDictionary:general];

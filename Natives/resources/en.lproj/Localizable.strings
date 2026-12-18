@@ -163,6 +163,8 @@
 "preference.detail.custom_background" = "Pick an image from Photos to use as the app background, or remove it to go back to the default.";
 "preference.title.custom_color" = "Custom color";
 "preference.detail.custom_color" = "Pick an accent color for buttons and highlights, or reset it to the default Amethyst purple.";
+"preference.title.christmas_theme" = "Christmas theme";
+"preference.detail.christmas_theme" = "Falling snow and festive red accents in the launcher. Turn it off to go back to the normal look.";
 "preference.title.appicon-default" = "Familiar Amethyst light";
 "preference.title.appicon-dark" = "Familiar Amethyst dark";
 "preference.title.appicon-development" = "Penciled Development";

@@ -223,10 +223,21 @@ UIColor *getCustomAccentColor(void) {
                            alpha:1.0];
 }
 
+BOOL isChristmasThemeEnabled(void) {
+    // Default on (see PLPreferences defaults); the Settings toggle turns
+    // the whole theme, snow included, fully off.
+    return getPrefBool(@"general.christmas_theme");
+}
+
 UIColor *getAccentColor(void) {
-    // Default Amethyst purple, as used by the Play capsule.
-    return getCustomAccentColor() ?:
-        [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:1.0];
+    // A user-picked custom colour always wins. Otherwise the Christmas
+    // theme swaps the default Amethyst purple for a festive red.
+    UIColor *custom = getCustomAccentColor();
+    if (custom) return custom;
+    if (isChristmasThemeEnabled()) {
+        return [UIColor colorWithRed:198/255.0 green:32/255.0 blue:39/255.0 alpha:1.0];
+    }
+    return [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:1.0];
 }
 
 NSString *getCustomBackgroundPath(void) {
@@ -258,7 +269,10 @@ UIImage *getCustomBackgroundImage(void) {
 }
 
 void applyCustomTheme(void) {
-    UIColor *accent = getCustomAccentColor();
+    // Custom colour wins; Christmas red tints the window when no custom
+    // colour is set; nil restores the system default tint.
+    UIColor *accent = getCustomAccentColor() ?:
+        (isChristmasThemeEnabled() ? getAccentColor() : nil);
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
         for (UIWindow *window in ((UIWindowScene *)scene).windows) {
