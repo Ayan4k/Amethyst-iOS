@@ -20,6 +20,7 @@
 #import "utils.h"
 
 #include "config.h"
+#import <objc/runtime.h>
 #include <dlfcn.h>
 
 
@@ -175,6 +176,8 @@ static NSString *AMEStatsFormattedDuration(NSTimeInterval seconds) {
 
 @end
 
+static char kNewsEyebrowKey;
+
 @implementation LauncherMenuCustomItem
 
 + (LauncherMenuCustomItem *)title:(NSString *)title imageName:(NSString *)imageName imageColor:(UIColor *)imageColor action:(id)action {
@@ -221,6 +224,13 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
 // VPN / Memory Limit status bar at the bottom of the main menu.
 @property(nonatomic) UIView *vpnSignContainer;
 @property(nonatomic) UIView *memorySignContainer;
+// Latest-release news card above the status bar in the menu footer.
+@property(nonatomic) UIView *menuFooterView;
+@property(nonatomic) UIVisualEffectView *newsCardView;
+@property(nonatomic) UILabel *newsTitleLabel;
+@property(nonatomic) UILabel *newsDetailLabel;
+@property(nonatomic) NSDictionary *newsInfo;
+@property(nonatomic) BOOL newsCardVisible;
 @property(nonatomic) AMEMenuStatus vpnMenuStatus;
 @property(nonatomic) AMEMenuStatus memoryMenuStatus;
 @property(nonatomic, strong) NSTimer *menuStatusTimer;
@@ -346,6 +356,19 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
     
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     [self installMenuStatusBar];
+    // News card: cached copy shows instantly, fresh data replaces it
+    // when it lands; offline it simply stays cached or hidden. The
+    // theme notification doubles as the Settings-toggle refresh.
+    [NSNotificationCenter.defaultCenter addObserver:self
+        selector:@selector(refreshNewsCard)
+            name:LauncherThemeDidChangeNotification object:nil];
+    __weak LauncherMenuViewController *weakMenuSelf = self;
+    fetchLatestReleaseNews(^(NSDictionary *news) {
+        LauncherMenuViewController *strongSelf = weakMenuSelf;
+        if (!strongSelf) return;
+        strongSelf.newsInfo = news;
+        [strongSelf refreshNewsCard];
+    });
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(menuStatusDidChange:)
         name:LoopbackVPNStatusDidChangeNotification object:nil];
     
@@ -887,6 +910,8 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
 // both can be seen without opening Setup.
 - (void)installMenuStatusBar {
     UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 60)];
+    self.menuFooterView = footer;
+    [self installNewsCardInFooter:footer];
     UIVisualEffectView *bar = [[UIVisualEffectView alloc]
         initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
     bar.layer.cornerRadius = 14;
@@ -897,7 +922,7 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
     [NSLayoutConstraint activateConstraints:@[
         [bar.leadingAnchor constraintEqualToAnchor:footer.leadingAnchor constant:16],
         [bar.trailingAnchor constraintEqualToAnchor:footer.trailingAnchor constant:-16],
-        [bar.topAnchor constraintEqualToAnchor:footer.topAnchor constant:10],
+        [bar.heightAnchor constraintEqualToConstant:44],
         [bar.bottomAnchor constraintEqualToAnchor:footer.bottomAnchor constant:-6],
     ]];
 
@@ -906,7 +931,138 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
     self.vpnMenuStatus = AMEMenuStatusLoading;
     self.memoryMenuStatus = AMEMenuStatusLoading;
     [self updateMenuStatusSigns];
-    self.tableView.tableFooterView = footer;
+self.tableView.tableFooterView = footer;
+}
+
+// Latest-release news card above the status bar. Data comes from the
+// GitHub releases API (cached, async, silent offline — see
+// fetchLatestReleaseNews); tapping opens the release page, the X
+// dismisses that release, and Settings > News card hides it entirely.
+- (void)installNewsCardInFooter:(UIView *)footer {
+    UIVisualEffectView *card = [[UIVisualEffectView alloc]
+        initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
+    card.layer.cornerRadius = 14;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.clipsToBounds = YES;
+    card.hidden = YES;
+    card.accessibilityIdentifier = @"news-card";
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    [footer addSubview:card];
+    self.newsCardView = card;
+    [NSLayoutConstraint activateConstraints:@[
+        [card.leadingAnchor constraintEqualToAnchor:footer.leadingAnchor constant:16],
+        [card.trailingAnchor constraintEqualToAnchor:footer.trailingAnchor constant:-16],
+        [card.topAnchor constraintEqualToAnchor:footer.topAnchor constant:10],
+        [card.heightAnchor constraintEqualToConstant:108],
+    ]];
+    [card addGestureRecognizer:[[UITapGestureRecognizer alloc]
+        initWithTarget:self action:@selector(newsCardTapped)]];
+
+    UIImageView *icon = [[UIImageView alloc]
+        initWithImage:[UIImage systemImageNamed:@"newspaper.fill"]];
+    icon.tintColor = getAccentColor();
+    icon.contentMode = UIViewContentModeScaleAspectFit;
+    icon.translatesAutoresizingMaskIntoConstraints = NO;
+    [card.contentView addSubview:icon];
+
+    UILabel *eyebrow = [[UILabel alloc] init];
+    eyebrow.text = localize(@"Latest release", nil);
+    eyebrow.font = [UIFont systemFontOfSize:11 weight:UIFontWeightBold];
+    eyebrow.textColor = getAccentColor();
+    eyebrow.translatesAutoresizingMaskIntoConstraints = NO;
+    [card.contentView addSubview:eyebrow];
+    objc_setAssociatedObject(card, &kNewsEyebrowKey, eyebrow,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+    self.newsTitleLabel = [[UILabel alloc] init];
+    self.newsTitleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    self.newsTitleLabel.textColor = UIColor.labelColor;
+    self.newsTitleLabel.numberOfLines = 2;
+    self.newsTitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [card.contentView addSubview:self.newsTitleLabel];
+
+    self.newsDetailLabel = [[UILabel alloc] init];
+    self.newsDetailLabel.font = [UIFont systemFontOfSize:12];
+    self.newsDetailLabel.textColor = UIColor.secondaryLabelColor;
+    self.newsDetailLabel.numberOfLines = 3;
+    self.newsDetailLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [card.contentView addSubview:self.newsDetailLabel];
+
+    UIButton *closeButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [closeButton setImage:[UIImage systemImageNamed:@"xmark.circle.fill"]
+                 forState:UIControlStateNormal];
+    closeButton.tintColor = UIColor.tertiaryLabelColor;
+    closeButton.accessibilityLabel = localize(@"Dismiss", nil);
+    closeButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [closeButton addTarget:self action:@selector(newsCardDismissed)
+          forControlEvents:UIControlEventTouchUpInside];
+    [card.contentView addSubview:closeButton];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [icon.leadingAnchor constraintEqualToAnchor:card.contentView.leadingAnchor constant:12],
+        [icon.topAnchor constraintEqualToAnchor:card.contentView.topAnchor constant:12],
+        [icon.widthAnchor constraintEqualToConstant:20],
+        [icon.heightAnchor constraintEqualToConstant:20],
+        [eyebrow.leadingAnchor constraintEqualToAnchor:icon.trailingAnchor constant:8],
+        [eyebrow.centerYAnchor constraintEqualToAnchor:icon.centerYAnchor],
+        [eyebrow.trailingAnchor constraintLessThanOrEqualToAnchor:closeButton.leadingAnchor constant:-4],
+        [closeButton.trailingAnchor constraintEqualToAnchor:card.contentView.trailingAnchor constant:-8],
+        [closeButton.topAnchor constraintEqualToAnchor:card.contentView.topAnchor constant:6],
+        [closeButton.widthAnchor constraintEqualToConstant:28],
+        [closeButton.heightAnchor constraintEqualToConstant:28],
+        [self.newsTitleLabel.leadingAnchor constraintEqualToAnchor:card.contentView.leadingAnchor constant:12],
+        [self.newsTitleLabel.trailingAnchor constraintEqualToAnchor:card.contentView.trailingAnchor constant:-12],
+        [self.newsTitleLabel.topAnchor constraintEqualToAnchor:icon.bottomAnchor constant:6],
+        [self.newsDetailLabel.leadingAnchor constraintEqualToAnchor:card.contentView.leadingAnchor constant:12],
+        [self.newsDetailLabel.trailingAnchor constraintEqualToAnchor:card.contentView.trailingAnchor constant:-12],
+        [self.newsDetailLabel.topAnchor constraintEqualToAnchor:self.newsTitleLabel.bottomAnchor constant:3],
+        [self.newsDetailLabel.bottomAnchor constraintLessThanOrEqualToAnchor:card.contentView.bottomAnchor constant:-8],
+    ]];
+}
+
+- (void)refreshNewsCard {
+    if (!self.newsCardView) return;
+    NSDictionary *news = self.newsInfo;
+    BOOL visible = news.count > 0 && getPrefBool(@"general.news_card") &&
+        ![news[@"tag"] isEqualToString:getPrefObject(@"general.news_dismissed_tag")];
+    if (visible) {
+        UILabel *eyebrow = objc_getAssociatedObject(self.newsCardView, &kNewsEyebrowKey);
+        NSString *date = news[@"date"];
+        eyebrow.text = date.length
+            ? [NSString stringWithFormat:@"%@ · %@", localize(@"Latest release", nil), date]
+            : localize(@"Latest release", nil);
+        eyebrow.textColor = getAccentColor();
+        self.newsTitleLabel.text = news[@"title"];
+        self.newsDetailLabel.text = news[@"notes"];
+        self.newsCardView.accessibilityLabel = news[@"title"];
+    }
+    if (visible == self.newsCardVisible && self.newsCardView.hidden == !visible) {
+        return;
+    }
+    self.newsCardVisible = visible;
+    self.newsCardView.hidden = !visible;
+    // Footer grows by the card (108) + spacing (10) when it is shown;
+    // the status bar stays pinned to the bottom either way.
+    CGRect frame = self.menuFooterView.frame;
+    frame.size.height = visible ? 178 : 60;
+    self.menuFooterView.frame = frame;
+    self.tableView.tableFooterView = self.menuFooterView;
+}
+
+- (void)newsCardTapped {
+    NSString *urlString = self.newsInfo[@"url"];
+    NSURL *url = urlString.length ? [NSURL URLWithString:urlString] : nil;
+    if (!url) return;
+    playUITapSound();
+    playUISelectionHaptic();
+    openLink(self, url);
+}
+
+- (void)newsCardDismissed {
+    dismissLatestReleaseNews(self.newsInfo[@"tag"]);
+    playUITapSound();
+    playUISelectionHaptic();
+    [self refreshNewsCard];
 }
 
 // One "label + sign" item pinned to one half of the bar; returns the
@@ -1083,6 +1239,12 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath
 {
+    // Selection feedback for real taps only: the initial programmatic
+    // selection in viewDidLoad (isInitialVc) stays silent.
+    if (!self.isInitialVc) {
+        playUITapSound();
+        playUISelectionHaptic();
+    }
     LauncherMenuCustomItem *selected = self.options[indexPath.row];
     
     if (selected.action != nil) {

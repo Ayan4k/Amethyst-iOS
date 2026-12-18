@@ -127,6 +127,7 @@
             @"debug_skip_wait_jit": @"jit",
             @"appicon": @"icon app icon alternate home screen christmas midnight purple",
             @"custom_background": @"background wallpaper image photo theme appearance",
+            @"wallpaper_library": @"wallpaper background built-in library theme appearance geode plains mesa snow nether end",
             @"custom_color": @"color colour accent tint theme appearance purple",
             @"christmas_theme": @"christmas snow theme holiday festive winter xmas",
             @"theme_pack": @"theme pack amethyst purple midnight christmas appearance color background",
@@ -135,6 +136,10 @@
             @"tinted_glass": @"tinted glass liquid capsule tint play profile",
             @"battery_saver": @"battery saver low power energy effects snow stars",
             @"whats_new": @"whats new update changelog version features release",
+            @"intro_animation": @"intro splash animation logo startup opening launch",
+            @"ui_sounds": @"sound sounds tap click audio feedback mute silent",
+            @"haptics": @"haptics haptic vibration vibrate feedback tap",
+            @"news_card": @"news release update latest github card announcements",
             @"hidden_sidebar": @"sidebar menu hide",
             @"performance_hud": @"fps overlay hud stats",
             @"silence_other_audio": @"sound audio mute",
@@ -491,6 +496,14 @@
     NSArray *customSwitchValue = item[@"customSwitchValue"];
     self.setPreference(section, key, customSwitchValue ?
         customSwitchValue[sender.isOn] : @(sender.isOn));
+
+    // Subtle tap feedback for every settings switch (the ui_sounds /
+    // haptics switches preview their own success feedback instead, and
+    // turning either off stays silent because the pref is already saved).
+    if (![key isEqualToString:@"ui_sounds"] && ![key isEqualToString:@"haptics"]) {
+        playUITapSound();
+        playUISelectionHaptic();
+    }
 
     void(^invokeAction)(BOOL) = item[@"action"];
     if (invokeAction) {

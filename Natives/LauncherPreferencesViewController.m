@@ -18,8 +18,12 @@
 #import "utils.h"
 #import "installer/modpack/CurseForgeAPI.h"
 
+@interface AMWallpaperLibraryViewController : UICollectionViewController <UICollectionViewDelegateFlowLayout>
+@end
+
 @interface LauncherPreferencesViewController()<PHPickerViewControllerDelegate, UIColorPickerViewControllerDelegate>
 @property(nonatomic) NSArray<NSString*> *rendererKeys, *rendererList;
+- (void)openWallpaperLibrary;
 @end
 
 @implementation LauncherPreferencesViewController
@@ -204,6 +208,13 @@
               @"enableCondition": whenNotInGame,
               @"action": ^void(){ [self editCustomBackground]; }
             },
+            @{@"key": @"wallpaper_library",
+              @"hasDetail": @YES,
+              @"icon": @"photo.stack",
+              @"type": self.typeButton,
+              @"enableCondition": whenNotInGame,
+              @"action": ^void(){ [self openWallpaperLibrary]; }
+            },
             @{@"key": @"custom_color",
               @"hasDetail": @YES,
               @"icon": @"paintpalette",
@@ -253,6 +264,39 @@
               @"type": self.typeButton,
               @"enableCondition": whenNotInGame,
               @"action": ^void(){ presentWhatsNew(self); }
+            },
+            @{@"key": @"intro_animation",
+              @"hasDetail": @YES,
+              @"icon": @"play.circle",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame
+            },
+            @{@"key": @"ui_sounds",
+              @"hasDetail": @YES,
+              @"icon": @"speaker.wave.2",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame,
+              @"action": ^(BOOL enabled){
+                  if (enabled) playUISuccessSound();
+              }
+            },
+            @{@"key": @"haptics",
+              @"hasDetail": @YES,
+              @"icon": @"hand.tap",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame,
+              @"action": ^(BOOL enabled){
+                  if (enabled) playUISuccessHaptic();
+              }
+            },
+            @{@"key": @"news_card",
+              @"hasDetail": @YES,
+              @"icon": @"newspaper",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame,
+              @"action": ^(BOOL enabled){
+                  applyCustomTheme(); // main-menu news card shows/hides live
+              }
             },
             @{@"key": @"hidden_sidebar",
               @"hasDetail": @YES,
@@ -704,6 +748,10 @@
     UIAlertController *sheet = [UIAlertController
         alertControllerWithTitle:localize(@"preference.title.custom_background", nil)
         message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    [sheet addAction:[UIAlertAction actionWithTitle:localize(@"preference.title.wallpaper_library", nil)
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self openWallpaperLibrary];
+    }]];
     [sheet addAction:[UIAlertAction actionWithTitle:localize(@"Choose from Photos", nil)
         style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         PHPickerConfiguration *configuration = [[PHPickerConfiguration alloc] init];
@@ -716,9 +764,9 @@
     if (hasCustomBackground()) {
         [sheet addAction:[UIAlertAction actionWithTitle:localize(@"Remove background", nil)
             style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-            [NSFileManager.defaultManager removeItemAtPath:getCustomBackgroundPath() error:nil];
-            setPrefBool(@"general.custom_background", NO);
-            applyCustomTheme();
+            clearCustomBackground();
+            playUITapSound();
+            playUISelectionHaptic();
         }]];
     }
     [sheet addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
@@ -750,12 +798,17 @@
             NSError *writeError;
             if (!jpeg || ![jpeg writeToFile:getCustomBackgroundPath()
                                     options:NSDataWritingAtomic error:&writeError]) {
+                playUIErrorSound();
+                playUIErrorHaptic();
                 showDialog(localize(@"Error", nil),
                            writeError.localizedDescription ?: localize(@"Could not save the background image.", nil));
                 return;
             }
             setPrefBool(@"general.custom_background", YES);
+            setPrefObject(@"general.wallpaper_id", @""); // a photo, not a bundled wallpaper
             applyCustomTheme();
+            playUISuccessSound();
+            playUISuccessHaptic();
         });
     }];
 }
@@ -819,6 +872,175 @@
         if (![CurseForgeAPI setAPIKey:@"" error:&error]) showDialog(localize(@"Error", nil), error.localizedDescription);
     }]];
     [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)openWallpaperLibrary {
+    UICollectionViewFlowLayout *layout = [[UICollectionViewFlowLayout alloc] init];
+    layout.minimumInteritemSpacing = 14;
+    layout.minimumLineSpacing = 14;
+    layout.sectionInset = UIEdgeInsetsMake(16, 16, 16, 16);
+    AMWallpaperLibraryViewController *library =
+        [[AMWallpaperLibraryViewController alloc] initWithCollectionViewLayout:layout];
+    UINavigationController *nav =
+        [[UINavigationController alloc] initWithRootViewController:library];
+    nav.modalPresentationStyle = UIModalPresentationFormSheet;
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
+@end
+
+// Built-in wallpaper picker: previews are generated in code, tapping one
+// applies it instantly through the custom-background mechanism (the
+// picker stays open so the checkmark and live background confirm it).
+// The first cell is the default/no-background reset; a custom photo
+// picked from Photos keeps working and simply leaves every bundled
+// wallpaper unchecked.
+@implementation AMWallpaperLibraryViewController
+
+- (NSArray<NSDictionary *> *)items {
+    return [@[@{@"id": @"", @"title": localize(@"Default", nil)}]
+        arrayByAddingObjectsFromArray:bundledWallpapers()];
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = localize(@"preference.title.wallpaper_library", nil);
+    self.collectionView.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    [self.collectionView registerClass:UICollectionViewCell.class
+            forCellWithReuseIdentifier:@"wallpaper"];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+        initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+                             target:self action:@selector(closeLibrary)];
+    if (hasCustomBackground()) {
+        self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
+            initWithTitle:localize(@"Remove background", nil)
+                    style:UIBarButtonItemStylePlain
+                   target:self action:@selector(removeBackground)];
+        self.navigationItem.leftBarButtonItem.tintColor = UIColor.systemRedColor;
+    }
+}
+
+- (void)closeLibrary {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)removeBackground {
+    clearCustomBackground();
+    playUITapSound();
+    playUISelectionHaptic();
+    self.navigationItem.leftBarButtonItem = nil;
+    [self.collectionView reloadData];
+}
+
+- (NSInteger)collectionView:(UICollectionView *)collectionView
+     numberOfItemsInSection:(NSInteger)section {
+    return self.items.count;
+}
+
+- (CGSize)collectionView:(UICollectionView *)collectionView
+                  layout:(UICollectionViewLayout *)layout
+  sizeForItemAtIndexPath:(NSIndexPath *)indexPath {
+    CGFloat available = collectionView.bounds.size.width - 46;
+    CGFloat columns = available > 560 ? 3 : 2;
+    CGFloat itemWidth = floor((available - (columns - 1) * 14) / columns);
+    return CGSizeMake(itemWidth, itemWidth * 1.45);
+}
+
+- (UICollectionViewCell *)collectionView:(UICollectionView *)collectionView
+                  cellForItemAtIndexPath:(NSIndexPath *)indexPath {
+    UICollectionViewCell *cell = [collectionView
+        dequeueReusableCellWithReuseIdentifier:@"wallpaper" forIndexPath:indexPath];
+    for (UIView *subview in cell.contentView.subviews) {
+        [subview removeFromSuperview];
+    }
+    NSDictionary *item = self.items[indexPath.item];
+    NSString *wallpaperID = item[@"id"];
+    BOOL isDefault = wallpaperID.length == 0;
+    BOOL selected = isDefault ? !hasCustomBackground()
+        : [getBundledWallpaperID() isEqualToString:wallpaperID] && hasCustomBackground();
+
+    cell.contentView.layer.cornerRadius = 16;
+    cell.contentView.layer.cornerCurve = kCACornerCurveContinuous;
+    cell.contentView.clipsToBounds = YES;
+    cell.contentView.layer.borderWidth = selected ? 3 : 0;
+    cell.contentView.layer.borderColor = getAccentColor().CGColor;
+    cell.contentView.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+
+    UIImageView *preview = [[UIImageView alloc] init];
+    preview.contentMode = UIViewContentModeScaleAspectFill;
+    preview.clipsToBounds = YES;
+    preview.translatesAutoresizingMaskIntoConstraints = NO;
+    if (isDefault) {
+        preview.image = [UIImage systemImageNamed:@"slash.circle"];
+        preview.tintColor = UIColor.secondaryLabelColor;
+        preview.contentMode = UIViewContentModeCenter;
+    } else {
+        preview.image = bundledWallpaperImage(wallpaperID, CGSizeMake(360, 640));
+    }
+    [cell.contentView addSubview:preview];
+
+    UILabel *nameLabel = [[UILabel alloc] init];
+    nameLabel.text = item[@"title"];
+    nameLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    nameLabel.textColor = isDefault ? UIColor.labelColor : UIColor.whiteColor;
+    nameLabel.backgroundColor = isDefault ? UIColor.clearColor
+        : [UIColor.blackColor colorWithAlphaComponent:0.45];
+    nameLabel.textAlignment = NSTextAlignmentCenter;
+    nameLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [cell.contentView addSubview:nameLabel];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [preview.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor],
+        [preview.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor],
+        [preview.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor],
+        [preview.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor],
+        [nameLabel.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor],
+        [nameLabel.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor],
+        [nameLabel.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor],
+        [nameLabel.heightAnchor constraintEqualToConstant:32],
+    ]];
+
+    if (selected) {
+        UIImageView *checkmark = [[UIImageView alloc]
+            initWithImage:[UIImage systemImageNamed:@"checkmark.circle.fill"]];
+        checkmark.tintColor = getAccentColor();
+        checkmark.backgroundColor = UIColor.whiteColor;
+        checkmark.layer.cornerRadius = 13;
+        checkmark.clipsToBounds = YES;
+        checkmark.translatesAutoresizingMaskIntoConstraints = NO;
+        [cell.contentView addSubview:checkmark];
+        [NSLayoutConstraint activateConstraints:@[
+            [checkmark.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:8],
+            [checkmark.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-8],
+            [checkmark.widthAnchor constraintEqualToConstant:26],
+            [checkmark.heightAnchor constraintEqualToConstant:26],
+        ]];
+    }
+    cell.isAccessibilityElement = YES;
+    cell.accessibilityLabel = item[@"title"];
+    cell.accessibilityTraits = UIAccessibilityTraitButton |
+        (selected ? UIAccessibilityTraitSelected : 0);
+    return cell;
+}
+
+- (void)collectionView:(UICollectionView *)collectionView
+    didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
+    NSDictionary *item = self.items[indexPath.item];
+    NSString *wallpaperID = item[@"id"];
+    if (wallpaperID.length == 0) {
+        [self removeBackground];
+        return;
+    }
+    if (applyBundledWallpaper(wallpaperID)) {
+        if (!self.navigationItem.leftBarButtonItem) {
+            self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
+                initWithTitle:localize(@"Remove background", nil)
+                        style:UIBarButtonItemStylePlain
+                       target:self action:@selector(removeBackground)];
+            self.navigationItem.leftBarButtonItem.tintColor = UIColor.systemRedColor;
+        }
+        [collectionView reloadData];
+    }
 }
 
 @end

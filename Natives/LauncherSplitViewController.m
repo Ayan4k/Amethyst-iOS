@@ -327,9 +327,17 @@ extern NSMutableDictionary *prefDict;
     [super viewDidAppear:animated];
     [self refreshAnimatedBackground];
     [self refreshChristmasSnow];
-    // What's New splash, once per version, after the main UI is on screen.
-    dispatch_async(dispatch_get_main_queue(), ^{
-        presentWhatsNewIfNeeded(self);
+    // Brief logo intro over the already-loaded menu (tap to skip, ~1.1s
+    // max, skipped in Low Power Mode / Reduce Motion / when toggled
+    // off), then the What's New splash once per version.
+    __weak LauncherSplitViewController *weakSelf = self;
+    showIntroAnimationIfNeeded(self.view, ^{
+        LauncherSplitViewController *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [strongSelf refreshChristmasSnow];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            presentWhatsNewIfNeeded(strongSelf);
+        });
     });
 }
 

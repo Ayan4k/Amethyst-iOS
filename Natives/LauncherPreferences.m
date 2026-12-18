@@ -4,8 +4,11 @@
 #import "LauncherPreferences.h"
 #import "PLPreferences.h"
 #import "UIKit+hook.h"
+#import <AVFoundation/AVFoundation.h>
 #import <CoreFoundation/CoreFoundation.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
+#include <math.h>
 
 static PLPreferences* pref;
 
@@ -514,6 +517,611 @@ void applyCustomBackgroundToViewTree(UIView *root) {
     for (UIView *subview in root.subviews) {
         applyCustomBackgroundToViewTree(subview);
     }
+}
+
+#pragma mark Intro / UI sounds / haptics
+
+// Short animated intro: the Amethyst logo fades/scales in with an accent
+// glow ring drawing around it, then fades out. It sits over the already
+// loaded menu (nothing waits on it), lasts ~1.1s, any tap dismisses it
+// immediately, and it is skipped entirely when the Settings toggle is
+// off, Low Power Mode is on, or Reduce Motion is enabled.
+@interface AMIntroOverlayView : UIView
+@property(nonatomic, copy) void (^onDismiss)(void);
+@property(nonatomic) BOOL dismissed;
+- (void)dismissIntro;
+@end
+
+@implementation AMIntroOverlayView
+- (void)dismissIntro {
+    if (self.dismissed) return;
+    self.dismissed = YES;
+    void (^completion)(void) = self.onDismiss;
+    self.onDismiss = nil;
+    [UIView animateWithDuration:0.22 delay:0
+                        options:UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{ self.alpha = 0; }
+                     completion:^(BOOL finished) {
+        [self removeFromSuperview];
+        if (completion) completion();
+    }];
+}
+@end
+
+void showIntroAnimationIfNeeded(UIView *hostView, void (^completion)(void)) {
+    static BOOL shownThisLaunch = NO;
+    if (shownThisLaunch || !hostView ||
+        !getPrefBool(@"general.intro_animation") ||
+        NSProcessInfo.processInfo.isLowPowerModeEnabled ||
+        UIAccessibilityIsReduceMotionEnabled()) {
+        if (completion) completion();
+        return;
+    }
+    shownThisLaunch = YES;
+
+    AMIntroOverlayView *overlay = [[AMIntroOverlayView alloc] initWithFrame:hostView.bounds];
+    overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    overlay.backgroundColor = UIColor.systemBackgroundColor;
+    overlay.accessibilityIdentifier = @"amethyst-intro";
+    overlay.onDismiss = completion;
+    [hostView addSubview:overlay];
+    [hostView bringSubviewToFront:overlay];
+
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
+        initWithTarget:overlay action:@selector(dismissIntro)];
+    [overlay addGestureRecognizer:tap];
+
+    UIImage *logo = [UIImage imageNamed:@"AppLogo"] ?:
+        [UIImage imageNamed:@"AppIcon-Light60x60@2x"];
+    UIImageView *logoView = [[UIImageView alloc] initWithImage:logo];
+    logoView.contentMode = UIViewContentModeScaleAspectFit;
+    logoView.translatesAutoresizingMaskIntoConstraints = NO;
+    logoView.alpha = 0;
+    logoView.transform = CGAffineTransformMakeScale(0.82, 0.82);
+    logoView.layer.shadowColor = getAccentColor().CGColor;
+    logoView.layer.shadowRadius = 24;
+    logoView.layer.shadowOpacity = 0;
+    logoView.layer.shadowOffset = CGSizeZero;
+    [overlay addSubview:logoView];
+
+    UILabel *nameLabel = [[UILabel alloc] init];
+    nameLabel.text = @"Amethyst";
+    nameLabel.font = [UIFont systemFontOfSize:30 weight:UIFontWeightBold];
+    nameLabel.textColor = UIColor.labelColor;
+    nameLabel.textAlignment = NSTextAlignmentCenter;
+    nameLabel.alpha = 0;
+    nameLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [overlay addSubview:nameLabel];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [logoView.centerXAnchor constraintEqualToAnchor:overlay.centerXAnchor],
+        [logoView.centerYAnchor constraintEqualToAnchor:overlay.centerYAnchor constant:-36],
+        [logoView.widthAnchor constraintEqualToConstant:150],
+        [logoView.heightAnchor constraintEqualToConstant:150],
+        [nameLabel.centerXAnchor constraintEqualToAnchor:overlay.centerXAnchor],
+        [nameLabel.topAnchor constraintEqualToAnchor:logoView.bottomAnchor constant:18],
+    ]];
+
+    // Accent ring that draws itself around the logo.
+    CAShapeLayer *ring = [CAShapeLayer layer];
+    CGFloat ringDiameter = 196;
+    ring.path = [UIBezierPath bezierPathWithOvalInRect:
+        CGRectMake(0, 0, ringDiameter, ringDiameter)].CGPath;
+    ring.fillColor = UIColor.clearColor.CGColor;
+    ring.strokeColor = getAccentColor().CGColor;
+    ring.lineWidth = 3;
+    ring.lineCap = kCALineCapRound;
+    ring.strokeEnd = 0;
+    ring.shadowColor = getAccentColor().CGColor;
+    ring.shadowRadius = 10;
+    ring.shadowOpacity = 0.7;
+    ring.shadowOffset = CGSizeZero;
+    [overlay.layer addSublayer:ring];
+    // Centre the ring on the logo once layout has run.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        ring.position = CGPointMake(CGRectGetMidX(overlay.bounds) - ringDiameter / 2,
+                                    CGRectGetMidY(overlay.bounds) - 36 - ringDiameter / 2);
+        CABasicAnimation *draw = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
+        draw.fromValue = @0;
+        draw.toValue = @1;
+        draw.duration = 0.65;
+        draw.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        ring.strokeEnd = 1;
+        [ring addAnimation:draw forKey:@"draw"];
+    });
+
+    [UIView animateWithDuration:0.55 delay:0
+                        options:UIViewAnimationOptionCurveEaseOut
+                     animations:^{
+        logoView.alpha = 1;
+        logoView.transform = CGAffineTransformIdentity;
+        logoView.layer.shadowOpacity = 0.55;
+        nameLabel.alpha = 1;
+    } completion:nil];
+
+    // Never hold the menu hostage: gone by ~1.1s even without a tap.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [overlay dismissIntro];
+    });
+}
+
+// UI sounds are tiny tones generated in code (no bundled audio files),
+// played through an ambient, mix-with-others session: the silent switch
+// is respected and other audio is never interrupted. If the game has
+// already claimed a playback/record session we stay silent rather than
+// touching its audio configuration. Default: ON, kept very subtle.
+static NSData *AMToneWAVData(NSArray<NSNumber *> *frequencies, NSTimeInterval noteDuration) {
+    const int sampleRate = 22050;
+    NSUInteger framesPerNote = (NSUInteger)(sampleRate * noteDuration);
+    NSUInteger totalFrames = framesPerNote * frequencies.count;
+    NSMutableData *data = [NSMutableData dataWithLength:44 + totalFrames * 2];
+    uint8_t *bytes = data.mutableBytes;
+    memcpy(bytes, "RIFF", 4);
+    uint32_t chunkSize = (uint32_t)(36 + totalFrames * 2);
+    memcpy(bytes + 4, &chunkSize, 4);
+    memcpy(bytes + 8, "WAVEfmt ", 8);
+    uint32_t subchunk = 16, byteRate = sampleRate * 2;
+    uint16_t audioFormat = 1, channels = 1, blockAlign = 2, bitsPerSample = 16;
+    memcpy(bytes + 16, &subchunk, 4);
+    memcpy(bytes + 20, &audioFormat, 2);
+    memcpy(bytes + 22, &channels, 2);
+    memcpy(bytes + 24, &sampleRate, 4);
+    memcpy(bytes + 28, &byteRate, 4);
+    memcpy(bytes + 32, &blockAlign, 2);
+    memcpy(bytes + 34, &bitsPerSample, 2);
+    memcpy(bytes + 36, "data", 4);
+    uint32_t dataSize = (uint32_t)(totalFrames * 2);
+    memcpy(bytes + 40, &dataSize, 4);
+    int16_t *samples = (int16_t *)(bytes + 44);
+    for (NSUInteger note = 0; note < frequencies.count; note++) {
+        double frequency = frequencies[note].doubleValue;
+        for (NSUInteger i = 0; i < framesPerNote; i++) {
+            double t = (double)i / sampleRate;
+            double progress = (double)i / framesPerNote;
+            double envelope = sin(M_PI * progress); // soft attack + decay
+            samples[note * framesPerNote + i] =
+                (int16_t)(sin(2 * M_PI * frequency * t) * envelope * 9000);
+        }
+    }
+    return data;
+}
+
+static void AMPlayUISound(NSString *name, NSArray<NSNumber *> *frequencies,
+                          NSTimeInterval noteDuration, float volume) {
+    if (!getPrefBool(@"general.ui_sounds")) return;
+    AVAudioSession *session = AVAudioSession.sharedInstance;
+    // Never compete with audio that is already playing (e.g. the game);
+    // otherwise the ambient + mix-with-others session below is safe and
+    // respects the silent switch.
+    if (session.isOtherAudioPlaying) return;
+    static NSMutableDictionary<NSString *, AVAudioPlayer *> *players;
+    static NSDate *lastPlayed;
+    if (lastPlayed && [NSDate.date timeIntervalSinceDate:lastPlayed] < 0.06) return;
+    lastPlayed = NSDate.date;
+    if (!players) players = [NSMutableDictionary dictionary];
+    AVAudioPlayer *player = players[name];
+    if (!player) {
+        player = [[AVAudioPlayer alloc] initWithData:AMToneWAVData(frequencies, noteDuration)
+                                               error:nil];
+        if (!player) return;
+        player.volume = volume;
+        [player prepareToPlay];
+        players[name] = player;
+    }
+    [session setCategory:AVAudioSessionCategoryAmbient
+             withOptions:AVAudioSessionCategoryOptionMixWithOthers error:nil];
+    [session setActive:YES error:nil];
+    [player stop];
+    player.currentTime = 0;
+    [player play];
+}
+
+void playUITapSound(void)     { AMPlayUISound(@"tap", @[@880], 0.055, 0.35); }
+void playUISuccessSound(void) { AMPlayUISound(@"success", @[@784, @1175], 0.09, 0.45); }
+void playUIErrorSound(void)   { AMPlayUISound(@"error", @[@311, @233], 0.11, 0.45); }
+
+// Subtle haptics only: light impact for Play, selection tick for
+// selection changes, success/error notification for outcomes. The
+// Settings toggle (and the existing in-game disable-haptics option)
+// both turn these off.
+static BOOL AMHapticsEnabled(void) {
+    return getPrefBool(@"general.haptics") && !getPrefBool(@"control.disable_haptics");
+}
+void playUISelectionHaptic(void) {
+    if (!AMHapticsEnabled()) return;
+    [[[UISelectionFeedbackGenerator alloc] init] selectionChanged];
+}
+void playUIPlayHaptic(void) {
+    if (!AMHapticsEnabled()) return;
+    [[[UIImpactFeedbackGenerator alloc]
+        initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+}
+void playUISuccessHaptic(void) {
+    if (!AMHapticsEnabled()) return;
+    [[[UINotificationFeedbackGenerator alloc] init]
+        notificationOccurred:UINotificationFeedbackTypeSuccess];
+}
+void playUIErrorHaptic(void) {
+    if (!AMHapticsEnabled()) return;
+    [[[UINotificationFeedbackGenerator alloc] init]
+        notificationOccurred:UINotificationFeedbackTypeError];
+}
+
+#pragma mark Built-in wallpapers
+
+// Minecraft-style blocky landscapes drawn in code at pick time, so the
+// library costs zero bundle size. Applying one writes the same
+// custom_background.jpg a picked photo uses, so the split-view
+// background, blur overlay and remove/reset flow all work unchanged.
+static UIColor *AMColor(uint32_t rgb) {
+    return [UIColor colorWithRed:((rgb >> 16) & 0xFF) / 255.0
+                           green:((rgb >> 8) & 0xFF) / 255.0
+                            blue:(rgb & 0xFF) / 255.0 alpha:1.0];
+}
+
+static NSDictionary<NSString *, NSDictionary *> *AMWallpaperPalettes(void) {
+    static NSDictionary *palettes;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        palettes = @{
+            @"amethyst_geode": @{@"title": @"Amethyst Geode", @"style": @"geode",
+                @"skyTop": @0x1B0F33, @"skyBottom": @0x4B2A85, @"far": @0x2E1B57,
+                @"top": @0x7B4BC4, @"ground": @0x3A2566, @"deep": @0x241743,
+                @"accent": @0xC39BFF, @"celestial": @0xE8D9FF, @"stars": @YES},
+            @"grassy_plains": @{@"title": @"Grassy Plains", @"style": @"plains",
+                @"skyTop": @0x5FA8E8, @"skyBottom": @0xBFE3FF, @"far": @0x6FA86B,
+                @"top": @0x58B13C, @"ground": @0x8A5A33, @"deep": @0x5E3D22,
+                @"accent": @0x2E7D32, @"celestial": @0xFFF3B0, @"stars": @NO},
+            @"sunset_mesa": @{@"title": @"Sunset Mesa", @"style": @"mesa",
+                @"skyTop": @0x3D2C63, @"skyBottom": @0xF28C4B, @"far": @0x9C4A2F,
+                @"top": @0xD97742, @"ground": @0xB85C33, @"deep": @0x7E3B20,
+                @"accent": @0xF4C95D, @"celestial": @0xFFD166, @"stars": @NO},
+            @"snowy_peaks": @{@"title": @"Snowy Peaks", @"style": @"snow",
+                @"skyTop": @0x2C4A73, @"skyBottom": @0xA8C8E8, @"far": @0x7E97B5,
+                @"top": @0xF4F8FC, @"ground": @0x8B8F96, @"deep": @0x565B63,
+                @"accent": @0x2F5D50, @"celestial": @0xFFFFFF, @"stars": @YES},
+            @"the_nether": @{@"title": @"The Nether", @"style": @"nether",
+                @"skyTop": @0x2B0605, @"skyBottom": @0x6E1408, @"far": @0x4A0E08,
+                @"top": @0x8C2B1B, @"ground": @0x6E1F14, @"deep": @0x471208,
+                @"accent": @0xFF8C1A, @"celestial": @0xFFB347, @"stars": @NO},
+            @"the_end": @{@"title": @"The End", @"style": @"end",
+                @"skyTop": @0x05030F, @"skyBottom": @0x1B1035, @"far": @0x2A1E4A,
+                @"top": @0xE3E0A8, @"ground": @0xC9C48A, @"deep": @0x8F8A5E,
+                @"accent": @0xB565D8, @"celestial": @0xF5F0FF, @"stars": @YES},
+        };
+    });
+    return palettes;
+}
+
+NSArray<NSDictionary *> *bundledWallpapers(void) {
+    NSMutableArray *result = [NSMutableArray array];
+    for (NSString *wallpaperID in @[@"amethyst_geode", @"grassy_plains",
+                                     @"sunset_mesa", @"snowy_peaks",
+                                     @"the_nether", @"the_end"]) {
+        [result addObject:@{@"id": wallpaperID,
+                            @"title": AMWallpaperPalettes()[wallpaperID][@"title"]}];
+    }
+    return result;
+}
+
+NSString *getBundledWallpaperID(void) {
+    NSString *wallpaperID = getPrefObject(@"general.wallpaper_id");
+    return [wallpaperID isKindOfClass:NSString.class] ? wallpaperID : @"";
+}
+
+UIImage *bundledWallpaperImage(NSString *wallpaperID, CGSize size) {
+    NSDictionary *palette = AMWallpaperPalettes()[wallpaperID];
+    if (!palette || size.width < 8 || size.height < 8) return nil;
+    static NSMutableDictionary<NSString *, UIImage *> *cache;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ cache = [NSMutableDictionary dictionary]; });
+    NSString *cacheKey = [NSString stringWithFormat:@"%@-%.0fx%.0f",
+                          wallpaperID, size.width, size.height];
+    UIImage *cached = cache[cacheKey];
+    if (cached) return cached;
+    if (cache.count > 24) [cache removeAllObjects];
+
+    // Deterministic per-wallpaper randomness so previews match the
+    // applied background and re-renders look identical.
+    __block uint32_t seed = 2166136261u;
+    for (NSUInteger i = 0; i < wallpaperID.length; i++) {
+        seed = (seed ^ [wallpaperID characterAtIndex:i]) * 16777619u;
+    }
+    uint32_t (^nextRandom)(void) = ^{
+        seed = seed * 1664525u + 1013904223u;
+        return seed >> 8;
+    };
+
+    UIGraphicsImageRendererFormat *format =
+        [[UIGraphicsImageRendererFormat alloc] init];
+    format.scale = 1;
+    format.opaque = YES;
+    UIGraphicsImageRenderer *renderer =
+        [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        CGContextRef ctx = context.CGContext;
+        CGFloat width = size.width, height = size.height;
+        NSString *style = palette[@"style"];
+
+        // Sky gradient.
+        CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+        NSArray *skyColors = @[(id)AMColor([palette[@"skyTop"] unsignedIntValue]).CGColor,
+                               (id)AMColor([palette[@"skyBottom"] unsignedIntValue]).CGColor];
+        CGGradientRef gradient = CGGradientCreateWithColors(colorSpace,
+            (__bridge CFArrayRef)skyColors, NULL);
+        CGContextDrawLinearGradient(ctx, gradient, CGPointZero,
+                                    CGPointMake(0, height), 0);
+        CGGradientRelease(gradient);
+        CGColorSpaceRelease(colorSpace);
+
+        CGFloat block = width / 24.0;
+
+        if ([palette[@"stars"] boolValue]) {
+            [UIColor.whiteColor setFill];
+            for (int i = 0; i < 90; i++) {
+                CGFloat starSize = MAX(2, block * 0.12) * (1 + nextRandom() % 2);
+                CGContextFillRect(ctx, CGRectMake(nextRandom() % (uint32_t)width,
+                    nextRandom() % (uint32_t)(height * 0.55), starSize, starSize));
+            }
+        }
+
+        // Square sun/moon with a soft blocky glow.
+        UIColor *celestial = AMColor([palette[@"celestial"] unsignedIntValue]);
+        CGRect orb = CGRectMake(width * 0.68, height * 0.10, block * 3, block * 3);
+        [[celestial colorWithAlphaComponent:0.25] setFill];
+        CGContextFillRect(ctx, CGRectInset(orb, -block * 0.7, -block * 0.7));
+        [celestial setFill];
+        CGContextFillRect(ctx, orb);
+
+        // Far blocky hills/mountains.
+        [AMColor([palette[@"far"] unsignedIntValue]) setFill];
+        for (CGFloat x = 0; x < width; x += block) {
+            CGFloat hillTop = height * (0.52 + 0.10 * sin(x / width * 5.0 + seed % 7)
+                                        + (nextRandom() % 100) / 100.0 * 0.04);
+            CGContextFillRect(ctx, CGRectMake(x, hillTop, block + 1, height - hillTop));
+        }
+
+        // Main terrain: one top block, then ground, then deep stone,
+        // each speckled like Minecraft block textures.
+        UIColor *topColor = AMColor([palette[@"top"] unsignedIntValue]);
+        UIColor *groundColor = AMColor([palette[@"ground"] unsignedIntValue]);
+        UIColor *deepColor = AMColor([palette[@"deep"] unsignedIntValue]);
+        NSMutableArray<NSNumber *> *surfaceY = [NSMutableArray array];
+        for (CGFloat x = 0; x < width; x += block) {
+            CGFloat surface = height * (0.68 + 0.07 * sin(x / width * 4.0 + 1.3)
+                                        + (nextRandom() % 100) / 100.0 * 0.03);
+            surface = floor(surface / block) * block;
+            [surfaceY addObject:@(surface)];
+            for (CGFloat y = surface; y < height; y += block) {
+                UIColor *base = y < surface + block ? topColor
+                    : (y < surface + block * 4 ? groundColor : deepColor);
+                [base setFill];
+                CGContextFillRect(ctx, CGRectMake(x, y, block + 1, block + 1));
+                // Pixel speckles.
+                for (int s = 0; s < 7; s++) {
+                    CGFloat shade = (nextRandom() % 2) ? 0.82 : 1.14;
+                    CGFloat r, g, b, a;
+                    if ([base getRed:&r green:&g blue:&b alpha:&a]) {
+                        [[UIColor colorWithRed:MIN(1, r * shade)
+                                         green:MIN(1, g * shade)
+                                          blue:MIN(1, b * shade) alpha:1] setFill];
+                    }
+                    CGFloat pixel = block / 4;
+                    CGContextFillRect(ctx, CGRectMake(
+                        x + (nextRandom() % 4) * pixel,
+                        y + (nextRandom() % 4) * pixel, pixel, pixel));
+                }
+            }
+        }
+
+        UIColor *accent = AMColor([palette[@"accent"] unsignedIntValue]);
+        if ([style isEqualToString:@"plains"] || [style isEqualToString:@"snow"]) {
+            // Blocky trees: trunk column + leaf cube cluster.
+            for (int tree = 0; tree < 4; tree++) {
+                NSUInteger column = 2 + nextRandom() % 20;
+                if (column >= surfaceY.count) continue;
+                CGFloat x = column * block;
+                CGFloat groundY = surfaceY[column].doubleValue;
+                [AMColor(0x5E3D22) setFill];
+                CGContextFillRect(ctx, CGRectMake(x + block * 0.35, groundY - block * 2,
+                                                  block * 0.3, block * 2));
+                [accent setFill];
+                CGContextFillRect(ctx, CGRectMake(x - block * 0.6, groundY - block * 3.6,
+                                                  block * 2.2, block * 1.8));
+                if ([style isEqualToString:@"snow"]) {
+                    [UIColor.whiteColor setFill];
+                    CGContextFillRect(ctx, CGRectMake(x - block * 0.6, groundY - block * 3.6,
+                                                      block * 2.2, block * 0.35));
+                }
+            }
+        } else if ([style isEqualToString:@"geode"] || [style isEqualToString:@"end"]) {
+            // Amethyst crystals: tall diamonds with a bright core.
+            for (int crystal = 0; crystal < 7; crystal++) {
+                NSUInteger column = 1 + nextRandom() % 22;
+                if (column >= surfaceY.count) continue;
+                CGFloat x = column * block + block / 2;
+                CGFloat groundY = surfaceY[column].doubleValue;
+                CGFloat crystalHeight = block * (1.6 + (nextRandom() % 100) / 45.0);
+                CGFloat crystalWidth = block * 0.55;
+                UIBezierPath *diamond = [UIBezierPath bezierPath];
+                [diamond moveToPoint:CGPointMake(x, groundY - crystalHeight)];
+                [diamond addLineToPoint:CGPointMake(x + crystalWidth / 2, groundY - crystalHeight * 0.35)];
+                [diamond addLineToPoint:CGPointMake(x, groundY)];
+                [diamond addLineToPoint:CGPointMake(x - crystalWidth / 2, groundY - crystalHeight * 0.35)];
+                [diamond closePath];
+                [accent setFill];
+                [diamond fill];
+                [[UIColor.whiteColor colorWithAlphaComponent:0.55] setFill];
+                CGContextFillRect(ctx, CGRectMake(x - crystalWidth * 0.08,
+                    groundY - crystalHeight * 0.8, crystalWidth * 0.16,
+                    crystalHeight * 0.5));
+            }
+        } else if ([style isEqualToString:@"nether"]) {
+            // Lava pool along the bottom with bright speckles.
+            for (CGFloat x = 0; x < width; x += block) {
+                [AMColor(0xE85D04) setFill];
+                CGContextFillRect(ctx, CGRectMake(x, height - block * 1.4, block + 1, block * 1.4));
+                [AMColor(0xFFC300) setFill];
+                for (int s = 0; s < 4; s++) {
+                    CGFloat pixel = block / 4;
+                    CGContextFillRect(ctx, CGRectMake(x + (nextRandom() % 4) * pixel,
+                        height - block * 1.4 + (nextRandom() % 5) * pixel, pixel, pixel));
+                }
+            }
+        } else if ([style isEqualToString:@"mesa"]) {
+            // Cacti silhouettes.
+            for (int cactus = 0; cactus < 3; cactus++) {
+                NSUInteger column = 2 + nextRandom() % 20;
+                if (column >= surfaceY.count) continue;
+                CGFloat x = column * block;
+                CGFloat groundY = surfaceY[column].doubleValue;
+                [AMColor(0x2E6B34) setFill];
+                CGContextFillRect(ctx, CGRectMake(x + block * 0.3, groundY - block * 2.2,
+                                                  block * 0.4, block * 2.2));
+                CGContextFillRect(ctx, CGRectMake(x - block * 0.1, groundY - block * 1.7,
+                                                  block * 0.4, block * 0.3));
+                CGContextFillRect(ctx, CGRectMake(x - block * 0.1, groundY - block * 2.0,
+                                                  block * 0.3, block * 0.6));
+            }
+        }
+    }];
+    if (image) cache[cacheKey] = image;
+    return image;
+}
+
+BOOL applyBundledWallpaper(NSString *wallpaperID) {
+    UIImage *image = bundledWallpaperImage(wallpaperID, CGSizeMake(1080, 1920));
+    NSData *jpeg = image ? UIImageJPEGRepresentation(image, 0.85) : nil;
+    NSString *path = getCustomBackgroundPath();
+    if (!jpeg || !path ||
+        ![jpeg writeToFile:path options:NSDataWritingAtomic error:nil]) {
+        playUIErrorSound();
+        playUIErrorHaptic();
+        return NO;
+    }
+    setPrefBool(@"general.custom_background", YES);
+    setPrefObject(@"general.wallpaper_id", wallpaperID);
+    applyCustomTheme();
+    playUISuccessSound();
+    playUISuccessHaptic();
+    return YES;
+}
+
+void clearCustomBackground(void) {
+    NSString *path = getCustomBackgroundPath();
+    if (path) {
+        [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+    }
+    setPrefBool(@"general.custom_background", NO);
+    setPrefObject(@"general.wallpaper_id", @"");
+    applyCustomTheme();
+}
+
+#pragma mark Latest-release news
+
+static NSString *AMNewsPlainNotes(NSString *body) {
+    if (![body isKindOfClass:NSString.class] || !body.length) return @"";
+    NSMutableString *text = body.mutableCopy;
+    // Drop markdown images/links' targets, headings, emphasis and code.
+    NSArray<NSString *> *patterns = @[
+        @"!\\[[^\\]]*\\]\\([^)]*\\)",
+        @"\\[([^\\]]+)\\]\\([^)]*\\)",
+        @"[#>*`_~]+",
+        @"https?://\\S+",
+    ];
+    for (NSString *pattern in patterns) {
+        NSRegularExpression *regex =
+            [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
+        NSString *template = [pattern hasPrefix:@"\\["] ? @"$1" : @" ";
+        [regex replaceMatchesInString:text options:0
+                                range:NSMakeRange(0, text.length)
+                         withTemplate:template];
+    }
+    NSArray<NSString *> *words = [text componentsSeparatedByCharactersInSet:
+        NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    words = [words filteredArrayUsingPredicate:
+        [NSPredicate predicateWithFormat:@"length > 0"]];
+    NSString *joined = [words componentsJoinedByString:@" "];
+    if (joined.length > 180) {
+        joined = [[joined substringToIndex:177]
+            stringByAppendingString:@"…"];
+    }
+    return joined;
+}
+
+void dismissLatestReleaseNews(NSString *tag) {
+    if (tag.length) {
+        setPrefObject(@"general.news_dismissed_tag", tag);
+    }
+}
+
+void fetchLatestReleaseNews(void (^completion)(NSDictionary *news)) {
+    if (!completion) return;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSDictionary *cached = [defaults dictionaryForKey:@"amethyst.news.cache"];
+    if (cached.count) {
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(cached); });
+    }
+    NSDate *fetchedAt = [defaults objectForKey:@"amethyst.news.fetchedAt"];
+    if (cached.count && fetchedAt &&
+        [NSDate.date timeIntervalSinceDate:fetchedAt] < 3600) {
+        return; // cache is fresh enough; never slow startup for news
+    }
+    static BOOL fetchInFlight = NO;
+    if (fetchInFlight) return;
+    fetchInFlight = YES;
+
+    NSURL *url = [NSURL URLWithString:
+        @"https://api.github.com/repos/Ayan4k/Amethyst-iOS/releases/latest"];
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
+        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10];
+    [request setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
+    [request setValue:@"Amethyst-iOS" forHTTPHeaderField:@"User-Agent"];
+    [[NSURLSession.sharedSession dataTaskWithRequest:request
+        completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        fetchInFlight = NO;
+        if (error || !data) return; // offline: cached card (or none) stays
+        NSDictionary *release = [NSJSONSerialization JSONObjectWithData:data
+                                                                options:0 error:nil];
+        if (![release isKindOfClass:NSDictionary.class]) return;
+        NSString *tag = release[@"tag_name"];
+        NSString *page = release[@"html_url"];
+        if (![tag isKindOfClass:NSString.class] || !tag.length ||
+            ![page isKindOfClass:NSString.class] ||
+            ![page hasPrefix:@"https://github.com/Ayan4k/Amethyst-iOS/"]) {
+            return;
+        }
+        NSString *title = release[@"name"];
+        if (![title isKindOfClass:NSString.class] || !title.length) {
+            title = [NSString stringWithFormat:@"Amethyst %@", tag];
+        }
+        NSString *dateText = @"";
+        NSString *published = release[@"published_at"];
+        if ([published isKindOfClass:NSString.class]) {
+            NSDateFormatter *parser = [[NSDateFormatter alloc] init];
+            parser.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+            parser.dateFormat = @"yyyy-MM-dd'T'HH:mm:ss'Z'";
+            parser.timeZone = [NSTimeZone timeZoneWithAbbreviation:@"UTC"];
+            NSDate *date = [parser dateFromString:published];
+            if (date) {
+                NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+                formatter.dateStyle = NSDateFormatterMediumStyle;
+                formatter.timeStyle = NSDateFormatterNoStyle;
+                dateText = [formatter stringFromDate:date];
+            }
+        }
+        NSDictionary *news = @{
+            @"tag": tag,
+            @"title": title,
+            @"date": dateText,
+            @"notes": AMNewsPlainNotes(release[@"body"]),
+            @"url": page,
+        };
+        [defaults setObject:news forKey:@"amethyst.news.cache"];
+        [defaults setObject:NSDate.date forKey:@"amethyst.news.fetchedAt"];
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(news); });
+    }] resume];
 }
 
 #pragma mark What's New

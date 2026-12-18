@@ -70,5 +70,30 @@ BOOL isBatterySaverActive(void);
 void presentWhatsNew(UIViewController *presenter);
 void presentWhatsNewIfNeeded(UIViewController *presenter);
 
+// Intro / UI feedback (Settings > General toggles)
+void showIntroAnimationIfNeeded(UIView *hostView, void (^completion)(void));
+void playUITapSound(void);
+void playUISuccessSound(void);
+void playUIErrorSound(void);
+void playUISelectionHaptic(void);
+void playUIPlayHaptic(void);
+void playUISuccessHaptic(void);
+void playUIErrorHaptic(void);
+
+// Built-in wallpapers: drawn in code (no bundled image files), applied
+// through the same custom-background file/mechanism as a picked photo.
+NSArray<NSDictionary *> *bundledWallpapers(void); // @{id, title}
+UIImage *bundledWallpaperImage(NSString *wallpaperID, CGSize size);
+NSString *getBundledWallpaperID(void); // @"" when a photo/none is in use
+BOOL applyBundledWallpaper(NSString *wallpaperID);
+void clearCustomBackground(void); // removes photo/bundled background + state
+
+// Latest-release news card data (GitHub releases API, cached, async,
+// fails silently). Completion runs on the main queue, possibly twice:
+// first with the cached copy (if any), then with fresh data. It is not
+// called at all when there is nothing cached and the fetch fails.
+void fetchLatestReleaseNews(void (^completion)(NSDictionary *news));
+void dismissLatestReleaseNews(NSString *tag);
+
 NSArray* getRendererKeys(BOOL containsDefault);
 NSArray* getRendererNames(BOOL containsDefault);

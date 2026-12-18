@@ -86,6 +86,8 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 }
 
 - (void)playGlassTouchDown {
+    playUIPlayHaptic();
+    playUITapSound();
     [self setGlassCapsule:self.playGlassView control:self.buttonInstall stretched:YES];
 }
 
@@ -292,6 +294,9 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         self.buttonInstall.tintColor = UIColor.whiteColor;
         self.buttonInstall.enabled = YES;
         [self.buttonInstall addTarget:self action:@selector(performInstallOrCancelDownload:) forControlEvents:UIControlEventPrimaryActionTriggered];
+        [self.buttonInstall addTarget:self action:@selector(playGlassTouchDown) forControlEvents:UIControlEventTouchDown];
+        [self.buttonInstall addTarget:self action:@selector(playGlassTouchUp)
+                     forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
         [targetToolbar addSubview:self.progressViewMain];
         [targetToolbar addSubview:self.versionTextField];
         [targetToolbar addSubview:self.buttonInstall];
@@ -1289,6 +1294,8 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 - (void)versionClosePicker {
     [self.versionTextField endEditing:YES];
     [self pickerView:self.versionPickerView didSelectRow:[self.versionPickerView selectedRowInComponent:0] inComponent:0];
+    playUISelectionHaptic();
+    playUITapSound();
 }
 
 #pragma mark - View controller UI mode

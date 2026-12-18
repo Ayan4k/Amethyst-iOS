@@ -106,6 +106,12 @@
             @"animated_background": @YES,
             @"tinted_glass": @YES,
             @"battery_saver": @YES,
+            @"intro_animation": @YES,
+            @"ui_sounds": @YES,
+            @"haptics": @YES,
+            @"news_card": @YES,
+            @"news_dismissed_tag": @"",
+            @"wallpaper_id": @"",
             @"whats_new_seen_version": @"",
             @"jit_setup": @""
         };
