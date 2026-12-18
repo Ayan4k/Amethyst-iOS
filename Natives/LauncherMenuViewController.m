@@ -159,12 +159,12 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
           imageName:@"bubble.left.and.bubble.right.fill" imageColor:[UIColor colorWithRed:0.35 green:0.40 blue:0.95 alpha:1] action:^{
         openLink(self, [NSURL URLWithString:@"https://discord.gg/angelauramc-discord-1359064958872195143"]);
     }]];
-    
+
     [self.options addObject:
      (id)[LauncherMenuCustomItem
-          title:localize(@"launcher.menu.github", nil)
-          imageName:@"arrow.triangle.branch" imageColor:[UIColor colorWithRed:0.25 green:0.25 blue:0.27 alpha:1] action:^{
-        openLink(self, [NSURL URLWithString:@"https://github.com/Ayan4k/Amethyst-iOS"]);
+          title:localize(@"preference.title.whats_new", nil)
+          imageName:@"sparkles" imageColor:[UIColor colorWithRed:0.95 green:0.55 blue:0.15 alpha:1] action:^{
+        presentWhatsNew(self);
     }]];
     
     NSDateFormatter *dateFormatter = [[NSDateFormatter alloc] init];
