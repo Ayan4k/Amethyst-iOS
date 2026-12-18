@@ -99,6 +99,7 @@
             @"custom_background": @NO,
             @"custom_color": @"",
             @"christmas_theme": @YES,
+            @"whats_new_seen_version": @"",
             @"jit_setup": @""
         };
         [defaults[@"general"] addEntriesFromDictionary:general];

@@ -34,5 +34,9 @@ void applyCustomTheme(void); // window tint + notify observers (split view, Play
 void applyCustomBackgroundToViewTree(UIView *root); // clear/restore table & page backgrounds
 BOOL isChristmasThemeEnabled(void); // Settings > General toggle, default on
 
+// What's New splash (shown once per version; reopenable from Settings)
+void presentWhatsNew(UIViewController *presenter);
+void presentWhatsNewIfNeeded(UIViewController *presenter);
+
 NSArray* getRendererKeys(BOOL containsDefault);
 NSArray* getRendererNames(BOOL containsDefault);

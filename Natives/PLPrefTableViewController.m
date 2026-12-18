@@ -129,6 +129,7 @@
             @"custom_background": @"background wallpaper image photo theme appearance",
             @"custom_color": @"color colour accent tint theme appearance purple",
             @"christmas_theme": @"christmas snow theme holiday festive winter xmas",
+            @"whats_new": @"whats new update changelog version features release",
             @"hidden_sidebar": @"sidebar menu hide",
             @"performance_hud": @"fps overlay hud stats",
             @"silence_other_audio": @"sound audio mute",

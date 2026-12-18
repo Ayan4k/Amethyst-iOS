@@ -136,6 +136,13 @@
                   applyCustomTheme(); // snow + accent update live
               }
             },
+            @{@"key": @"whats_new",
+              @"hasDetail": @YES,
+              @"icon": @"sparkles",
+              @"type": self.typeButton,
+              @"enableCondition": whenNotInGame,
+              @"action": ^void(){ presentWhatsNew(self); }
+            },
             @{@"key": @"hidden_sidebar",
               @"hasDetail": @YES,
               @"icon": @"sidebar.leading",

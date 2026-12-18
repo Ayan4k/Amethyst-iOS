@@ -197,6 +197,10 @@ extern NSMutableDictionary *prefDict;
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     [self refreshChristmasSnow];
+    // What's New splash, once per version, after the main UI is on screen.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        presentWhatsNewIfNeeded(self);
+    });
 }
 
 - (void)viewWillDisappear:(BOOL)animated {

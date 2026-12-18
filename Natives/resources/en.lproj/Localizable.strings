@@ -165,6 +165,8 @@
 "preference.detail.custom_color" = "Pick an accent color for buttons and highlights, or reset it to the default Amethyst purple.";
 "preference.title.christmas_theme" = "Christmas theme";
 "preference.detail.christmas_theme" = "Falling snow and festive red accents in the launcher. Turn it off to go back to the normal look.";
+"preference.title.whats_new" = "What's New";
+"preference.detail.whats_new" = "See what changed in this version of Amethyst.";
 "preference.title.appicon-default" = "Familiar Amethyst light";
 "preference.title.appicon-dark" = "Familiar Amethyst dark";
 "preference.title.appicon-development" = "Penciled Development";
