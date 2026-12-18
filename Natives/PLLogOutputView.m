@@ -12,6 +12,14 @@ static BOOL fatalErrorOccurred;
 static int fatalExitCode;
 static NSMutableArray* logLines;
 static PLLogOutputView* current;
+static BOOL shareInProgress;
+
+// The on-screen log is only a view of the tail: latestlog.txt on disk is
+// the full record. Keeping every line (Metal debug logging can produce
+// hundreds of thousands) flooded the main queue with per-line table
+// inserts, so after a crash the share tap sat behind that backlog and
+// the crash screen appeared frozen.
+static const NSUInteger kMaxLogLines = 2000;
 
 - (instancetype)initWithFrame:(CGRect)frame {
     UIViewController *vc = [UIViewController new];
@@ -104,13 +112,59 @@ static PLLogOutputView* current;
     [self.logTableView reloadData];
 }
 
+// Returns a file URL to share, prepared off the main thread. Small logs
+// are shared as-is; large ones are copied to a bounded head+tail file
+// (header kept for environment info, tail kept for the crash) so the
+// share sheet never has to chew through a multi-megabyte log.
+- (NSURL *)preparedShareURLForLatestlog {
+    const char *home = getenv("AME_HOME");
+    if (!home) return nil;
+    NSString *path = [NSString stringWithFormat:@"%s/latestlog.txt", home];
+    NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:path];
+    if (!handle) return nil;
+    unsigned long long fileSize = [handle seekToEndOfFile];
+    const unsigned long long kShareLimit = 1024ULL * 1024;
+    if (fileSize <= kShareLimit) {
+        [handle closeFile];
+        return [NSURL fileURLWithPath:path];
+    }
+    const unsigned long long kHeadBytes = 16ULL * 1024;
+    const unsigned long long kTailBytes = 512ULL * 1024;
+    [handle seekToFileOffset:0];
+    NSData *head = [handle readDataOfLength:(NSUInteger)kHeadBytes];
+    [handle seekToFileOffset:fileSize - kTailBytes];
+    NSData *tail = [handle readDataToEndOfFile];
+    [handle closeFile];
+
+    NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"latestlog-share"];
+    [NSFileManager.defaultManager createDirectoryAtPath:dir
+        withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *sharePath = [dir stringByAppendingPathComponent:@"latestlog.txt"];
+    NSMutableData *data = [NSMutableData dataWithData:head];
+    NSString *marker = [NSString stringWithFormat:
+        @"\n... (middle of log omitted for sharing: %llu bytes total, head and tail kept) ...\n",
+        fileSize];
+    [data appendData:[marker dataUsingEncoding:NSUTF8StringEncoding]];
+    [data appendData:tail];
+    if (![data writeToFile:sharePath atomically:YES]) return nil;
+    return [NSURL fileURLWithPath:sharePath];
+}
+
 - (void)actionShareLatestlog {
-    NSString *latestlogPath = [NSString stringWithFormat:@"file://%s/latestlog.txt", getenv("AME_HOME")];
-    UIActivityViewController *activityVC = [[UIActivityViewController alloc] initWithActivityItems:@[@"latestlog.txt",
-        [NSURL URLWithString:latestlogPath]] applicationActivities:nil];
-    activityVC.popoverPresentationController.sourceView = self.navigationBar;
-        activityVC.popoverPresentationController.sourceRect = self.navigationBar.bounds;
-    [currentVC() presentViewController:activityVC animated:YES completion:nil];
+    if (shareInProgress) return;
+    shareInProgress = YES;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_USER_INITIATED, 0), ^{
+        NSURL *shareURL = [self preparedShareURLForLatestlog];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            shareInProgress = NO;
+            NSArray *items = shareURL ? @[@"latestlog.txt", shareURL] : @[@"latestlog.txt was not available"];
+            UIActivityViewController *activityVC = [[UIActivityViewController alloc]
+                initWithActivityItems:items applicationActivities:nil];
+            activityVC.popoverPresentationController.sourceView = self.navigationBar;
+            activityVC.popoverPresentationController.sourceRect = self.navigationBar.bounds;
+            [currentVC() presentViewController:activityVC animated:YES completion:nil];
+        });
+    });
 }
 
 - (NSString *)latestLogTailWithMaxCharacters:(NSUInteger)maxCharacters {
@@ -160,6 +214,18 @@ static PLLogOutputView* current;
 }
 
 - (void)actionReportCrashOnGitHub {
+    // Build the (already length-capped) issue URL off the main thread so
+    // the crash screen buttons never wait on file reading or regexes.
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_USER_INITIATED, 0), ^{
+        NSURL *issueURL = [self crashReportIssueURL];
+        if (!issueURL) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [UIApplication.sharedApplication openURL:issueURL options:@{} completionHandler:nil];
+        });
+    });
+}
+
+- (NSURL *)crashReportIssueURL {
     NSString *title = [NSString stringWithFormat:@"Crash report (exit code %d)", fatalExitCode];
     NSString *appVersion = NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"unknown";
     NSString *appBuild = NSBundle.mainBundle.infoDictionary[@"CFBundleVersion"] ?: @"unknown";
@@ -198,9 +264,7 @@ static PLLogOutputView* current;
         logCharacters /= 2;
     }
 
-    if (issueURL) {
-        [UIApplication.sharedApplication openURL:issueURL options:@{} completionHandler:nil];
-    }
+    return issueURL;
 }
 
 - (void)actionStartStopLogOutput {
@@ -219,6 +283,15 @@ static PLLogOutputView* current;
         return;
     }
 
+    if (self.navController.view.hidden) {
+        // Lines were only stored (capped) while hidden; refresh once now.
+        [self.logTableView reloadData];
+        if (logLines.count > 0) {
+            [self.logTableView
+                scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:logLines.count - 1 inSection:0]
+                atScrollPosition:UITableViewScrollPositionBottom animated:NO];
+        }
+    }
     UIViewAnimationOptions opt = self.navController.view.hidden ? UIViewAnimationOptionCurveEaseOut : UIViewAnimationOptionCurveEaseIn;
     [UIView transitionWithView:self duration:0.4 options:UIViewAnimationOptionCurveEaseOut animations:^(void){
         CGRect frame = self.frame;
@@ -230,47 +303,60 @@ static PLLogOutputView* current;
     }];
 }
 
-+ (void)_appendToLog:(NSString *)line {
-    if (line.length == 0) {
-        return;
+// Main thread only. Replaces the visible lines with a bounded tail and
+// reloads once, instead of one table insert + scroll per line.
++ (void)_showLogLines:(NSArray<NSString *> *)lines {
+    [logLines removeAllObjects];
+    NSUInteger start = lines.count > kMaxLogLines ? lines.count - kMaxLogLines : 0;
+    [logLines addObjectsFromArray:[lines subarrayWithRange:NSMakeRange(start, lines.count - start)]];
+    [current.logTableView reloadData];
+    if (logLines.count > 0) {
+        [current.logTableView
+            scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:logLines.count - 1 inSection:0]
+            atScrollPosition:UITableViewScrollPositionBottom animated:NO];
     }
-
-    NSIndexPath *indexPath = [NSIndexPath indexPathForRow:logLines.count inSection:0];
-    [logLines addObject:line];
-    UIView.animationsEnabled = NO;
-    [current.logTableView beginUpdates];
-    [current.logTableView
-        insertRowsAtIndexPaths:@[indexPath]
-        withRowAnimation:UITableViewRowAnimationNone];
-    [current.logTableView endUpdates];
-    UIView.animationsEnabled = YES;
-
-    [current.logTableView 
-        scrollToRowAtIndexPath:indexPath
-        atScrollPosition:UITableViewScrollPositionBottom animated:NO];
 }
 
 + (void)appendToLog:(NSString *)string {
     dispatch_async(dispatch_get_main_queue(), ^(void){
+        // After a fatal exit the crash screen owns the UI; queued log
+        // chunks must drain instantly instead of rebuilding the table.
+        if (fatalErrorOccurred) return;
         NSArray *lines = [string componentsSeparatedByCharactersInSet:
             NSCharacterSet.newlineCharacterSet];
         for (NSString *line in lines) {
-            [self _appendToLog:line];
+            if (line.length > 0) [logLines addObject:line];
+        }
+        if (logLines.count > kMaxLogLines) {
+            [logLines removeObjectsInRange:NSMakeRange(0, logLines.count - kMaxLogLines)];
+        }
+        // While the log view is hidden, storing the capped tail is
+        // enough; reloading/scrolling a hidden table per chunk is what
+        // starved the main thread during heavy logging.
+        if (current.navController.view.hidden) return;
+        [current.logTableView reloadData];
+        if (logLines.count > 0) {
+            [current.logTableView
+                scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:logLines.count - 1 inSection:0]
+                atScrollPosition:UITableViewScrollPositionBottom animated:NO];
         }
     });
 }
 
 + (BOOL)handleExitCode:(int)code {
     if (!current) return NO;
+    // Mark fatal synchronously, before queueing UI work: append blocks
+    // already sitting on the main queue then drain as no-ops instead of
+    // rebuilding the table ahead of the crash screen and share tap.
+    fatalErrorOccurred = YES;
+    fatalExitCode = code;
+    canAppendToLog = NO;
     dispatch_async(dispatch_get_main_queue(), ^(void){
-        if (current.navController.view.hidden) {
-            [current actionToggleLogOutput];
-        }
-        // Cleanup navigation bar
+        // Cleanup navigation bar first so share/report are tappable
+        // immediately, before any log reading happens.
         UINavigationBar *navigationBar = current.navigationBar;
         navigationBar.topItem.title = [NSString stringWithFormat:
             localize(@"game.title.exit_code", nil), code];
-        fatalExitCode = code;
         UIBarButtonItem *shareItem = [[UIBarButtonItem alloc]
             initWithBarButtonSystemItem:UIBarButtonSystemItemAction
             target:current action:@selector(actionShareLatestlog)];
@@ -282,25 +368,47 @@ static PLLogOutputView* current;
         navigationBar.items[0].rightBarButtonItems = nil;
         navigationBar.items[0].rightBarButtonItem = exitItem;
 
-        if (canAppendToLog) {
-            canAppendToLog = NO;
-            fatalErrorOccurred = YES;
-            return;
+        // Show directly instead of actionToggleLogOutput: that action
+        // now treats a tap as "exit" because fatal is already marked.
+        if (current.navController.view.hidden) {
+            [UIView transitionWithView:current duration:0.4
+                options:UIViewAnimationOptionCurveEaseOut animations:^(void){
+                CGRect frame = current.frame;
+                frame.origin.y = 0;
+                current.navController.view.hidden = NO;
+                current.frame = frame;
+            } completion:nil];
         }
-        [current actionClearLogOutput];
-        [self _appendToLog:@"... (latestlog.txt)"];
-        NSString *latestlogPath = [NSString stringWithFormat:@"%s/latestlog.txt", getenv("AME_HOME")];
-        NSString *linesStr = [NSString stringWithContentsOfFile:latestlogPath
-            encoding:NSUTF8StringEncoding error:nil];
-        NSArray *lines = [linesStr componentsSeparatedByCharactersInSet:
+        [self _showLogLines:logLines.copy];
+    });
+    // Load the final tail from disk off the main thread, reading only
+    // the last chunk of the file. The old code read the entire
+    // latestlog.txt synchronously on the main queue and split every
+    // line, which froze the crash screen on large logs. The short
+    // delay lets the logging thread flush the last lines first.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
+        dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_USER_INITIATED, 0), ^{
+        const char *home = getenv("AME_HOME");
+        if (!home) return;
+        NSString *path = [NSString stringWithFormat:@"%s/latestlog.txt", home];
+        NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:path];
+        if (!handle) return;
+        unsigned long long fileSize = [handle seekToEndOfFile];
+        unsigned long long bytesToRead = MIN(fileSize, 256ULL * 1024);
+        [handle seekToFileOffset:fileSize - bytesToRead];
+        NSData *data = [handle readDataToEndOfFile];
+        [handle closeFile];
+        NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]
+            ?: [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
+        if (!text) return;
+        NSArray<NSString *> *lines = [text componentsSeparatedByCharactersInSet:
             NSCharacterSet.newlineCharacterSet];
-
-        // Print last 100 lines from latestlog.txt
-        for (int i = (lines.count > 100) ? lines.count - 100 : 0; i < lines.count; i++) {
-            [self _appendToLog:lines[i]];
-        }
-
-        fatalErrorOccurred = YES;
+        NSUInteger start = lines.count > 200 ? lines.count - 200 : 0;
+        NSMutableArray<NSString *> *tail = [NSMutableArray arrayWithObject:@"... (latestlog.txt)"];
+        [tail addObjectsFromArray:[lines subarrayWithRange:NSMakeRange(start, lines.count - start)]];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self _showLogLines:tail];
+        });
     });
     return YES;
 }
