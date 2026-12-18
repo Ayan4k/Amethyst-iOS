@@ -45,9 +45,10 @@ typedef NS_ENUM(NSInteger, DownloadQueueJobState) {
 // shader installs. The starter of a job supplies three blocks:
 //   start  — begin the actual download (called when the job reaches the
 //            front of the queue, possibly long after it was enqueued)
-//   cancel — stop it (called for the active job; queued jobs are simply
-//            dropped and their cancel block still runs so the starter
-//            can reset its UI)
+//   cancel — stop it; wasActive tells whether this job was the running
+//            one (queued jobs are simply dropped and their cancel block
+//            still runs so the starter can reset its UI, but it must not
+//            cancel a different download that is actually running)
 //   retry  — enqueue a fresh copy of the job (failed/cancelled jobs)
 // and reports the outcome back with finishJob:/failJob:message:.
 // A job whose start block never reports back blocks the queue, so every
@@ -64,7 +65,7 @@ typedef NS_ENUM(NSInteger, DownloadQueueJobState) {
                                  subtitle:(nullable NSString *)subtitle
                                      kind:(NSString *)kind
                                     start:(void (^)(DownloadQueueJob *job))start
-                                   cancel:(nullable void (^)(DownloadQueueJob *job))cancel
+                                   cancel:(nullable void (^)(DownloadQueueJob *job, BOOL wasActive))cancel
                                     retry:(nullable void (^)(void))retry
                            retryPayload:(nullable NSDictionary *)retryPayload;
 
