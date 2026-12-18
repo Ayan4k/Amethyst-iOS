@@ -26,6 +26,17 @@ FOUNDATION_EXPORT NSNotificationName const PLProfilesDidChangeNotification;
 + (UIImage *)builtinProfileIconImageForIdentifier:(NSString *)identifier size:(CGSize)size;
 + (void)loadIconForProfile:(NSDictionary *)profile intoImageView:(UIImageView *)imageView size:(CGSize)size;
 
+// Playtime: accumulated seconds live in the profile itself ("playtimeSeconds"
+// in launcher_profiles.json), so they travel with the profile. Tracking and
+// display are on by default; the global "general.playtime" setting and the
+// per-profile "playtimeEnabled" value can each turn it off. Off means not
+// tracked and not displayed, existing totals are kept.
++ (BOOL)playtimeEnabledForProfile:(NSDictionary *)profile;
++ (NSString *)formattedPlaytimeForProfile:(NSDictionary *)profile;
++ (void)beginPlaytimeSessionForSelectedProfile;
++ (void)checkpointPlaytimeSession;
++ (void)endPlaytimeSession;
+
 - (id)initWithCurrentInstance;
 - (NSMutableDictionary<NSString *, NSMutableDictionary<NSString *, NSString *> *> *)profiles;
 

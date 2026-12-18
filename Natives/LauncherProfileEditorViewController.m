@@ -243,6 +243,10 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     __weak LauncherProfileEditorViewController *weakSelf = self;
     self.getPreference = ^id(NSString *section, NSString *key){
         NSString *value = weakSelf.profile[key];
+        if ([key isEqualToString:@"playtimeEnabled"] && value.length == 0) {
+            // Playtime is on unless the profile explicitly turned it off.
+            return @"true";
+        }
         if (value.length > 0 || ![weakSelf isPickFieldAtSection:section key:key]) {
             return value;
         } else {
@@ -390,6 +394,12 @@ referenceSizeForHeaderInSection:(NSInteger)section {
               @"title": @"preference.title.java_args",
               @"type": self.typeTextField,
               @"placeholder": @"(default)"
+            },
+            @{@"key": @"playtimeEnabled",
+              @"icon": @"clock",
+              @"title": @"Playtime",
+              @"type": self.typeSwitch,
+              @"customSwitchValue": @[@"false", @"true"]
             }
         ]
     ];

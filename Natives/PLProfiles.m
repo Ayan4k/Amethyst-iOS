@@ -138,6 +138,149 @@ NSNotificationName const PLProfilesDidChangeNotification = @"PLProfilesDidChange
 }
 
 
+#pragma mark - Playtime
+
+static NSString *playtimeProfileName;
+static NSDate *playtimeSegmentStart;
+static NSTimeInterval playtimeBaseSeconds;
+static dispatch_source_t playtimeTimer;
+static BOOL playtimeObserversInstalled;
+
++ (BOOL)playtimeEnabledForProfile:(NSDictionary *)profile {
+    if (!getPrefBool(@"general.playtime")) {
+        return NO;
+    }
+    id enabled = [profile isKindOfClass:NSDictionary.class] ? profile[@"playtimeEnabled"] : nil;
+    if ([enabled isKindOfClass:NSString.class]) {
+        return ![enabled isEqualToString:@"false"];
+    }
+    if ([enabled isKindOfClass:NSNumber.class]) {
+        return [enabled boolValue];
+    }
+    return YES;
+}
+
++ (NSTimeInterval)playtimeSecondsForProfile:(NSDictionary *)profile {
+    id value = [profile isKindOfClass:NSDictionary.class] ? profile[@"playtimeSeconds"] : nil;
+    if ([value respondsToSelector:@selector(doubleValue)]) {
+        return MAX(0, [value doubleValue]);
+    }
+    return 0;
+}
+
++ (NSString *)formattedPlaytimeForProfile:(NSDictionary *)profile {
+    if (![self playtimeEnabledForProfile:profile]) {
+        return nil;
+    }
+    long long total = (long long)[self playtimeSecondsForProfile:profile];
+    long long days = total / 86400;
+    long long hours = (total % 86400) / 3600;
+    long long minutes = (total % 3600) / 60;
+    if (days > 0) {
+        return [NSString stringWithFormat:@"%lldd %lldh", days, hours];
+    }
+    if (hours > 0) {
+        return [NSString stringWithFormat:@"%lldh %lldm", hours, minutes];
+    }
+    return [NSString stringWithFormat:@"%lldm", minutes];
+}
+
+// Writes base + elapsed-so-far as an absolute total, so it is safe to call
+// repeatedly (periodic checkpoint, backgrounding, exit hook) without
+// double counting. Caller must hold @synchronized(PLProfiles.class).
++ (void)writePlaytimeCheckpointLocked {
+    if (!playtimeProfileName) {
+        return;
+    }
+    NSTimeInterval elapsed = playtimeSegmentStart ? -[playtimeSegmentStart timeIntervalSinceNow] : 0;
+    PLProfiles *profiles = PLProfiles.current;
+    NSMutableDictionary *profile = profiles.profiles[playtimeProfileName];
+    if (![profile isKindOfClass:NSMutableDictionary.class]) {
+        return;
+    }
+    // Stored as a string like every other profile value, so the profile
+    // editor's string-typed preference accessors never see an NSNumber.
+    profile[@"playtimeSeconds"] = [NSString stringWithFormat:@"%lld",
+        (long long)(playtimeBaseSeconds + MAX(0, elapsed))];
+    [profiles save];
+}
+
++ (void)beginPlaytimeSessionForSelectedProfile {
+    @synchronized (PLProfiles.class) {
+        if (playtimeProfileName) {
+            return;
+        }
+        PLProfiles *profiles = PLProfiles.current;
+        NSDictionary *profile = profiles.selectedProfile;
+        if (!profile || ![self playtimeEnabledForProfile:profile]) {
+            return;
+        }
+        playtimeProfileName = [profiles.selectedProfileName copy];
+        playtimeBaseSeconds = [self playtimeSecondsForProfile:profile];
+        playtimeSegmentStart = [NSDate date];
+
+        if (!playtimeObserversInstalled) {
+            playtimeObserversInstalled = YES;
+            NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+            // Pause while backgrounded so suspended time is not counted.
+            [center addObserverForName:UIApplicationWillResignActiveNotification
+                                object:nil queue:nil usingBlock:^(NSNotification *note) {
+                @synchronized (PLProfiles.class) {
+                    if (playtimeProfileName && playtimeSegmentStart) {
+                        playtimeBaseSeconds += MAX(0, -[playtimeSegmentStart timeIntervalSinceNow]);
+                        playtimeSegmentStart = nil;
+                        [PLProfiles writePlaytimeCheckpointLocked];
+                    }
+                }
+            }];
+            [center addObserverForName:UIApplicationDidBecomeActiveNotification
+                                object:nil queue:nil usingBlock:^(NSNotification *note) {
+                @synchronized (PLProfiles.class) {
+                    if (playtimeProfileName && !playtimeSegmentStart) {
+                        playtimeSegmentStart = [NSDate date];
+                    }
+                }
+            }];
+        }
+
+        // Checkpoint every minute so a crash or kill loses at most a minute.
+        playtimeTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+            dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_UTILITY, 0));
+        dispatch_source_set_timer(playtimeTimer,
+            dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC),
+            60 * NSEC_PER_SEC, 5 * NSEC_PER_SEC);
+        dispatch_source_set_event_handler(playtimeTimer, ^{
+            [PLProfiles checkpointPlaytimeSession];
+        });
+        dispatch_resume(playtimeTimer);
+        NSLog(@"[Playtime] Tracking session for profile %@", playtimeProfileName);
+    }
+}
+
++ (void)checkpointPlaytimeSession {
+    @synchronized (PLProfiles.class) {
+        [self writePlaytimeCheckpointLocked];
+    }
+}
+
++ (void)endPlaytimeSession {
+    @synchronized (PLProfiles.class) {
+        if (!playtimeProfileName) {
+            return;
+        }
+        [self writePlaytimeCheckpointLocked];
+        NSLog(@"[Playtime] Session ended for profile %@", playtimeProfileName);
+        if (playtimeTimer) {
+            dispatch_source_cancel(playtimeTimer);
+            playtimeTimer = nil;
+        }
+        playtimeProfileName = nil;
+        playtimeSegmentStart = nil;
+        playtimeBaseSeconds = 0;
+    }
+}
+
+
 #pragma mark - Profile icons
 
 static UIColor *PLProfileIconColor(uint32_t hex) {

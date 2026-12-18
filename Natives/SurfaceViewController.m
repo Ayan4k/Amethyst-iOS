@@ -581,12 +581,14 @@ static __weak SurfaceViewController *touchOwner;
         if (minVersion == 0) {
             minVersion = [self.metadata[@"javaVersion"][@"version"] intValue];
         }
+        [PLProfiles beginPlaytimeSessionForSelectedProfile];
         launchJVM(
             BaseAuthenticator.current.authData[@"username"],
             self.metadata,
             windowWidth, windowHeight,
             minVersion
         );
+        [PLProfiles endPlaytimeSession];
     });
 }
 

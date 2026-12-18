@@ -184,7 +184,10 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
     NSMutableDictionary *profile = PLProfiles.current.profiles[PLProfiles.current.orderedProfileNames[row]];
 
     cell.textLabel.text = profile[@"name"];
-    cell.detailTextLabel.text = profile[@"lastVersionId"];
+    NSString *playtime = [PLProfiles formattedPlaytimeForProfile:profile];
+    cell.detailTextLabel.text = playtime
+        ? [NSString stringWithFormat:@"%@  ·  ⏱ %@", profile[@"lastVersionId"], playtime]
+        : profile[@"lastVersionId"];
     cell.imageView.layer.magnificationFilter = kCAFilterNearest;
 
     [PLProfiles loadIconForProfile:profile intoImageView:cell.imageView size:CGSizeMake(40, 40)];

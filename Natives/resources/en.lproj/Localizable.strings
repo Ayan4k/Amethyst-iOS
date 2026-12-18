@@ -153,14 +153,12 @@
 "preference.detail.check_sha" = "This option forces launcher to check the file hash if it's available. Prevents broken downloads.";
 "preference.title.cosmetica" = "Cosmetica Capes";
 "preference.detail.cosmetica" = "Enable capes from Cosmetica (previously Arc). For more information please visit https://cosmetica.cc. Requires OptiFine";
+"preference.title.playtime" = "Playtime";
+"preference.detail.playtime" = "Track and show how long you have played on each profile. Turning this off stops tracking and hides playtime everywhere; existing totals are kept. Each profile can also turn it off in Edit profile.";
 "preference.title.debug_logging" = "Debug logging";
 "preference.detail.debug_logging" = "Logs internal settings and actions to latestlog.txt. This helps the developers find issues easier, but Minecraft may run slower as the logs will be written to more often.";
 "preference.title.appicon" = "Set app icon";
 "preference.detail.appicon" = "Allows you to choose between different Home Screen icons for Amethyst.";
-"preference.title.custom_background" = "Custom background";
-"preference.detail.custom_background" = "Pick an image from Photos to use as the app background, or remove it to go back to the default.";
-"preference.title.custom_color" = "Custom color";
-"preference.detail.custom_color" = "Pick an accent color for buttons and highlights, or reset it to the default Amethyst purple.";
 "preference.title.appicon-default" = "Familiar Amethyst light";
 "preference.title.appicon-dark" = "Familiar Amethyst dark";
 "preference.title.appicon-development" = "Penciled Development";
@@ -641,6 +639,9 @@
 "launcher.menu.setup" = "Setup";
 "setup.memory_limit.detail" = "Enable Increased Memory Limit for this app.";
 "setup.jit.detail" = "Set up JIT so the game can run.";
+"setup.status.loading" = "Checking";
+"setup.status.enabled" = "Enabled";
+"setup.status.disabled" = "Not enabled";
 
 /* Memory Limit settings */
 "preference.section.memory" = "Memory Limit";

@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import "PLLogOutputView.h"
+#import "PLProfiles.h"
 #import "SurfaceViewController.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
@@ -76,6 +77,7 @@ void handle_fatal_exit(int code) {
 
 void hooked_abort() {
     NSLog(@"abort() called");
+    [PLProfiles checkpointPlaytimeSession];
     if (AMFinishHeadlessInstaller(SIGABRT)) {
         parkHeadlessInstallerThread();
         return;
@@ -96,6 +98,8 @@ void hooked___assert_rtn(const char* func, const char* file, int line, const cha
 
 void hooked_exit(int code) {
     NSLog(@"exit(%d) called", code);
+    // The game ends the process from here, so persist playtime before exit.
+    [PLProfiles endPlaytimeSession];
     if (AMFinishHeadlessInstaller(code)) {
         parkHeadlessInstallerThread();
         return;

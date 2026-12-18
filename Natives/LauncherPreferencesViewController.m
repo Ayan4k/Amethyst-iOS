@@ -74,6 +74,12 @@
               @"type": self.typeSwitch,
               @"enableCondition": whenNotInGame
             },
+            @{@"key": @"playtime",
+              @"hasDetail": @YES,
+              @"icon": @"clock",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame
+            },
             @{@"key": @"debug_logging",
               @"hasDetail": @YES,
               @"icon": @"doc.badge.gearshape",
