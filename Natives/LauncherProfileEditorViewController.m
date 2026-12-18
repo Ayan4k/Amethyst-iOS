@@ -227,6 +227,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 @property(nonatomic) UIPickerView* versionPickerView;
 @property(nonatomic) UIToolbar* versionPickerToolbar;
 @property(nonatomic) int versionSelectedAt;
+- (void)confirmCleanCacheFromCell:(UITableViewCell *)cell;
 @end
 
 @implementation LauncherProfileEditorViewController
@@ -246,6 +247,10 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         if ([key isEqualToString:@"playtimeEnabled"] && value.length == 0) {
             // Playtime is on unless the profile explicitly turned it off.
             return @"true";
+        }
+        if ([key isEqualToString:@"favorite"] && value.length == 0) {
+            // Not a favorite unless the profile explicitly says so.
+            return @"false";
         }
         if (value.length > 0 || ![weakSelf isPickFieldAtSection:section key:key]) {
             return value;
@@ -332,6 +337,41 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         cell.accessoryView = accessory;
     };
 
+    // Profile folder size with a mods/worlds/cache breakdown, computed off
+    // the main thread so opening the editor never stalls on a big folder.
+    CreateView typeProfileStorage = ^void(UITableViewCell *cell, NSString *section, NSString *key, NSDictionary *item){
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        UILabel *valueLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 230, 44)];
+        valueLabel.textAlignment = NSTextAlignmentRight;
+        valueLabel.textColor = [UIColor secondaryLabelColor];
+        valueLabel.font = [UIFont systemFontOfSize:12];
+        valueLabel.numberOfLines = 2;
+        valueLabel.text = localize(@"Calculating…", nil);
+        cell.accessoryView = valueLabel;
+        NSDictionary *profile = weakSelf.profile.copy;
+        __weak UILabel *weakLabel = valueLabel;
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_UTILITY, 0), ^{
+            NSDictionary<NSString *, NSNumber *> *sizes =
+                [PLProfiles.current storageBreakdownForProfile:profile];
+            NSString *text = [NSString stringWithFormat:@"%@\n%@ %@ · %@ %@ · %@ %@",
+                [PLProfiles formattedSize:sizes[@"total"].unsignedLongLongValue],
+                localize(@"Mods", nil),
+                [PLProfiles formattedSize:sizes[@"mods"].unsignedLongLongValue],
+                localize(@"Worlds", nil),
+                [PLProfiles formattedSize:sizes[@"saves"].unsignedLongLongValue],
+                localize(@"Cache", nil),
+                [PLProfiles formattedSize:sizes[@"cache"].unsignedLongLongValue]];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                weakLabel.text = text;
+            });
+        });
+    };
+
+    CreateView typeCleanCache = ^void(UITableViewCell *cell, NSString *section, NSString *key, NSDictionary *item){
+        cell.selectionStyle = UITableViewCellSelectionStyleGray;
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    };
+
     self.prefContents = @[
         @[
             // General settings
@@ -400,6 +440,22 @@ referenceSizeForHeaderInSection:(NSInteger)section {
               @"title": @"Playtime",
               @"type": self.typeSwitch,
               @"customSwitchValue": @[@"false", @"true"]
+            },
+            @{@"key": @"favorite",
+              @"icon": @"star",
+              @"title": @"Favorite",
+              @"type": self.typeSwitch,
+              @"customSwitchValue": @[@"false", @"true"]
+            },
+            @{@"key": @"profileSize",
+              @"icon": @"internaldrive",
+              @"title": @"Profile size",
+              @"type": typeProfileStorage
+            },
+            @{@"key": @"cleanCache",
+              @"icon": @"sparkles",
+              @"title": @"Clean cache",
+              @"type": typeCleanCache
             }
         ]
     ];
@@ -425,7 +481,72 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         [self.navigationController pushViewController:picker animated:YES];
         return;
     }
+    if ([item[@"key"] isEqualToString:@"cleanCache"]) {
+        [tableView deselectRowAtIndexPath:indexPath animated:YES];
+        [self confirmCleanCacheFromCell:[tableView cellForRowAtIndexPath:indexPath]];
+        return;
+    }
+    if ([item[@"key"] isEqualToString:@"profileSize"]) {
+        [tableView deselectRowAtIndexPath:indexPath animated:YES];
+        return;
+    }
     [super tableView:tableView didSelectRowAtIndexPath:indexPath];
+}
+
+// Only the whitelist of cache/temp folders inside the profile folder is
+// removed (see PLProfiles) -- worlds, mods and settings are never touched.
+- (void)confirmCleanCacheFromCell:(UITableViewCell *)cell {
+    NSDictionary *profile = self.profile.copy;
+    NSString *name = self.profile[@"name"] ?: @"";
+    __weak LauncherProfileEditorViewController *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_UTILITY, 0), ^{
+        unsigned long long cacheSize = [PLProfiles cacheSizeForProfile:profile];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LauncherProfileEditorViewController *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            if (cacheSize == 0) {
+                UIAlertController *alert = [UIAlertController
+                    alertControllerWithTitle:localize(@"Clean cache", nil)
+                    message:localize(@"There is no cache to clean for this profile.", nil)
+                    preferredStyle:UIAlertControllerStyleAlert];
+                [alert addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil)
+                    style:UIAlertActionStyleDefault handler:nil]];
+                [strongSelf presentViewController:alert animated:YES completion:nil];
+                return;
+            }
+            NSString *message = [NSString stringWithFormat:
+                localize(@"Free %@ by deleting cache and temporary files for %@? Worlds, mods and settings are not touched.", nil),
+                [PLProfiles formattedSize:cacheSize], name];
+            UIAlertController *confirmAlert = [UIAlertController
+                alertControllerWithTitle:localize(@"Clean cache", nil) message:message
+                preferredStyle:UIAlertControllerStyleActionSheet];
+            confirmAlert.popoverPresentationController.sourceView = cell ?: strongSelf.view;
+            confirmAlert.popoverPresentationController.sourceRect =
+                cell ? cell.bounds : strongSelf.view.bounds;
+            [confirmAlert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
+                style:UIAlertActionStyleCancel handler:nil]];
+            [confirmAlert addAction:[UIAlertAction
+                actionWithTitle:localize(@"Clean cache", nil)
+                style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+                    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_UTILITY, 0), ^{
+                        unsigned long long freed = [PLProfiles cleanCacheForProfile:profile];
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            // Refresh the size row with the new numbers.
+                            [strongSelf.tableView reloadData];
+                            UIAlertController *done = [UIAlertController
+                                alertControllerWithTitle:localize(@"Clean cache", nil)
+                                message:[NSString stringWithFormat:
+                                    localize(@"Freed %@.", nil), [PLProfiles formattedSize:freed]]
+                                preferredStyle:UIAlertControllerStyleAlert];
+                            [done addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil)
+                                style:UIAlertActionStyleDefault handler:nil]];
+                            [strongSelf presentViewController:done animated:YES completion:nil];
+                        });
+                    });
+                }]];
+            [strongSelf presentViewController:confirmAlert animated:YES completion:nil];
+        });
+    });
 }
 
 - (void)actionClose {
