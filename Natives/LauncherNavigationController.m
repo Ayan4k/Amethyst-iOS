@@ -277,7 +277,9 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     self.progressText = [[UILabel alloc] initWithFrame:self.versionTextField.frame];
     self.progressText.adjustsFontSizeToFitWidth = YES;
     self.progressText.autoresizingMask = AUTORESIZE_MASKS;
-    self.progressText.font = [self.progressText.font fontWithSize:16];
+    // Monospaced digits: the percent/bytes/speed text updates several
+    // times a second and must not shift sideways while downloading.
+    self.progressText.font = [UIFont monospacedDigitSystemFontOfSize:16 weight:UIFontWeightRegular];
     self.progressText.textAlignment = NSTextAlignmentCenter;
     self.progressText.userInteractionEnabled = NO;
     
@@ -860,7 +862,13 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     }
 
     dispatch_async(dispatch_get_main_queue(), ^{
-        self.progressText.text = progress.localizedAdditionalDescription;
+        // Percent first, then the bytes/speed/ETA description
+        // NSProgress builds from throughput + estimatedTimeRemaining.
+        NSString *detail = progress.localizedAdditionalDescription;
+        int percent = (int)MIN(100.0, MAX(0.0, progress.fractionCompleted * 100));
+        self.progressText.text = detail.length
+            ? [NSString stringWithFormat:@"%d%% · %@", percent, detail]
+            : [NSString stringWithFormat:@"%d%%", percent];
 
         if (!progress.finished) return;
         [self.progressVC dismissModalViewControllerAnimated:NO];

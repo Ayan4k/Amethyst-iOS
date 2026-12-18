@@ -1,3 +1,4 @@
+#import "DownloadProgressViewController.h"
 #import "ModrinthModsViewController.h"
 #import "modpack/ModrinthAPI.h"
 #import "modpack/CurseForgeAPI.h"
@@ -244,7 +245,8 @@ static NSString *MRCategorySymbol(NSString *category) {
         self.title = [UILabel new];
         self.title.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
         self.summary = [UILabel new];
-        self.summary.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+        self.summary.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleFootnote]
+            scaledFontForFont:[UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightRegular]];
         self.summary.textColor = UIColor.secondaryLabelColor;
         for (UILabel *label in @[self.title, self.summary]) {
             label.numberOfLines = 0;
@@ -276,6 +278,7 @@ static NSString *MRCategorySymbol(NSString *category) {
 @property(nonatomic) NSDictionary *lastAttempt;
 @property(nonatomic) BOOL retryAfterChecking;
 @property(nonatomic) ModrinthDownloadCell *downloadCell;
+@property(nonatomic) DownloadSpeedTracker *downloadTracker;
 @end
 
 @implementation ModrinthVersionsViewController
@@ -312,6 +315,7 @@ static NSString *MRCategorySymbol(NSString *category) {
     self.installation.stateChanged = nil;
     NSString *directory = [[NSString stringWithFormat:@"%@/%@", root, gameDir].stringByStandardizingPath stringByAppendingPathComponent:ContentFolder(self.project[@"contentType"])];
     self.installation = [ModrinthModInstallation installationForDirectory:directory projectID:self.project[@"id"] provider:self.project[@"provider"] ?: @"modrinth"];
+    self.downloadTracker = [DownloadSpeedTracker new];
     self.lastAttempt = nil;
     self.retryAfterChecking = NO;
     self.versions = nil;
@@ -362,10 +366,10 @@ static NSString *MRCategorySymbol(NSString *category) {
     ModrinthModInstallation *installation = self.installation;
     NSString *version = installation.installingVersion[@"version_number"] ?: installation.installingVersion[@"name"] ?: @"";
     self.downloadCell.title.text = [NSString stringWithFormat:localize(installation.verifying ? @"mods.install.verifying" : @"mods.install.downloading", nil), version];
-    self.downloadCell.downloadProgress.progress = installation.progress.fractionCompleted;
-    NSString *received = [NSByteCountFormatter stringFromByteCount:installation.progress.completedUnitCount countStyle:NSByteCountFormatterCountStyleFile];
-    NSString *total = [NSByteCountFormatter stringFromByteCount:installation.progress.totalUnitCount countStyle:NSByteCountFormatterCountStyleFile];
-    self.downloadCell.summary.text = [NSString stringWithFormat:localize(@"mods.install.progress", nil), (int)(installation.progress.fractionCompleted * 100), received, total];
+    [self.downloadCell.downloadProgress setProgress:(float)installation.progress.fractionCompleted animated:YES];
+    // Percent, bytes, smoothed speed and ETA in one stable line.
+    NSString *detail = [self.downloadTracker detailForCompleted:installation.progress.completedUnitCount total:installation.progress.totalUnitCount];
+    self.downloadCell.summary.text = detail.length ? detail : @"0%";
     self.downloadCell.downloadProgress.accessibilityLabel = self.downloadCell.title.text;
     self.downloadCell.downloadProgress.accessibilityValue = self.downloadCell.summary.text;
 }
@@ -383,6 +387,7 @@ static NSString *MRCategorySymbol(NSString *category) {
 - (void)installVersion:(NSDictionary *)version {
     if ([version[@"downloadUnavailable"] boolValue] || self.installation.busy || self.installation.checking || [self isCurrentVersion:version]) return;
     self.lastAttempt = version;
+    [self.downloadTracker reset];
     [self.installation installVersion:version resolvingDependenciesWithFilters:self.filters];
 }
 - (BOOL)canInstallAnyway {
@@ -390,6 +395,7 @@ static NSString *MRCategorySymbol(NSString *category) {
 }
 - (void)installAnyway {
     if (![self canInstallAnyway]) return;
+    [self.downloadTracker reset];
     [self.installation installVersionWithoutResolvingDependencies:self.lastAttempt filters:self.filters];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
@@ -515,6 +521,10 @@ static NSString *MRCategorySymbol(NSString *category) {
 @property(nonatomic) ModrinthModInstallation *installedOperation;
 @property(nonatomic) NSDictionary *installedAttemptVersion, *installedAttemptEntry;
 @property(nonatomic) BOOL installedAttemptEnable;
+@property(nonatomic) NSSet<NSString *> *cachedFavoriteKeys;
+@property(nonatomic) DownloadSpeedTracker *installedDownloadTracker;
+@property(nonatomic) NSTimeInterval lastInstalledReload;
+@property(nonatomic) NSString *lastInstalledBusyState;
 
 @end
 
@@ -864,12 +874,72 @@ static NSString *MRCategorySymbol(NSString *category) {
     }
 }
 - (NSString *)installedDirectory { return self.contentDirectory; }
+// Favorites are stored in NSUserDefaults (not the profile prefs, whose
+// setter only accepts pre-registered keys). An entry is keyed by both
+// its project identity and its file name, scoped to profile + content
+// type, so it stays starred across updates (file name changes) and
+// enable/disable (the .disabled suffix comes and goes).
+- (NSArray<NSString *> *)favoriteKeysForEntry:(NSDictionary *)entry {
+    NSString *base = [NSString stringWithFormat:@"%@|%@|", self.profileName ?: @"", self.contentType];
+    NSMutableArray<NSString *> *keys = [NSMutableArray new];
+    NSString *projectID = entry[@"project"][@"id"];
+    if ([projectID isKindOfClass:NSString.class] && projectID.length) {
+        [keys addObject:[base stringByAppendingFormat:@"%@:%@", entry[@"provider"] ?: @"modrinth", projectID]];
+    }
+    NSString *filename = entry[@"filename"] ?: @"";
+    if ([filename.lowercaseString hasSuffix:@".disabled"]) {
+        filename = [filename substringToIndex:filename.length - @".disabled".length];
+    }
+    if (filename.length) [keys addObject:[base stringByAppendingString:filename]];
+    return keys;
+}
+- (NSSet<NSString *> *)favoriteKeys {
+    if (!self.cachedFavoriteKeys) {
+        NSArray *stored = [NSUserDefaults.standardUserDefaults arrayForKey:@"amethyst.favoriteInstalledContent"];
+        self.cachedFavoriteKeys = stored ? [NSSet setWithArray:stored] : [NSSet set];
+    }
+    return self.cachedFavoriteKeys;
+}
+- (BOOL)isFavoriteEntry:(NSDictionary *)entry {
+    NSSet<NSString *> *favorites = self.favoriteKeys;
+    for (NSString *key in [self favoriteKeysForEntry:entry]) {
+        if ([favorites containsObject:key]) return YES;
+    }
+    return NO;
+}
+- (void)toggleFavoriteEntry:(NSDictionary *)entry {
+    NSMutableSet<NSString *> *favorites = [self.favoriteKeys mutableCopy];
+    NSArray<NSString *> *keys = [self favoriteKeysForEntry:entry];
+    if ([self isFavoriteEntry:entry]) {
+        [favorites minusSet:[NSSet setWithArray:keys]];
+    } else {
+        [favorites addObjectsFromArray:keys];
+    }
+    self.cachedFavoriteKeys = [favorites copy];
+    [NSUserDefaults.standardUserDefaults setObject:favorites.allObjects forKey:@"amethyst.favoriteInstalledContent"];
+    if (self.isInstalledMode) {
+        // Animate the row to/from the pinned group instead of a
+        // full reload, so the list does not jump under the finger.
+        [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:1]
+                      withRowAnimation:UITableViewRowAnimationAutomatic];
+    }
+}
 - (NSArray *)visibleInstalledEntries {
-    NSString *query = self.searchBar.text ?: @"";
-    if (!query.length) return self.installedEntries ?: @[];
-    return [self.installedEntries filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *entry, NSDictionary *bindings) {
-        return [entry[@"filename"] localizedCaseInsensitiveContainsString:query] || [entry[@"project"][@"title"] localizedCaseInsensitiveContainsString:query];
-    }]];
+    NSString *query = [self.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+    NSArray *entries = self.installedEntries ?: @[];
+    if (query.length) {
+        entries = [entries filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *entry, NSDictionary *bindings) {
+            return [entry[@"filename"] localizedCaseInsensitiveContainsString:query] || [entry[@"project"][@"title"] localizedCaseInsensitiveContainsString:query];
+        }]];
+    }
+    if (!self.favoriteKeys.count) return entries;
+    // Favorites pinned on top, original order kept inside each group;
+    // applies the same while a search filter is active.
+    NSMutableArray *pinned = [NSMutableArray new], *rest = [NSMutableArray new];
+    for (NSDictionary *entry in entries) {
+        [([self isFavoriteEntry:entry] ? pinned : rest) addObject:entry];
+    }
+    return [pinned arrayByAddingObjectsFromArray:rest];
 }
 - (void)refreshInstalled:(BOOL)updates {
     NSUInteger generation = ++self.installedGeneration;
@@ -899,7 +969,14 @@ static NSString *MRCategorySymbol(NSString *category) {
         if (self.installedOperation.busy) {
             cell.textLabel.text = localize(self.installedOperation.checking ? @"mods.installed.resolving" : [self.contentType isEqual:@"mod"] ? @"mods.installed.downloading" : @"content.installed.downloading", nil);
             cell.detailTextLabel.text = self.installedOperation.installingVersion[@"version_number"];
-            if (self.installedOperation.progress.totalUnitCount > 0) cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %d%%", cell.detailTextLabel.text ?: @"", (int)(100 * self.installedOperation.progress.fractionCompleted)];
+            if (self.installedOperation.progress.totalUnitCount > 0) {
+                NSString *detail = [self.installedDownloadTracker detailForCompleted:self.installedOperation.progress.completedUnitCount total:self.installedOperation.progress.totalUnitCount];
+                if (detail.length) {
+                    cell.detailTextLabel.text = cell.detailTextLabel.text.length
+                        ? [NSString stringWithFormat:@"%@ · %@", cell.detailTextLabel.text, detail]
+                        : detail;
+                }
+            }
             UIButton *cancel = [UIButton buttonWithType:UIButtonTypeSystem]; [cancel setTitle:localize(@"mods.install.cancel", nil) forState:UIControlStateNormal]; [cancel sizeToFit]; cancel.enabled = !self.installedOperation.verifying;
             [cancel addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) { [self.installedOperation cancel]; }] forControlEvents:UIControlEventTouchUpInside]; cell.accessoryView = cancel;
         } else {
@@ -925,12 +1002,43 @@ static NSString *MRCategorySymbol(NSString *category) {
     if (!mod) mod = [[ModrinthModCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"installed-mod"];
     [mod configureWithProject:@{@"title":cell.textLabel.text, @"author":summary, @"description":[NSString stringWithFormat:@"%@\n%@", update, entry[@"filename"]], @"imageUrl":entry[@"project"][@"imageUrl"] ?: @""}];
     mod.accessibilityIdentifier = [@"installed-" stringByAppendingString:entry[@"filename"]];
+    BOOL favorite = [self isFavoriteEntry:entry];
+    if (favorite) mod.accessibilityLabel = [mod.accessibilityLabel stringByAppendingFormat:@". %@", localize(@"content.favorite", nil)];
+    UIButton *star = [UIButton buttonWithType:UIButtonTypeSystem];
+    star.frame = CGRectMake(0, 0, 44, 44);
+    [star setImage:[UIImage systemImageNamed:favorite ? @"star.fill" : @"star"] forState:UIControlStateNormal];
+    star.tintColor = favorite ? UIColor.systemYellowColor : UIColor.secondaryLabelColor;
+    star.accessibilityLabel = localize(favorite ? @"content.unfavorite" : @"content.favorite", nil);
+    star.accessibilityIdentifier = [@"favorite-" stringByAppendingString:entry[@"filename"]];
+    __weak typeof(self) weakSelf = self;
+    [star addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+        [weakSelf toggleFavoriteEntry:entry];
+    }] forControlEvents:UIControlEventTouchUpInside];
+    mod.accessoryView = star;
+    mod.accessoryType = UITableViewCellAccessoryNone;
     return mod;
+}
+// Progress ticks arrive per network chunk; reloading the whole table
+// for each one flickers and jumps. Cap progress-only reloads at
+// ~4/sec (state changes always reload immediately).
+- (void)reloadInstalledProgress {
+    NSString *state = [NSString stringWithFormat:@"%d/%d/%d",
+        self.installedOperation.busy, self.installedOperation.checking, self.installedOperation.verifying];
+    NSTimeInterval now = NSDate.timeIntervalSinceReferenceDate;
+    if ([state isEqualToString:self.lastInstalledBusyState]
+        && self.installedOperation.busy && !self.installedOperation.checking
+        && now - self.lastInstalledReload < 0.25) {
+        return;
+    }
+    self.lastInstalledBusyState = state;
+    self.lastInstalledReload = now;
+    [self.tableView reloadData];
 }
 - (void)runInstalledVersion:(NSDictionary *)version entry:(NSDictionary *)entry enable:(BOOL)enable {
     if ([ModrinthModInstallation isInstalling] || self.installedLoading) return;
     NSString *directory = self.installedDirectory; NSArray *context = self.profileSignature;
     self.installedOperation = [ModrinthModInstallation installationForDirectory:directory projectID:entry[@"version"][@"project_id"] ?: @"" provider:entry[@"provider"] ?: @"modrinth"];
+    self.installedDownloadTracker = [DownloadSpeedTracker new];
     __weak typeof(self) weakSelf = self;
     __block BOOL wasBusy = NO;
     self.installedOperation.stateChanged = ^{
@@ -940,7 +1048,7 @@ static NSString *MRCategorySymbol(NSString *category) {
             wasBusy = NO;
             if (self.installedOperation.error) [self showInstalledError:self.installedOperation.error];
             [self refreshInstalled:YES];
-        } else if (self.isInstalledMode) [self.tableView reloadData];
+        } else if (self.isInstalledMode) [self reloadInstalledProgress];
     };
     self.installedAttemptVersion = version; self.installedAttemptEntry = entry; self.installedAttemptEnable = enable;
     if (!version) [self.installedOperation resolveDependenciesWithFilters:self.profileDefaults];
@@ -956,6 +1064,7 @@ static NSString *MRCategorySymbol(NSString *category) {
             // Rebuild the operation like a fresh attempt, then skip resolution.
             NSString *directory = self.installedDirectory; NSArray *context = self.profileSignature;
             self.installedOperation = [ModrinthModInstallation installationForDirectory:directory projectID:entry[@"version"][@"project_id"] ?: @"" provider:entry[@"provider"] ?: @"modrinth"];
+            self.installedDownloadTracker = [DownloadSpeedTracker new];
             __weak typeof(self) weakSelf = self;
             __block BOOL wasBusy = NO;
             self.installedOperation.stateChanged = ^{
@@ -965,7 +1074,7 @@ static NSString *MRCategorySymbol(NSString *category) {
                     wasBusy = NO;
                     if (self.installedOperation.error) [self showInstalledError:self.installedOperation.error];
                     [self refreshInstalled:YES];
-                } else if (self.isInstalledMode) [self.tableView reloadData];
+                } else if (self.isInstalledMode) [self reloadInstalledProgress];
             };
             if (enable) [self.installedOperation enableVersionWithoutResolvingDependencies:version filters:self.profileDefaults];
             else [self.installedOperation installVersionWithoutResolvingDependencies:version filters:self.profileDefaults];
@@ -997,6 +1106,10 @@ static NSString *MRCategorySymbol(NSString *category) {
     UIAlertController *menu = [UIAlertController alertControllerWithTitle:entry[@"project"][@"title"] ?: entry[@"filename"] message:entry[@"filename"] preferredStyle:UIAlertControllerStyleActionSheet];
     [menu addAction:[UIAlertAction actionWithTitle:localize([entry[@"enabled"] boolValue] ? @"mods.installed.disable" : [self.contentType isEqual:@"mod"] && entry[@"version"] && getPrefBool(@"general.auto_resolve_dependencies") ? @"mods.installed.enable" : @"mods.installed.enable_file", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         if ([self.contentType isEqual:@"mod"] && ![entry[@"enabled"] boolValue] && entry[@"version"]) [self runInstalledVersion:entry[@"version"] entry:entry enable:YES]; else [self changeInstalledEntry:entry remove:NO];
+    }]];
+    BOOL favoriteEntry = [self isFavoriteEntry:entry];
+    [menu addAction:[UIAlertAction actionWithTitle:localize(favoriteEntry ? @"content.unfavorite" : @"content.favorite", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self toggleFavoriteEntry:entry];
     }]];
     if (entry[@"update"]) [menu addAction:[UIAlertAction actionWithTitle:localize(@"mods.install.update", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { [self runInstalledVersion:entry[@"update"] entry:entry enable:NO]; }]];
     if (entry[@"project"]) [menu addAction:[UIAlertAction actionWithTitle:localize(@"mods.installed.versions", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {

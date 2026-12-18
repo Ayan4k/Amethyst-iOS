@@ -1,4 +1,5 @@
 #import "AFNetworking.h"
+#import "DownloadProgressViewController.h"
 #import "ForgeInstallViewController.h"
 #import "LauncherNavigationController.h"
 #import "WFWorkflowProgressView.h"
@@ -24,7 +25,7 @@
         [self.contentView addSubview:self.versionLabel];
         
         self.subtitleLabel = [[UILabel alloc] init];
-        self.subtitleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
+        self.subtitleLabel.font = [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightRegular];
         self.subtitleLabel.textColor = [UIColor secondaryLabelColor];
         self.subtitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
         self.subtitleLabel.numberOfLines = 1;
@@ -131,6 +132,8 @@
 @property(nonatomic, strong) NSString *searchText;
 @property(atomic) AFURLSessionManager *afManager;
 @property(nonatomic) WFWorkflowProgressView *progressView;
+@property(nonatomic) DownloadSpeedTracker *downloadTracker;
+@property(nonatomic, strong) NSString *downloadDetailText;
 @property(nonatomic, strong) NSString *currentVendor;
 
 @property(nonatomic) NSDictionary *endpoints;
@@ -257,11 +260,17 @@
 }
 
 - (void)resetCellAppearance:(NSIndexPath *)indexPath {
+    self.downloadDetailText = nil;
     UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:indexPath];
     if (!cell) return;
-    
+
     cell.accessoryView = nil;
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    // Restore the version-type subtitle the download detail replaced.
+    if (indexPath) {
+        [self.tableView reloadRowsAtIndexPaths:@[indexPath]
+                              withRowAnimation:UITableViewRowAnimationNone];
+    }
 }
 
 - (void)actionClose {
@@ -781,7 +790,13 @@
     
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
 
-    if (self.isInstalling && [indexPath isEqual:self.currentDownloadIndexPath]) {
+    if (!self.isInstalling && self.downloadDetailText.length && [indexPath isEqual:self.currentDownloadIndexPath]) {
+        // Installer jar is downloading: percent/bytes/speed/ETA.
+        cell.subtitleLabel.text = self.downloadDetailText;
+        cell.subtitleLabel.textColor = [UIColor secondaryLabelColor];
+        cell.accessoryView = self.progressView;
+        cell.accessoryType = UITableViewCellAccessoryNone;
+    } else if (self.isInstalling && [indexPath isEqual:self.currentDownloadIndexPath]) {
         cell.subtitleLabel.text = @"Installing in the background…";
         cell.subtitleLabel.textColor = [UIColor secondaryLabelColor];
         UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc]
@@ -847,9 +862,18 @@
 
     self.afManager = [AFURLSessionManager new];
     NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:jarURL]];
+    self.downloadTracker = [DownloadSpeedTracker new];
+    self.downloadDetailText = nil;
     NSURLSessionDownloadTask *downloadTask = [self.afManager downloadTaskWithRequest:request progress:^(NSProgress * _Nonnull progress){
         dispatch_async(dispatch_get_main_queue(), ^{
             self.progressView.fractionCompleted = progress.fractionCompleted;
+            NSString *detail = [self.downloadTracker detailForCompleted:progress.completedUnitCount total:progress.totalUnitCount];
+            if (detail.length && ![detail isEqualToString:self.downloadDetailText]) {
+                self.downloadDetailText = detail;
+                ForgeVersionCell *downloadingCell = (ForgeVersionCell *)[self.tableView cellForRowAtIndexPath:self.currentDownloadIndexPath];
+                downloadingCell.subtitleLabel.text = detail;
+                downloadingCell.subtitleLabel.textColor = [UIColor secondaryLabelColor];
+            }
         });
     } destination:^NSURL *(NSURL *targetPath, NSURLResponse *response) {
         [NSFileManager.defaultManager removeItemAtPath:outPath error:nil];

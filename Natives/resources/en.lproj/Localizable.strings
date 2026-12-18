@@ -483,6 +483,8 @@
 "content.open_folder_failed" = "Could not open this folder in Files:\n%@";
 "content.search_placeholder" = "Search on %@";
 "content.installed.search" = "Search installed";
+"content.favorite" = "Favorite";
+"content.unfavorite" = "Remove from favorites";
 "content.installed.empty" = "Nothing installed here yet";
 "content.installed.downloading" = "Downloading…";
 "content.installed.remove" = "Remove";
