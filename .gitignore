@@ -16,7 +16,7 @@ project.xcworkspace/
 entitlements.codesign.xml
 __pycache__/
 # Alternate app icons are recoloured from AppIcon-Light at build time
-# (scripts/generate-alt-icons.py, run by `make assets`); do not commit them.
+# (scripts/generate-alt-icons.py, run by `make assets`); do not commit the generated icons.
 /Natives/Assets.xcassets/AppIcon-Amethyst.appiconset/*.png
 /Natives/Assets.xcassets/AppIcon-Midnight.appiconset/*.png
 /Natives/Assets.xcassets/AppIcon-Christmas.appiconset/*.png
