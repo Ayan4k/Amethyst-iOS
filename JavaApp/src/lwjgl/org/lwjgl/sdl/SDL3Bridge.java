@@ -155,7 +155,10 @@ final class SDL3Bridge {
             long flags = SDLVideo.SDL_GetWindowFlags(sdlWindow);
             if ((flags & SDLVideo.SDL_WINDOW_VULKAN) != 0) {
                 long resolver = SDLVulkan.SDL_Vulkan_GetVkGetInstanceProcAddr();
-                boolean highDensity = (flags & SDLVideo.SDL_WINDOW_HIGH_PIXEL_DENSITY) != 0;
+                // the host surface always renders at full pixel density;
+                // Minecraft creates its Vulkan window without the flag,
+                // which left the swapchain at window points (956x440)
+                boolean highDensity = true;
                 if (nativeBindVulkanWindow(sdlWindow, uiWindow, highDensity, resolver)) {
                     hostVulkanWindow = sdlWindow;
                 } else {

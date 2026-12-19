@@ -35,6 +35,7 @@ final class SDL3GLContext {
     private static final int EGL_CONTEXT_FLAGS = 0x30FC;
 
     private static final long SDL_WINDOW_OPENGL = 0x2L;
+    private static final long SDL_WINDOW_VULKAN = 0x10000000L;
     private static final long SDL_WINDOW_METAL = 0x20000000L;
     private static final long SDL_WINDOW_HIGH_PIXEL_DENSITY = 0x2000L;
     private static final int SIZE_CHECK_EVERY = 15;
@@ -162,6 +163,11 @@ final class SDL3GLContext {
     // OPENGL windows become METAL ones, the metal layer is what MobileGL draws into.
     // Zink needs the opposite: a plain window, because SDL's own GL and metal views would cover the layer zink draws into.
     static long windowFlags(long flags) {
+        // a Vulkan window without high pixel density gets a swapchain in
+        // window points (956x440 on a 2868x1320 screen), not pixels
+        if ((flags & SDL_WINDOW_VULKAN) != 0L) {
+            return flags | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+        }
         if ((flags & SDL_WINDOW_OPENGL) == 0L) {
             return flags;
         }
@@ -181,11 +187,20 @@ final class SDL3GLContext {
     }
 
     static void windowProps(int props) {
-        if (props == 0 || !active()) {
+        if (props == 0) {
             return;
         }
         try {
             long flags = SDLProperties.SDL_GetNumberProperty(props, SDLVideo.SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, 0L);
+            boolean vulkan = SDLProperties.SDL_GetBooleanProperty(props, SDLVideo.SDL_PROP_WINDOW_CREATE_VULKAN_BOOLEAN, false)
+                || (flags & SDL_WINDOW_VULKAN) != 0L;
+            if (vulkan) {
+                SDLProperties.SDL_SetBooleanProperty(props, SDLVideo.SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
+                return;
+            }
+            if (!active()) {
+                return;
+            }
             boolean gl = SDLProperties.SDL_GetBooleanProperty(props, SDLVideo.SDL_PROP_WINDOW_CREATE_OPENGL_BOOLEAN, false)
                 || (flags & SDL_WINDOW_OPENGL) != 0L;
             if (!gl) {
