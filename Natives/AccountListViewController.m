@@ -277,7 +277,9 @@
     {
         if (callbackURL == nil) {
             if (error.code != ASWebAuthenticationSessionErrorCodeCanceledLogin) {
-                showDialog(localize(@"Error", nil), error.localizedDescription);
+                NSLog(@"[MSA] web sign-in failed: %@", [BaseAuthenticator redactedAuthErrorDescription:error]);
+                NSDictionary *info = [BaseAuthenticator safeAuthErrorInfoForStatus:error];
+                showDialog(info[@"title"], info[@"message"]);
             }
             return;
         }
@@ -304,7 +306,8 @@
                 // Ignore access denial responses
                 return;
             }
-            showDialog(localize(@"Error", nil), queryItems[@"error_description"]);
+            NSDictionary *info = [BaseAuthenticator safeAuthErrorInfoForStatus:nil];
+            showDialog(info[@"title"], info[@"message"]);
         }
     }];
 
@@ -338,11 +341,9 @@
             self.modalInPresentation = NO;
             self.tableView.userInteractionEnabled = YES;
             [self removeActivityIndicatorFrom:cell];
-            cell.detailTextLabel.text = [status localizedDescription];
-            NSData *errorData = ((NSError *)status).userInfo[AFNetworkingOperationFailingURLResponseDataErrorKey];
-            NSString *errorStr = [[NSString alloc] initWithData:errorData encoding:NSUTF8StringEncoding];
-            NSLog(@"[MSA] Error: %@", errorStr);
-            showDialog(localize(@"Error", nil), errorStr);
+            NSDictionary *info = [BaseAuthenticator safeAuthErrorInfoForStatus:status];
+            cell.detailTextLabel.text = info[@"title"];
+            showDialog(info[@"title"], info[@"message"]);
         }
     } else if (success) {
         self.whenItemSelected();

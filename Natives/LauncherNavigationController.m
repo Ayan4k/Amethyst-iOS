@@ -346,13 +346,16 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         // Perform token refreshment on startup
         [self setInteractionEnabled:NO forDownloading:NO];
         id callback = ^(id status, BOOL success) {
-            status = [status description];
-            self.progressText.text = status;
             if (status == nil) {
+                self.progressText.text = nil;
                 [self setInteractionEnabled:YES forDownloading:NO];
             } else if (!success) {
-                showDialog(localize(@"Error", nil), status);
+                NSDictionary *info = [BaseAuthenticator safeAuthErrorInfoForStatus:status];
+                self.progressText.text = info[@"title"];
+                showDialog(info[@"title"], info[@"message"]);
                 [self setInteractionEnabled:YES forDownloading:NO];
+            } else if ([status isKindOfClass:NSString.class]) {
+                self.progressText.text = status;
             }
         };
         [BaseAuthenticator.current refreshTokenWithCallback:callback];

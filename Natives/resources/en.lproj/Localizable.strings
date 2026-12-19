@@ -118,6 +118,10 @@
 "login.warn.title.localmode" = "Offline mode is now Local mode.";
 "login.warn.message.localmode" = "You can continue to play installed versions, but you can no longer download Minecraft without a paid account. No support will be provided for issues with local accounts, or other means of acquiring Minecraft.";
 
+"login.msa.error.offline.title" = "No internet connection";
+"login.msa.error.offline.message" = "Amethyst couldn't reach Microsoft to refresh your sign-in. Check your connection, turn off any VPN if needed, and try again.";
+"login.msa.error.refresh.title" = "Couldn't refresh sign-in";
+"login.msa.error.refresh.message" = "Something went wrong while refreshing your Microsoft sign-in. Please try again. If it keeps happening, sign out and sign in again.";
 "login.msa.error.xsts.noxboxacc" = "An Xbox profile is not registered for this Microsoft account. Please make sure that you have made an Xbox profile.\nError code: 2148916233";
 "login.msa.error.xsts.noxbox" = "Xbox Live is currently unavailable in your country.\nError code: 2148916235";
 "login.msa.error.xsts.krverify" = "Your account needs to be verified by your parents before you can continue.\nError code: 2148916236 or 2148916237.";

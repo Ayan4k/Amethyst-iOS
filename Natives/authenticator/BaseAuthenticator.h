@@ -9,6 +9,13 @@ typedef void(^Callback)(id status, BOOL success);
 @property NSMutableDictionary *authData;
 
 + (id)loadSavedName:(NSString *)name;
+// Safe, user-facing auth error (title/message) for an NSError or a status
+// object passed to an auth callback. Never includes the raw error, which can
+// embed a failing URL containing a refresh/access token.
++ (NSDictionary *)safeAuthErrorInfoForStatus:(id)status;
+// Redacted one-line description for internal logging: domain, code and the
+// failing URL with token/code/password query values removed.
++ (NSString *)redactedAuthErrorDescription:(NSError *)error;
 + (NSDictionary *)tokenDataOfProfile:(NSString *)profile;
 
 - (id)initWithInput:(NSString *)string;

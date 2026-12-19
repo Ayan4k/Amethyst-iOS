@@ -29,7 +29,8 @@ typedef void(^XSTSCallback)(NSString *xsts, NSString *uhs);
             self.authData[@"accessToken"] = @"offline";
             callback(nil, YES);
         } else {
-            callback(error, NO);
+            NSLog(@"[MSA] acquireAccessToken failed: %@", [BaseAuthenticator redactedAuthErrorDescription:error]);
+            callback([BaseAuthenticator safeAuthErrorInfoForStatus:error], NO);
         }
     }];
 }
@@ -77,7 +78,8 @@ typedef void(^XSTSCallback)(NSString *xsts, NSString *uhs);
             [self acquireXboxProfile:uhs xstsToken:xsts callback:innerCallback];
         } callback:callback];
     } failure:^(NSURLSessionDataTask *task, NSError *error) {
-        callback(error, NO);
+        NSLog(@"[MSA] auth step failed: %@", [BaseAuthenticator redactedAuthErrorDescription:error]);
+        callback([BaseAuthenticator safeAuthErrorInfoForStatus:error], NO);
     }];
 }
 
@@ -104,7 +106,8 @@ typedef void(^XSTSCallback)(NSString *xsts, NSString *uhs);
         NSString *errorString;
         NSData *errorData = error.userInfo[AFNetworkingOperationFailingURLResponseDataErrorKey];
         if (errorData == nil) {
-            callback(error, NO);
+            NSLog(@"[MSA] auth step failed: %@", [BaseAuthenticator redactedAuthErrorDescription:error]);
+            callback([BaseAuthenticator safeAuthErrorInfoForStatus:error], NO);
             return;
         }
         NSDictionary *errorDict = [NSJSONSerialization JSONObjectWithData:errorData options:kNilOptions error:nil];
@@ -123,8 +126,9 @@ typedef void(^XSTSCallback)(NSString *xsts, NSString *uhs);
                 errorString = @"login.msa.error.xsts.underage";
                 break;
             default:
-                errorString = [NSString stringWithFormat:@"%@\n\nUnknown XErr code, response:\n%@", error.localizedDescription, errorDict];
-                break;
+                NSLog(@"[MSA] Unknown XErr code: %@", errorDict[@"XErr"]);
+                callback([BaseAuthenticator safeAuthErrorInfoForStatus:error], NO);
+                return;
         }
         callback(localize(errorString, nil), NO);
     }];
@@ -145,7 +149,8 @@ typedef void(^XSTSCallback)(NSString *xsts, NSString *uhs);
         self.authData[@"xboxGamertag"] = response[@"profileUsers"][0][@"settings"][1][@"value"];
         callback(nil, YES);
     } failure:^(NSURLSessionDataTask *task, NSError *error) {
-        callback(error, NO);
+        NSLog(@"[MSA] auth step failed: %@", [BaseAuthenticator redactedAuthErrorDescription:error]);
+        callback([BaseAuthenticator safeAuthErrorInfoForStatus:error], NO);
     }];
 }
 
@@ -162,7 +167,8 @@ typedef void(^XSTSCallback)(NSString *xsts, NSString *uhs);
         self.authData[@"accessToken"] = response[@"access_token"];
         [self checkMCProfile:response[@"access_token"] callback:callback];
     } failure:^(NSURLSessionDataTask *task, NSError *error) {
-        callback(error, NO);
+        NSLog(@"[MSA] auth step failed: %@", [BaseAuthenticator redactedAuthErrorDescription:error]);
+        callback([BaseAuthenticator safeAuthErrorInfoForStatus:error], NO);
     }];
 }
 
@@ -191,7 +197,7 @@ typedef void(^XSTSCallback)(NSString *xsts, NSString *uhs);
         callback(nil, [self saveChanges]);
     } failure:^(NSURLSessionDataTask *task, NSError *error) {
         NSData *errorData = error.userInfo[AFNetworkingOperationFailingURLResponseDataErrorKey];
-        NSDictionary *errorDict = [NSJSONSerialization JSONObjectWithData: errorData options:kNilOptions error:nil];
+        NSDictionary *errorDict = errorData ? [NSJSONSerialization JSONObjectWithData:errorData options:kNilOptions error:nil] : nil;
         if ([errorDict[@"error"] isEqualToString:@"NOT_FOUND"]) {
             // If there is no profile, use the Xbox gamertag as username with Demo mode
             self.authData[@"profileId"] = @"00000000-0000-0000-0000-000000000000";
@@ -206,7 +212,8 @@ typedef void(^XSTSCallback)(NSString *xsts, NSString *uhs);
             return;
         }
 
-        callback(error, NO);
+        NSLog(@"[MSA] auth step failed: %@", [BaseAuthenticator redactedAuthErrorDescription:error]);
+        callback([BaseAuthenticator safeAuthErrorInfoForStatus:error], NO);
     }];
 }
 
@@ -265,7 +272,7 @@ typedef void(^XSTSCallback)(NSString *xsts, NSString *uhs);
         NSSet *classes = [NSSet setWithObjects:NSDictionary.class, NSString.class, nil];
         NSDictionary *result = [NSKeyedUnarchiver unarchivedObjectOfClasses:classes fromData:(__bridge NSData *)resultData error:&error];
         if (error) {
-            NSDebugLog(@"[MicrosoftAuthenticator] Failed to unarchive token data: %@", error);
+            NSDebugLog(@"[MicrosoftAuthenticator] Failed to unarchive token data: %@", [BaseAuthenticator redactedAuthErrorDescription:error]);
         }
         return result;
     } else {
