@@ -99,7 +99,13 @@
             @"prelaunch_check": @YES,
             @"hidden_sidebar": @(realUIIdiom == UIUserInterfaceIdiomPhone),
             @"appicon": @"AppIcon-Light",
-            @"custom_background": @NO,
+            // New users start on the Amethyst Geode built-in wallpaper
+            // (Mohamed, 2026-12-19); the image is generated on first
+            // launch. Existing preference files keep their own choice:
+            // setDefaultsForPref: pre-fills the old no-background
+            // values when these keys are missing from a saved file, so
+            // nobody who removed their background gets it back.
+            @"custom_background": @YES,
             @"background_blur": @YES,
             @"custom_color": @"",
             @"christmas_theme": @YES,
@@ -113,7 +119,7 @@
             @"haptics": @YES,
             @"news_card": @YES,
             @"news_dismissed_tag": @"",
-            @"wallpaper_id": @"",
+            @"wallpaper_id": @"amethyst_geode",
             @"whats_new_seen_version": @"",
             @"storage_warning": @YES,
             @"storage_warning_dismissed": @"",
@@ -215,6 +221,25 @@
     if (!pref) {
         NSLog(@"[PLPreferences] Initializing default values for %@ preferences", global ? @"global" : @"isolated");
         return defaults;
+    }
+
+    if (global) {
+        // Amethyst Geode is the default wallpaper for new users only.
+        // A saved preference file that predates these keys belongs to
+        // an existing user who never picked a background, so keep the
+        // old no-background values instead of filling in the new
+        // defaults below.
+        NSMutableDictionary *general = [pref[@"general"] mutableCopy];
+        if (!general) {
+            general = [NSMutableDictionary new];
+        }
+        if (!general[@"custom_background"]) {
+            general[@"custom_background"] = @NO;
+        }
+        if (!general[@"wallpaper_id"]) {
+            general[@"wallpaper_id"] = @"";
+        }
+        pref[@"general"] = general;
     }
 
     for (NSString *section in defaults.allKeys) {

@@ -450,8 +450,42 @@ NSString *getCustomBackgroundPath(void) {
 
 BOOL hasCustomBackground(void) {
     NSString *path = getCustomBackgroundPath();
-    return getPrefBool(@"general.custom_background") && path &&
-        [NSFileManager.defaultManager fileExistsAtPath:path];
+    if (!getPrefBool(@"general.custom_background") || !path) {
+        return NO;
+    }
+    if ([NSFileManager.defaultManager fileExistsAtPath:path]) {
+        return YES;
+    }
+    // A built-in wallpaper is selected but its image file does not
+    // exist yet: this is a new user starting on the default Amethyst
+    // Geode wallpaper, whose preference defaults are set before any
+    // image has been generated. Draw and save it once, through the
+    // same file a picked wallpaper uses. Removing the background
+    // clears both preferences, so this never brings a removed
+    // wallpaper back; a photo background has no wallpaper ID and is
+    // left alone if its file goes missing.
+    NSString *wallpaperID = getBundledWallpaperID();
+    if (wallpaperID.length == 0) {
+        return NO;
+    }
+    static NSString *attemptedWallpaperID;
+    if ([attemptedWallpaperID isEqualToString:wallpaperID]) {
+        return NO;
+    }
+    attemptedWallpaperID = wallpaperID.copy;
+    UIImage *image = bundledWallpaperImage(wallpaperID, CGSizeMake(1080, 1920));
+    NSData *jpeg = image ? UIImageJPEGRepresentation(image, 0.85) : nil;
+    if (!jpeg) {
+        return NO;
+    }
+    [NSFileManager.defaultManager
+        createDirectoryAtPath:path.stringByDeletingLastPathComponent
+        withIntermediateDirectories:YES attributes:nil error:nil];
+    if (![jpeg writeToFile:path options:NSDataWritingAtomic error:nil]) {
+        return NO;
+    }
+    NSLog(@"[LauncherPreferences] Generated default wallpaper %@", wallpaperID);
+    return YES;
 }
 
 UIImage *getCustomBackgroundImage(void) {
