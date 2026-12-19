@@ -99,6 +99,10 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
     }
 
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
+    // Profile rows carry a title plus up to two detail lines; give
+    // them room so the text stays inside the row instead of spilling
+    // over the rows below (explicit heights in heightForRow below).
+    self.tableView.estimatedRowHeight = 84;
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
     // Long-press a profile to drag it into a new position.
     self.tableView.dragInteractionEnabled = YES;
@@ -528,6 +532,8 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
     if (cell == nil) {
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:cellID];
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        cell.textLabel.numberOfLines = 1;
+        cell.textLabel.lineBreakMode = NSLineBreakByTruncatingTail;
         cell.detailTextLabel.numberOfLines = 0;
         cell.detailTextLabel.lineBreakMode = NSLineBreakByWordWrapping;
         if (indexPath.section == kProfiles) {
@@ -556,6 +562,15 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
 
     cell.textLabel.enabled = cell.detailTextLabel.enabled = cell.userInteractionEnabled;
     return cell;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.section == kRecentlyPlayed) return 80;
+    if (indexPath.section == kInstances) return indexPath.row == 0 ? 60 : 92;
+    NSString *name = self.displayedProfileNames[indexPath.row];
+    NSDictionary *profile = PLProfiles.current.profiles[name];
+    NSString *detail = [self detailTextForProfile:profile includeSize:YES];
+    return [detail containsString:@"\n"] ? 88 : 68;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {

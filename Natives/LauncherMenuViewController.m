@@ -181,6 +181,7 @@ static NSString *AMEStatsFormattedDuration(NSTimeInterval seconds) {
 
 @end
 
+
 static char kNewsEyebrowKey;
 
 @implementation LauncherMenuCustomItem
@@ -306,86 +307,97 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
             [contentNavigationController performSelector:@selector(enterCustomControls)];
         }]];
     }
-    // Menu stays simple: only the main destinations above plus
-    // Custom controls and one More row. Everything that used to
-    // crowd the sidebar (Execute .jar, Discord, GitHub, What's New,
-    // Statistics, Share log, Quick launch, Worlds, Switch account,
-    // Crash history) is back behind More as one simple list, so
-    // nothing is lost and the sidebar itself stays short.
-    __weak LauncherMenuViewController *weakMoreSelf = self;
+    // Full old sidebar, expanded (Mohamed, 2026-12-19): every
+    // destination and action is its own row with its own coloured
+    // icon, like the old menu -- no More row and no action sheet.
     [self.options addObject:(id)[LauncherMenuCustomItem
-                                 title:localize(@"launcher.menu.more", nil)
-                                 imageName:@"ellipsis.circle"
+                                 title:localize(@"launcher.menu.execute_jar", nil)
+                                 imageName:@"terminal"
+                                 imageColor:[UIColor colorWithRed:0.35 green:0.34 blue:0.84 alpha:1]
+                                 action:^{
+        [contentNavigationController performSelector:@selector(enterModInstaller)];
+    }]];
+    [self.options addObject:(id)[LauncherMenuCustomItem
+                                 title:localize(@"launcher.menu.join_discord", nil)
+                                 imageName:@"bubble.left.and.bubble.right.fill"
+                                 imageColor:[UIColor colorWithRed:0.35 green:0.40 blue:0.95 alpha:1]
+                                 action:^{
+        openLink(self, [NSURL URLWithString:
+            @"https://discord.gg/angelauramc-discord-1359064958872195143"]);
+    }]];
+    [self.options addObject:(id)[LauncherMenuCustomItem
+                                 title:localize(@"launcher.menu.github", nil)
+                                 imageName:@"arrow.triangle.branch"
                                  imageColor:[UIColor colorWithRed:0.55 green:0.55 blue:0.60 alpha:1]
                                  action:^{
-        LauncherMenuViewController *menu = weakMoreSelf;
-        if (!menu) return;
-        UIViewController *top = [menu amethystTopViewController];
-        if (!top.view.window) return;
-        UIAlertController *sheet = [UIAlertController
-            alertControllerWithTitle:localize(@"launcher.menu.more", nil)
-            message:nil
-            preferredStyle:UIAlertControllerStyleActionSheet];
-        void (^addItem)(NSString *, void (^)(void)) =
-            ^(NSString *title, void (^handler)(void)) {
-            [sheet addAction:[UIAlertAction actionWithTitle:title
-                style:UIAlertActionStyleDefault
-                handler:^(UIAlertAction *action) { handler(); }]];
-        };
-        addItem(localize(@"launcher.menu.quick_launch", nil), ^{
-            if (![AMEWorldsHistory lastLaunchedProfileName]) {
-                showDialog(localize(@"launcher.menu.quick_launch", nil),
-                           localize(@"launcher.menu.quick_launch.empty", nil));
-                return;
-            }
-            [(LauncherNavigationController *)menu.splitViewController.viewControllers[1] quickLaunchLastProfile];
-        });
-        addItem(localize(@"worlds.title", nil), ^{
-            [AMEWorldsHistory presentWorldsFromViewController:menu];
-        });
-        addItem(localize(@"launcher.menu.statistics", nil), ^{
-            AMEStatisticsViewController *statistics =
-                [[AMEStatisticsViewController alloc] init];
-            UINavigationController *nav = [[UINavigationController alloc]
-                initWithRootViewController:statistics];
-            UIViewController *presenter = [menu amethystTopViewController];
-            if (presenter.view.window) {
-                [presenter presentViewController:nav animated:YES completion:nil];
-            }
-        });
-        addItem(localize(@"launcher.menu.execute_jar", nil), ^{
-            [menu.splitViewController.viewControllers[1] performSelector:@selector(enterModInstaller)];
-        });
-        addItem(localize(@"launcher.menu.share_log", nil), ^{
-            UIViewController *presenter = [menu amethystTopViewController];
-            [PLLogOutputView shareLatestlogFromPresenter:presenter
-                                              sourceView:presenter.view];
-        });
-        addItem(localize(@"crash_history.title", nil), ^{
-            [AMEWorldsHistory presentCrashHistoryFromViewController:menu];
-        });
-        addItem(localize(@"launcher.menu.switch_account", nil), ^{
-            [menu selectAccount:menu.accountButton];
-        });
-        addItem(localize(@"preference.title.whats_new", nil), ^{
-            presentWhatsNew([menu amethystTopViewController]);
-        });
-        addItem(localize(@"launcher.menu.join_discord", nil), ^{
-            openLink(menu, [NSURL URLWithString:
-                @"https://discord.gg/angelauramc-discord-1359064958872195143"]);
-        });
-        addItem(localize(@"launcher.menu.github", nil), ^{
-            openLink(menu, [NSURL URLWithString:
-                @"https://github.com/Ayan4k/Amethyst-iOS"]);
-        });
-        [sheet addAction:[UIAlertAction
-            actionWithTitle:localize(@"Cancel", nil)
-            style:UIAlertActionStyleCancel handler:nil]];
-        sheet.popoverPresentationController.sourceView = top.view;
-        sheet.popoverPresentationController.sourceRect =
-            CGRectMake(CGRectGetMidX(top.view.bounds),
-                       CGRectGetMidY(top.view.bounds), 1, 1);
-        [top presentViewController:sheet animated:YES completion:nil];
+        openLink(self, [NSURL URLWithString:
+            @"https://github.com/Ayan4k/Amethyst-iOS"]);
+    }]];
+    [self.options addObject:(id)[LauncherMenuCustomItem
+                                 title:localize(@"preference.title.whats_new", nil)
+                                 imageName:@"sparkles"
+                                 imageColor:[UIColor colorWithRed:0.95 green:0.55 blue:0.15 alpha:1]
+                                 action:^{
+        presentWhatsNew([self amethystTopViewController]);
+    }]];
+    [self.options addObject:(id)[LauncherMenuCustomItem
+                                 title:localize(@"launcher.menu.statistics", nil)
+                                 imageName:@"chart.bar.fill"
+                                 imageColor:[UIColor colorWithRed:0.20 green:0.78 blue:0.35 alpha:1]
+                                 action:^{
+        AMEStatisticsViewController *statistics =
+            [[AMEStatisticsViewController alloc] init];
+        UINavigationController *nav = [[UINavigationController alloc]
+            initWithRootViewController:statistics];
+        UIViewController *presenter = [self amethystTopViewController];
+        if (presenter.view.window) {
+            [presenter presentViewController:nav animated:YES completion:nil];
+        }
+    }]];
+    [self.options addObject:(id)[LauncherMenuCustomItem
+                                 title:localize(@"launcher.menu.share_log", nil)
+                                 imageName:@"square.and.arrow.up"
+                                 imageColor:[UIColor colorWithRed:0.20 green:0.68 blue:0.90 alpha:1]
+                                 action:^{
+        UIViewController *presenter = [self amethystTopViewController];
+        [PLLogOutputView shareLatestlogFromPresenter:presenter
+                                          sourceView:presenter.view];
+    }]];
+    // Quick Launch goes through the normal Play path with the last
+    // played profile; viewWillAppear keeps the title naming it.
+    self.quickLaunchItem = (id)[LauncherMenuCustomItem
+                                 title:localize(@"launcher.menu.quick_launch", nil)
+                                 imageName:@"bolt.fill"
+                                 imageColor:[UIColor colorWithRed:0.98 green:0.75 blue:0.14 alpha:1]
+                                 action:^{
+        if (![AMEWorldsHistory lastLaunchedProfileName]) {
+            showDialog(localize(@"launcher.menu.quick_launch", nil),
+                       localize(@"launcher.menu.quick_launch.empty", nil));
+            return;
+        }
+        [contentNavigationController quickLaunchLastProfile];
+    }];
+    [self.options addObject:self.quickLaunchItem];
+    [self.options addObject:(id)[LauncherMenuCustomItem
+                                 title:localize(@"worlds.title", nil)
+                                 imageName:@"globe"
+                                 imageColor:[UIColor colorWithRed:0.16 green:0.65 blue:0.45 alpha:1]
+                                 action:^{
+        [AMEWorldsHistory presentWorldsFromViewController:self];
+    }]];
+    [self.options addObject:(id)[LauncherMenuCustomItem
+                                 title:localize(@"launcher.menu.switch_account", nil)
+                                 imageName:@"person.2.fill"
+                                 imageColor:[UIColor colorWithRed:0.55 green:0.35 blue:0.90 alpha:1]
+                                 action:^{
+        [self selectAccount:self.accountButton];
+    }]];
+    [self.options addObject:(id)[LauncherMenuCustomItem
+                                 title:localize(@"crash_history.title", nil)
+                                 imageName:@"exclamationmark.triangle.fill"
+                                 imageColor:[UIColor colorWithRed:0.90 green:0.35 blue:0.25 alpha:1]
+                                 action:^{
+        [AMEWorldsHistory presentCrashHistoryFromViewController:self];
     }]];
 
     NSDateFormatter *dateFormatter = [[NSDateFormatter alloc] init];
@@ -972,7 +984,8 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
 - (void)installMenuStatusBar {
     UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 60)];
     self.menuFooterView = footer;
-    // News card removed from the menu footer (menu simplification).
+    // Latest-release news card above the status bar, as in the old menu.
+    [self installNewsCardInFooter:footer];
     UIVisualEffectView *bar = [[UIVisualEffectView alloc]
         initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
     bar.layer.cornerRadius = 14;
@@ -992,7 +1005,8 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
     self.vpnMenuStatus = AMEMenuStatusLoading;
     self.memoryMenuStatus = AMEMenuStatusLoading;
     [self updateMenuStatusSigns];
-self.tableView.tableFooterView = footer;
+    self.tableView.tableFooterView = footer;
+    [self refreshNewsCard];
 }
 
 // Latest-release news card above the status bar. Data comes from the

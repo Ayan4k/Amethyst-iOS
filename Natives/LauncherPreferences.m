@@ -508,104 +508,33 @@ static void restoreThemeBackgrounds(UIView *root) {
     }
 }
 
-// Every card is glassy with a border, like the Play capsule at the
-// bottom: a Liquid Glass (or blur, on older systems) rounded card with
-// a hairline light border, inset a few points vertically so each row
-// reads as its own card. Installed once per cell as its backgroundView
-// (and a stronger tint as selectedBackgroundView); re-applying only
-// refreshes the border colour for the current appearance, so reopening
-// the app or scrolling never stacks another layer on a card.
-static UIView *AMGlassCardBackground(BOOL selected) {
-    UIView *container = [[UIView alloc] init];
-    container.accessibilityIdentifier = @"amethyst-glass-card";
-    container.userInteractionEnabled = NO;
-    container.backgroundColor = UIColor.clearColor;
-    UIVisualEffect *effect = nil;
-    Class glassEffectClass = NSClassFromString(@"UIGlassEffect");
-    if (glassEffectClass) {
-        effect = [glassEffectClass effectWithStyle:0];
-        [(id)effect setValue:[getAccentColor()
-            colorWithAlphaComponent:selected ? 0.45 : 0.22]
-                      forKey:@"tintColor"];
-    } else {
-        effect = [UIBlurEffect effectWithStyle:
-            UIBlurEffectStyleSystemUltraThinMaterial];
-    }
-    UIVisualEffectView *glass = [[UIVisualEffectView alloc]
-        initWithEffect:effect];
-    glass.accessibilityIdentifier = @"amethyst-glass-card-inner";
-    glass.userInteractionEnabled = NO;
-    glass.layer.cornerRadius = 16;
-    glass.layer.cornerCurve = kCACornerCurveContinuous;
-    glass.layer.borderWidth = 1.5;
-    glass.clipsToBounds = YES;
-    glass.translatesAutoresizingMaskIntoConstraints = NO;
-    [container addSubview:glass];
-    [NSLayoutConstraint activateConstraints:@[
-        [glass.leadingAnchor constraintEqualToAnchor:container.leadingAnchor],
-        [glass.trailingAnchor constraintEqualToAnchor:container.trailingAnchor],
-        [glass.topAnchor constraintEqualToAnchor:container.topAnchor constant:3],
-        [glass.bottomAnchor constraintEqualToAnchor:container.bottomAnchor constant:-3],
-    ]];
-    return container;
-}
-
-static void AMStyleGlassCardCell(UIView *cell) {
-    // Undo any background an earlier version cleared inside the cell,
-    // then give the card itself the glass treatment. Never recurse
-    // into the cell beyond this: its content keeps its own colours.
+// Cards keep the old system look (Mohamed, 2026-12-19): no accent-
+// tinted glass background and no coloured border on cells. The
+// themed background/wallpaper and the snow behind the table are
+// untouched; only the cell itself goes back to its own colours.
+// This also strips the glass background an earlier build in the
+// same session may have installed on a reused cell.
+static void AMRestoreOldCardCell(UIView *cell) {
     restoreThemeBackgrounds(cell);
-    cell.backgroundColor = UIColor.clearColor;
-    UIView *contentView = nil;
     if ([cell isKindOfClass:UITableViewCell.class]) {
         UITableViewCell *tableCell = (UITableViewCell *)cell;
-        contentView = tableCell.contentView;
-        if (![tableCell.backgroundView.accessibilityIdentifier
+        if ([tableCell.backgroundView.accessibilityIdentifier
                 isEqualToString:@"amethyst-glass-card"]) {
-            tableCell.backgroundView = AMGlassCardBackground(NO);
+            tableCell.backgroundView = nil;
         }
-        if (![tableCell.selectedBackgroundView.accessibilityIdentifier
+        if ([tableCell.selectedBackgroundView.accessibilityIdentifier
                 isEqualToString:@"amethyst-glass-card"]) {
-            tableCell.selectedBackgroundView = AMGlassCardBackground(YES);
+            tableCell.selectedBackgroundView = nil;
         }
     } else if ([cell isKindOfClass:UICollectionViewCell.class]) {
         UICollectionViewCell *collectionCell = (UICollectionViewCell *)cell;
-        contentView = collectionCell.contentView;
-        if (![collectionCell.backgroundView.accessibilityIdentifier
+        if ([collectionCell.backgroundView.accessibilityIdentifier
                 isEqualToString:@"amethyst-glass-card"]) {
-            collectionCell.backgroundView = AMGlassCardBackground(NO);
+            collectionCell.backgroundView = nil;
         }
-        if (![collectionCell.selectedBackgroundView.accessibilityIdentifier
+        if ([collectionCell.selectedBackgroundView.accessibilityIdentifier
                 isEqualToString:@"amethyst-glass-card"]) {
-            collectionCell.selectedBackgroundView = AMGlassCardBackground(YES);
-        }
-    }
-    contentView.backgroundColor = UIColor.clearColor;
-    // Border like the Play capsule: light hairline in dark mode,
-    // soft dark hairline in light mode. Refreshed on every apply so
-    // an appearance flip never leaves the wrong colour behind.
-    BOOL dark = cell.traitCollection.userInterfaceStyle ==
-        UIUserInterfaceStyleDark;
-    // Strongly tinted with the accent colour so the card edge stays
-    // visible even over a bright, sharp (unblurred) wallpaper.
-    UIColor *border = [getAccentColor()
-        colorWithAlphaComponent:dark ? 0.85 : 0.70];
-    NSArray<UIView *> *backgrounds = nil;
-    if ([cell isKindOfClass:UITableViewCell.class]) {
-        UITableViewCell *tableCell = (UITableViewCell *)cell;
-        backgrounds = @[tableCell.backgroundView ?: cell,
-                        tableCell.selectedBackgroundView ?: cell];
-    } else {
-        UICollectionViewCell *collectionCell = (UICollectionViewCell *)cell;
-        backgrounds = @[collectionCell.backgroundView ?: cell,
-                        collectionCell.selectedBackgroundView ?: cell];
-    }
-    for (UIView *background in backgrounds) {
-        for (UIView *inner in background.subviews) {
-            if ([inner.accessibilityIdentifier
-                    isEqualToString:@"amethyst-glass-card-inner"]) {
-                inner.layer.borderColor = border.CGColor;
-            }
+            collectionCell.selectedBackgroundView = nil;
         }
     }
 }
@@ -615,14 +544,8 @@ void applyCustomBackgroundToViewTree(UIView *root) {
     BOOL custom = hasThemedBackground();
     if ([root isKindOfClass:UITableViewCell.class] ||
         [root isKindOfClass:UICollectionViewCell.class]) {
-        AMStyleGlassCardCell(root);
+        AMRestoreOldCardCell(root);
         return;
-    }
-    // Glass cards are separated by their own gap and border, so the
-    // table separator line between rows is redundant.
-    if ([root isKindOfClass:UITableView.class]) {
-        ((UITableView *)root).separatorStyle =
-            UITableViewCellSeparatorStyleNone;
     }
     // Clear every plain container/page background in the whole split
     // hierarchy (menu, profiles, settings, mods, ...) so the themed
