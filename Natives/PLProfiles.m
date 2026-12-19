@@ -106,7 +106,18 @@ NSNotificationName const PLProfilesDidChangeNotification = @"PLProfilesDidChange
     [rest removeObjectsInArray:ordered];
     [rest sortUsingSelector:@selector(localizedStandardCompare:)];
     [ordered addObjectsFromArray:rest];
-    return ordered;
+    // Favorites pinned on top, saved order kept inside each group.
+    NSMutableArray<NSString *> *favorites = [NSMutableArray array];
+    NSMutableArray<NSString *> *others = [NSMutableArray array];
+    for (NSString *name in ordered) {
+        if ([PLProfiles isFavoriteForProfile:profiles[name]]) {
+            [favorites addObject:name];
+        } else {
+            [others addObject:name];
+        }
+    }
+    [favorites addObjectsFromArray:others];
+    return favorites;
 }
 
 - (void)setProfileOrder:(NSArray<NSString *> *)names {
@@ -297,6 +308,238 @@ static BOOL playtimeObserversInstalled;
     }
 }
 
+
+#pragma mark - Favorites, last played, worlds and storage
+
++ (BOOL)isFavoriteForProfile:(NSDictionary *)profile {
+    id value = [profile isKindOfClass:NSDictionary.class] ? profile[@"favorite"] : nil;
+    if ([value isKindOfClass:NSString.class]) {
+        return [value isEqualToString:@"true"];
+    }
+    if ([value isKindOfClass:NSNumber.class]) {
+        return [value boolValue];
+    }
+    return NO;
+}
+
+- (void)setFavorite:(BOOL)favorite forProfileName:(NSString *)name {
+    NSMutableDictionary *profile = self.profiles[name];
+    if (![profile isKindOfClass:NSMutableDictionary.class]) {
+        return;
+    }
+    // String like every other profile value, so the editor's string-typed
+    // preference accessors never see an NSNumber.
+    profile[@"favorite"] = favorite ? @"true" : @"false";
+    [self save];
+    [NSNotificationCenter.defaultCenter postNotificationName:PLProfilesDidChangeNotification object:self];
+}
+
++ (NSDate *)lastPlayedDateForProfile:(NSDictionary *)profile {
+    id value = [profile isKindOfClass:NSDictionary.class] ? profile[@"lastPlayedAt"] : nil;
+    if ([value respondsToSelector:@selector(doubleValue)] && [value doubleValue] > 0) {
+        return [NSDate dateWithTimeIntervalSince1970:[value doubleValue]];
+    }
+    return nil;
+}
+
++ (NSString *)formattedLastPlayedForProfile:(NSDictionary *)profile {
+    NSDate *date = [self lastPlayedDateForProfile:profile];
+    if (!date) {
+        return nil;
+    }
+    NSTimeInterval ago = MAX(0, -date.timeIntervalSinceNow);
+    if (ago < 3600) {
+        return localize(@"Last played just now", nil);
+    }
+    if (ago < 86400) {
+        long long hours = (long long)(ago / 3600);
+        return [NSString stringWithFormat:localize(@"Last played %lldh ago", nil), hours];
+    }
+    if (ago < 86400 * 30) {
+        long long days = (long long)(ago / 86400);
+        return [NSString stringWithFormat:localize(@"Last played %lldd ago", nil), days];
+    }
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.dateStyle = NSDateFormatterMediumStyle;
+    formatter.timeStyle = NSDateFormatterNoStyle;
+    return [NSString stringWithFormat:localize(@"Last played %@", nil),
+        [formatter stringFromDate:date]];
+}
+
+- (NSString *)recentlyPlayedProfileName {
+    NSString *bestName = nil;
+    NSDate *bestDate = nil;
+    for (NSString *name in self.profiles.allKeys) {
+        NSDate *date = [PLProfiles lastPlayedDateForProfile:self.profiles[name]];
+        if (date && (!bestDate || [date compare:bestDate] == NSOrderedDescending)) {
+            bestName = name;
+            bestDate = date;
+        }
+    }
+    return bestName;
+}
+
++ (NSString *)gameDirectoryForProfile:(NSDictionary *)profile {
+    const char *gameDirEnv = getenv("GAME_DIR");
+    NSString *base = gameDirEnv ? @(gameDirEnv) : @"";
+    id value = [profile isKindOfClass:NSDictionary.class] ? profile[@"gameDir"] : nil;
+    NSString *relative = [value isKindOfClass:NSString.class] && [value length] > 0 ? value : @".";
+    return [base stringByAppendingPathComponent:relative].stringByStandardizingPath;
+}
+
++ (NSDictionary<NSString *, NSString *> *)lastWorldInfoForProfile:(NSDictionary *)profile {
+    NSString *gameDir = [self gameDirectoryForProfile:profile];
+    if (gameDir.length == 0) {
+        return nil;
+    }
+    // Cells ask for this on every reload; saves/ rarely changes while the
+    // launcher is open, so cache per folder for a few seconds.
+    static NSMutableDictionary<NSString *, NSDictionary *> *cache;
+    static NSMutableDictionary<NSString *, NSDate *> *cacheDates;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        cache = [NSMutableDictionary dictionary];
+        cacheDates = [NSMutableDictionary dictionary];
+    });
+    @synchronized (PLProfiles.class) {
+        NSDate *cachedAt = cacheDates[gameDir];
+        if (cachedAt && -cachedAt.timeIntervalSinceNow < 20) {
+            NSDictionary *cached = cache[gameDir];
+            return cached.count > 0 ? cached : nil;
+        }
+    }
+
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *savesDir = [gameDir stringByAppendingPathComponent:@"saves"];
+    NSString *bestName = nil;
+    NSDate *bestDate = nil;
+    for (NSString *entry in [fm contentsOfDirectoryAtPath:savesDir error:nil]) {
+        NSString *worldDir = [savesDir stringByAppendingPathComponent:entry];
+        BOOL isDirectory = NO;
+        if (![fm fileExistsAtPath:worldDir isDirectory:&isDirectory] || !isDirectory) {
+            continue;
+        }
+        // level.dat is rewritten on save; folder mtime covers worlds that
+        // were created but never saved cleanly.
+        NSDate *date = [fm attributesOfItemAtPath:
+            [worldDir stringByAppendingPathComponent:@"level.dat"] error:nil][NSFileModificationDate];
+        NSDate *folderDate = [fm attributesOfItemAtPath:worldDir error:nil][NSFileModificationDate];
+        if (!date || (folderDate && [folderDate compare:date] == NSOrderedDescending)) {
+            date = folderDate;
+        }
+        if (date && (!bestDate || [date compare:bestDate] == NSOrderedDescending)) {
+            bestName = entry;
+            bestDate = date;
+        }
+    }
+
+    NSDictionary *info = nil;
+    if (bestName) {
+        NSMutableDictionary *mutable = [@{@"name": bestName} mutableCopy];
+        NSString *iconPath = [[savesDir stringByAppendingPathComponent:bestName]
+            stringByAppendingPathComponent:@"icon.png"];
+        if ([fm fileExistsAtPath:iconPath]) {
+            mutable[@"iconPath"] = iconPath;
+        }
+        info = mutable.copy;
+    }
+    @synchronized (PLProfiles.class) {
+        cache[gameDir] = info ?: @{};
+        cacheDates[gameDir] = [NSDate date];
+    }
+    return info;
+}
+
++ (NSString *)formattedSize:(unsigned long long)bytes {
+    return [NSByteCountFormatter stringFromByteCount:(long long)bytes
+                                          countStyle:NSByteCountFormatterCountStyleFile];
+}
+
++ (unsigned long long)sizeOfDirectoryAtPath:(NSString *)path {
+    if (path.length == 0) {
+        return 0;
+    }
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSDictionary *rootAttrs = [fm attributesOfItemAtPath:path error:nil];
+    if (!rootAttrs) {
+        return 0;
+    }
+    if ([rootAttrs[NSFileType] isEqualToString:NSFileTypeRegular]) {
+        return [rootAttrs[NSFileSize] unsignedLongLongValue];
+    }
+    unsigned long long total = 0;
+    NSDirectoryEnumerator<NSString *> *enumerator = [fm enumeratorAtPath:path];
+    for (NSString *entry in enumerator) {
+        NSDictionary *attrs = enumerator.fileAttributes;
+        NSString *type = attrs[NSFileType];
+        if ([type isEqualToString:NSFileTypeSymbolicLink]) {
+            // Never count (or descend into) whatever a link points at.
+            [enumerator skipDescendants];
+        } else if ([type isEqualToString:NSFileTypeRegular]) {
+            total += [attrs[NSFileSize] unsignedLongLongValue];
+        }
+    }
+    return total;
+}
+
+// The only folders cache cleanup may touch, relative to the profile folder.
+// Deliberately no saves/, mods/, config/, resourcepacks/, shaderpacks/ or
+// screenshots/ -- those are the player's data, not cache.
++ (NSArray<NSString *> *)cacheRelativePaths {
+    return @[@".cache", @"cache", @"caches", @"tmp", @"temp", @".tmp",
+             @"shadercache", @".shadercache", @"shaderpacks/.cache", @"mods/.cache"];
+}
+
++ (NSArray<NSString *> *)existingCachePathsForProfile:(NSDictionary *)profile {
+    NSString *gameDir = [self gameDirectoryForProfile:profile];
+    if (gameDir.length == 0) {
+        return @[];
+    }
+    NSMutableArray<NSString *> *paths = [NSMutableArray array];
+    for (NSString *relative in [self cacheRelativePaths]) {
+        NSString *path = [gameDir stringByAppendingPathComponent:relative].stringByStandardizingPath;
+        // Belt and braces: the target must stay strictly inside the
+        // profile folder, whatever gameDir was set to.
+        if (![path hasPrefix:[gameDir stringByAppendingString:@"/"]]) {
+            continue;
+        }
+        if ([NSFileManager.defaultManager fileExistsAtPath:path]) {
+            [paths addObject:path];
+        }
+    }
+    return paths;
+}
+
++ (unsigned long long)cacheSizeForProfile:(NSDictionary *)profile {
+    unsigned long long total = 0;
+    for (NSString *path in [self existingCachePathsForProfile:profile]) {
+        total += [self sizeOfDirectoryAtPath:path];
+    }
+    return total;
+}
+
++ (unsigned long long)cleanCacheForProfile:(NSDictionary *)profile {
+    unsigned long long freed = 0;
+    for (NSString *path in [self existingCachePathsForProfile:profile]) {
+        unsigned long long size = [self sizeOfDirectoryAtPath:path];
+        // removeItemAtPath on a symlink removes the link itself, not its
+        // target, so a linked cache folder cannot delete data elsewhere.
+        if ([NSFileManager.defaultManager removeItemAtPath:path error:nil]) {
+            freed += size;
+        }
+    }
+    return freed;
+}
+
+- (NSDictionary<NSString *, NSNumber *> *)storageBreakdownForProfile:(NSDictionary *)profile {
+    NSString *gameDir = [PLProfiles gameDirectoryForProfile:profile];
+    return @{
+        @"total": @([PLProfiles sizeOfDirectoryAtPath:gameDir]),
+        @"mods": @([PLProfiles sizeOfDirectoryAtPath:[gameDir stringByAppendingPathComponent:@"mods"]]),
+        @"saves": @([PLProfiles sizeOfDirectoryAtPath:[gameDir stringByAppendingPathComponent:@"saves"]]),
+        @"cache": @([PLProfiles cacheSizeForProfile:profile]),
+    };
+}
 
 #pragma mark - Profile icons
 
