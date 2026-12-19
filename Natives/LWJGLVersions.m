@@ -32,6 +32,14 @@ static NSComparisonResult compareVersions(NSString *a, NSString *b) {
 // itself, and on 1.20.1 OptiFine dies with IncompatibleClassChangeError
 // (GL33 cannot inherit from final GL32) when its shaders load. The shimmed
 // build is only for LWJGL 2 games (pre-1.13).
+// The opposite jump is just as fatal: sending every LWJGL 3 game to clean
+// 3.4.1 crashed 1.18.2 (wants 3.2.2) on the removed
+// STBIIOCallbacks.mallocStack and broke 1.20.1 (wants 3.3.1) image resizing
+// (STBImageResize.nstbir_resize_uint8 changed signature in 3.4). So the
+// bundle also carries 3.3.3-clean: the same 3.3.3 jars and natives with no
+// lwjglx layer and no shim overlay. Routing is by the version the game
+// asks for: 3.2.x/3.3.x get 3.3.3-clean (its API still has both removed
+// methods), 3.4.x+ get 3.4.1, LWJGL 2 gets the shimmed build.
 // versionId is the inherited vanilla id when there is one; loader ids such as
 // fabric-loader-0.19.3-1.21.11 still parse because the last version token wins.
 static BOOL minecraftVersionUsesLWJGL3(NSString *versionId) {
@@ -108,11 +116,22 @@ static BOOL minecraftVersionUsesLWJGL3(NSString *versionId) {
         if ([versionId isKindOfClass:NSString.class]) parseVersion(versionId, &idMajor, &idMinor, &idPatch);
         BOOL wantsSDL = idMajor >= 26;
         BOOL lwjgl3 = minecraftVersionUsesLWJGL3(versionId);
-        for (AMLWJGLVersion *entry in table.reverseObjectEnumerator) {
-            // LWJGL 3 games get the clean build, never the gl32compat shim
-            if (wantsSDL ? entry.hasSDL : (lwjgl3 ? !entry.hasLWJGL2 : entry.hasLWJGL2)) {
-                result.version = entry;
-                break;
+        if (wantsSDL || !lwjgl3) {
+            for (AMLWJGLVersion *entry in table.reverseObjectEnumerator) {
+                if (wantsSDL ? entry.hasSDL : entry.hasLWJGL2) {
+                    result.version = entry;
+                    break;
+                }
+            }
+        } else {
+            // LWJGL 3 game with no declared version: the oldest clean build
+            // is the safest landing spot, never the gl32compat shim and not
+            // the SDL build whose API dropped the old signatures.
+            for (AMLWJGLVersion *entry in table) {
+                if (!entry.hasLWJGL2 && !entry.hasSDL) {
+                    result.version = entry;
+                    break;
+                }
             }
         }
         if (!result.version) result.version = wantsSDL ? table.lastObject : table.firstObject;

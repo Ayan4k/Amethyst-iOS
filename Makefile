@@ -587,6 +587,18 @@ payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan dep_jna dep_dh de
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs_caciocavallo17)
 	cp -R $(SOURCEDIR)/Natives/resources/en.lproj/LaunchScreen.storyboardc $(WORKINGDIR)/AngelAuraAmethyst.app/Base.lproj/ || exit 1
 	cp -R $(SOURCEDIR)/Natives/resources/* $(WORKINGDIR)/AngelAuraAmethyst.app/ || exit
+	# A "-clean" LWJGL variant shares the same-numbered natives (see
+	# lwjgl_versions.txt); materialise its Frameworks subfolder from them so
+	# java.library.path and the fat jar stay in their own folder and the
+	# shimmed jar can never shadow the clean one on the classpath.
+	for sub in $(LWJGL_SUBS); do \
+		case "$$sub" in *clean) \
+			base=$${sub%clean}; \
+			if [ ! -d "$(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/$$sub" ]; then \
+				cp -R "$(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/$$base" "$(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/$$sub" || exit 1; \
+			fi;; \
+		esac; \
+	done
 	for sub in $(LWJGL_SUBS); do \
 		d=$(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/$$sub; \
 		[ -d "$$d" ] || continue; \

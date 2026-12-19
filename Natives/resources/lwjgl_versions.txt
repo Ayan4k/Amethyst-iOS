@@ -2,5 +2,12 @@
 # version  native-subfolder  [features]
 # jar source is JavaApp/libs/lwjgl-<version>, natives go in Frameworks/<native-subfolder>
 # sdl = ships lwjgl-sdl and libSDL3, lwjgl2 = ships the lwjglx layer for LWJGL 2 games
+# A "-clean" version reuses the same-numbered jar folder and natives, but
+# without the lwjglx layer and without the gl32compat shim overlay: the shim
+# replaces GL32 with a final class, which breaks OptiFine on LWJGL 3 games
+# (GL33 cannot inherit from final GL32), while jumping those games to 3.4.1
+# breaks them the other way (3.4 removed STBIIOCallbacks.mallocStack and
+# changed STBImageResize.nstbir_resize_uint8, which 1.18.2/1.20.1 call).
 3.3.3 lwjgl33 lwjgl2
+3.3.3-clean lwjgl33clean
 3.4.1 lwjgl34 sdl

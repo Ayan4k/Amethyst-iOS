@@ -74,13 +74,20 @@ $(OUTPUTDIR)/launcher.jar: $(CLASSES) check_empty_classes
 	@if $(BOOTJDK)/jar -tf $@ | grep -q '^net/minecraft/launchwrapper/'; then echo "LaunchWrapper stubs must not ship in launcher.jar"; exit 1; fi
 	@if $(BOOTJDK)/jar -tf $@ | grep -q '^net/minecraftforge/'; then echo "Forge stubs must not ship in launcher.jar"; exit 1; fi
 
-# one fat jar per bundled version: its lwjgl jars plus our classes from src/lwjgl
+# one fat jar per bundled version: its lwjgl jars plus our classes from src/lwjgl.
+# A "-clean" version (see lwjgl_versions.txt) is built from the same-numbered
+# jar folder minus the lwjglx layer, and never gets the gl32compat overlay
+# below (that overlay is gated on the lwjgl2 feature, which clean lacks).
 define LWJGL_JAR_RULE
 $$(OUTPUTDIR)/lwjgl-$(1).jar: $$(CLASSES) check_empty_classes
 	@set -e
 	@echo "Creating $$@"
 	@mkdir -p $$(OUTPUTDIR)/lwjgl_lib_$(1)
-	@cd $$(OUTPUTDIR)/lwjgl_lib_$(1) && find ../../libs/lwjgl-$(1) -name 'lwjgl*.jar' -exec $$(BOOTJDK)/jar -xf {} \;
+	@src=lwjgl-$(1); case "$(1)" in *-clean) src=lwjgl-$(patsubst %-clean,%,$(1));; esac; \
+	cd $$(OUTPUTDIR)/lwjgl_lib_$(1) && find ../../libs/$$src -name 'lwjgl*.jar' ! -name 'lwjgl-lwjglx.jar' -exec $$(BOOTJDK)/jar -xf {} \; \
+	if echo " $(LWJGL2_VERSIONS) " | grep -q " $(1) "; then \
+		cd $$(OUTPUTDIR)/lwjgl_lib_$(1) && $$(BOOTJDK)/jar -xf ../../libs/$$src/lwjgl-lwjglx.jar; \
+	fi
 	@cd $$(OUTPUTDIR)/lwjgl_lib_$(1) && rm -f META-INF/MANIFEST.MF META-INF/*.SF META-INF/*.RSA META-INF/*.DSA
 	@cp -R $$(OUTPUTDIR)/lwjgl/. $$(OUTPUTDIR)/lwjgl_lib_$(1)/
 	@if echo " $(LWJGL2_VERSIONS) " | grep -q " $(1) "; then \
