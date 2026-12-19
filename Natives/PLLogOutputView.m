@@ -184,10 +184,13 @@ static const NSUInteger kMaxLogLines = 2000;
     NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:path];
     if (!handle) return @"(latestlog.txt was not available)";
 
-    // Read only the end of the file: crash logs can be large, and the issue
-    // URL has a practical length limit even after percent-encoding.
+    // Read a bounded chunk from the end of the file: crash logs can be
+    // large, and the issue URL has a practical length limit even after
+    // percent-encoding. The chunk is much larger than what fits in the
+    // URL so the crash itself can be found even when a long shutdown
+    // dump follows it.
     unsigned long long fileSize = [handle seekToEndOfFile];
-    unsigned long long bytesToRead = MIN(fileSize, 16384ULL);
+    unsigned long long bytesToRead = MIN(fileSize, 524288ULL);
     [handle seekToFileOffset:fileSize - bytesToRead];
     NSData *data = [handle readDataToEndOfFile];
     [handle closeFile];
@@ -198,28 +201,107 @@ static const NSUInteger kMaxLogLines = 2000;
     }
     if (log.length == 0) return @"(latestlog.txt was empty)";
 
-    if (log.length > maxCharacters) {
-        log = [log substringFromIndex:log.length - maxCharacters];
-        NSRange firstNewline = [log rangeOfString:@"\n"];
-        if (firstNewline.location != NSNotFound && firstNewline.location + 1 < log.length) {
-            log = [log substringFromIndex:firstNewline.location + 1];
+    NSArray<NSString *> *lines = [log componentsSeparatedByString:@"\n"];
+
+    // The tail alone is often just the shutdown dump, with the actual
+    // exception far above it. Extract the last crash block instead:
+    // exception/error lines, their "Caused by:" chain and the first
+    // stack frames, then add a small tail for context.
+    NSRegularExpression *crashRegex = [NSRegularExpression
+        regularExpressionWithPattern:@"(Exception|Error|Caused by:|Suppressed:|Description:|---- Minecraft Crash Report ----|/FATAL)"
+        options:0 error:nil];
+    NSMutableArray<NSString *> *excerpt = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    NSInteger lastCrashIndex = -1;
+    for (NSInteger i = (NSInteger)lines.count - 1; i >= 0; i--) {
+        NSString *line = lines[i];
+        if ([line containsString:@"Amethyst shutdown dump"]) continue;
+        if ([crashRegex firstMatchInString:line options:0 range:NSMakeRange(0, line.length)]) {
+            lastCrashIndex = i;
+            break;
         }
-        log = [@"... (log truncated)\n" stringByAppendingString:log];
+    }
+    if (lastCrashIndex >= 0) {
+        // Walk back to the start of this crash block so the first
+        // exception line is included, not only its last "Caused by:".
+        NSInteger start = lastCrashIndex;
+        while (start > 0) {
+            NSString *prev = lines[start - 1];
+            BOOL isFrame = [prev containsString:@"\tat "] || [prev containsString:@"... "];
+            BOOL isCrash = [crashRegex firstMatchInString:prev options:0 range:NSMakeRange(0, prev.length)] != nil;
+            if (!isFrame && !isCrash) break;
+            start--;
+        }
+        NSUInteger framesKept = 0;
+        for (NSInteger i = start; i < (NSInteger)lines.count && excerpt.count < 60; i++) {
+            NSString *line = lines[i];
+            if ([line containsString:@"Amethyst shutdown dump"]) continue;
+            BOOL isFrame = [line containsString:@"\tat "] || [line containsString:@"... "];
+            BOOL isCrash = [crashRegex firstMatchInString:line options:0 range:NSMakeRange(0, line.length)] != nil;
+            if (!isFrame && !isCrash) {
+                if (excerpt.count > 0) break;
+                continue;
+            }
+            if (isFrame && ++framesKept > 15) continue;
+            // The same line is often logged to both STDOUT and STDERR.
+            NSString *key = [[line stringByReplacingOccurrencesOfString:@"[STDOUT]: " withString:@""]
+                stringByReplacingOccurrencesOfString:@"[STDERR]: " withString:@""];
+            if ([seen containsObject:key]) continue;
+            [seen addObject:key];
+            [excerpt addObject:line];
+        }
+    }
+
+    // Small tail for context, without the shutdown-dump noise.
+    NSMutableArray<NSString *> *tailLines = [NSMutableArray array];
+    for (NSString *line in lines) {
+        if ([line containsString:@"Amethyst shutdown dump"]) continue;
+        [tailLines addObject:line];
+    }
+    NSString *tail = [tailLines componentsJoinedByString:@"\n"];
+
+    NSString *result;
+    if (excerpt.count > 0) {
+        NSUInteger excerptBudget = maxCharacters * 2 / 3;
+        NSString *excerptText = [excerpt componentsJoinedByString:@"\n"];
+        if (excerptText.length > excerptBudget) {
+            excerptText = [excerptText substringToIndex:excerptBudget];
+        }
+        NSUInteger tailBudget = maxCharacters > excerptText.length + 32
+            ? maxCharacters - excerptText.length - 32 : 0;
+        if (tail.length > tailBudget) {
+            tail = tailBudget > 0 ? [tail substringFromIndex:tail.length - tailBudget] : @"";
+            NSRange firstNewline = [tail rangeOfString:@"\n"];
+            if (firstNewline.location != NSNotFound && firstNewline.location + 1 < tail.length) {
+                tail = [tail substringFromIndex:firstNewline.location + 1];
+            }
+        }
+        result = [NSString stringWithFormat:@"... (crash excerpt)\n%@\n... (log tail)\n%@",
+            excerptText, tail];
+    } else if (tail.length > maxCharacters) {
+        result = [tail substringFromIndex:tail.length - maxCharacters];
+        NSRange firstNewline = [result rangeOfString:@"\n"];
+        if (firstNewline.location != NSNotFound && firstNewline.location + 1 < result.length) {
+            result = [result substringFromIndex:firstNewline.location + 1];
+        }
+        result = [@"... (log truncated)\n" stringByAppendingString:result];
+    } else {
+        result = tail;
     }
 
     // Keep the Markdown code fence intact and avoid posting obvious secrets
     // if a launcher/auth library happened to log one.
-    log = [log stringByReplacingOccurrencesOfString:@"```" withString:@"` ` `"];
+    result = [result stringByReplacingOccurrencesOfString:@"```" withString:@"` ` `"];
     NSRegularExpression *secretRegex = [NSRegularExpression
         regularExpressionWithPattern:@"(?i)(access[_-]?token|refresh[_-]?token|password|authorization|api[_-]?key|secret)(\\s*[:=]\\s*)\\S+"
         options:0 error:nil];
-    log = [secretRegex stringByReplacingMatchesInString:log options:0
-        range:NSMakeRange(0, log.length) withTemplate:@"$1$2[redacted]"];
+    result = [secretRegex stringByReplacingMatchesInString:result options:0
+        range:NSMakeRange(0, result.length) withTemplate:@"$1$2[redacted]"];
     NSRegularExpression *bearerRegex = [NSRegularExpression
         regularExpressionWithPattern:@"(?i)Bearer\\s+\\S+" options:0 error:nil];
-    log = [bearerRegex stringByReplacingMatchesInString:log options:0
-        range:NSMakeRange(0, log.length) withTemplate:@"Bearer [redacted]"];
-    return log;
+    result = [bearerRegex stringByReplacingMatchesInString:result options:0
+        range:NSMakeRange(0, result.length) withTemplate:@"Bearer [redacted]"];
+    return result;
 }
 
 - (void)actionReportCrashOnGitHub {
@@ -253,9 +335,9 @@ static const NSUInteger kMaxLogLines = 2000;
              @"- Device: %@\n"
              @"- OS: %@ %@\n"
              @"- Exit code: %d\n\n"
-             @"## Latest log (tail)\n"
+             @"## Latest log (crash excerpt + tail)\n"
              @"```text\n%@\n```\n\n"
-             @"_The log above is truncated to fit the issue URL. Use the share button on the crash screen if the full latestlog.txt is requested._",
+             @"_The log above is excerpted to fit the issue URL. Use the share button on the crash screen if the full latestlog.txt is requested._",
             appVersion, appBuild, UIDevice.currentDevice.model,
             UIDevice.currentDevice.systemName, UIDevice.currentDevice.systemVersion,
             fatalExitCode, log];
