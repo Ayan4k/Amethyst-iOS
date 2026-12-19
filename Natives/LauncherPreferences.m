@@ -494,9 +494,34 @@ void applyCustomTheme(void) {
 
 static char kThemeOriginalBackgroundKey;
 
+// Undo any background this file cleared earlier in the session. Used for
+// cell subtrees, which must keep their own card colours (see below).
+static void restoreThemeBackgrounds(UIView *root) {
+    id original = objc_getAssociatedObject(root, &kThemeOriginalBackgroundKey);
+    if (original) {
+        root.backgroundColor = (original == NSNull.null ? nil : original);
+        objc_setAssociatedObject(root, &kThemeOriginalBackgroundKey, nil,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    for (UIView *subview in root.subviews) {
+        restoreThemeBackgrounds(subview);
+    }
+}
+
 void applyCustomBackgroundToViewTree(UIView *root) {
     if (!root) return;
     BOOL custom = hasThemedBackground();
+    // Never recurse into a cell: the cell itself was already excluded, but
+    // its contentView/backgroundView are plain UIViews, so clearing them
+    // stripped the grouped-card background from whichever cells existed at
+    // layout time while cells created later by scrolling kept theirs --
+    // profile cards ended up half black, half transparent over the
+    // wallpaper. Cards keep their colour; only page backgrounds clear.
+    if ([root isKindOfClass:UITableViewCell.class] ||
+        [root isKindOfClass:UICollectionViewCell.class]) {
+        restoreThemeBackgrounds(root);
+        return;
+    }
     // Clear every plain container/page background in the whole split
     // hierarchy (menu, profiles, settings, mods, ...) so the themed
     // background shows across the entire app, not just behind the

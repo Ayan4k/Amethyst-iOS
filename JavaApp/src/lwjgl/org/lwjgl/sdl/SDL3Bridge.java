@@ -460,6 +460,38 @@ final class SDL3Bridge {
             if (rawW <= 0 || rawH <= 0) {
                 return;
             }
+            // Rotation after launch (launcher portrait -> game landscape):
+            // the SDL window still has the portrait size it was created
+            // with, so its drawable gets stretched over the landscape
+            // surface -- squashed GUI, cursor mapping in the wrong place.
+            // A scale change alone cannot fix swapped dimensions, so when
+            // the aspect ratios disagree, resize the SDL window itself to
+            // the surface's aspect and let SDL report the new size.
+            float surfaceAspect = (float) amethystW / (float) amethystH;
+            float windowAspect = (float) rawW / (float) rawH;
+            if (Math.abs(surfaceAspect - windowAspect) / windowAspect > 0.05f) {
+                java.nio.IntBuffer pw = stack.mallocInt(1);
+                java.nio.IntBuffer ph = stack.mallocInt(1);
+                if (SDLVideo.SDL_GetWindowSize(inputWindow, pw, ph)
+                        && pw.get(0) > 0 && ph.get(0) > 0) {
+                    float density = (float) rawW / (float) pw.get(0);
+                    float scale = Math.max(0.05f, resolutionScale());
+                    int wantW = Math.max(1, Math.round(amethystW / (density * scale)));
+                    int wantH = Math.max(1, Math.round(amethystH / (density * scale)));
+                    warn("[SDL3] window aspect " + rawW + "x" + rawH
+                        + " does not match surface " + amethystW + "x" + amethystH
+                        + ", resizing SDL window to " + wantW + "x" + wantH + " points");
+                    SDLVideo.SDL_SetWindowSize(inputWindow, wantW, wantH);
+                    reportedW = 0;
+                    reportedH = 0;
+                    winW = 0;
+                    winSizeAt = 0;
+                    // Do not fall through to the scale computation below:
+                    // it would compare against the stale portrait raw size
+                    // and clamp the resolution scale to 1.
+                    return;
+                }
+            }
             float newScale = Math.max(0.05f, Math.min(1f, (float) amethystW / (float) rawW));
             if (Math.abs(newScale - resolutionScale()) < 0.004f) {
                 return;

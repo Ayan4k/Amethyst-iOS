@@ -56,6 +56,7 @@ static __weak SurfaceViewController *touchOwner;
 @property(nonatomic) NSTimeInterval lastDisplayTimestamp;
 @property(nonatomic) BOOL gameViewVisible;
 @property(nonatomic) BOOL gameAppActive;
+@property(nonatomic) BOOL minecraftLaunched;
 
 @property(nonatomic) TrackedTextField *inputTextField;
 @property(nonatomic) UIButton *touchEscapeButton;
@@ -89,6 +90,60 @@ static __weak SurfaceViewController *touchOwner;
     self = [super init];
     self.metadata = metadata;
     return self;
+}
+
+// The game surface is landscape-only. Launching while the launcher is still
+// portrait seeds Minecraft/SDL with a portrait window (1320x2868); rotating
+// afterwards stretches that portrait drawable over the landscape screen, so
+// the GUI renders squashed and cursor/touch mapping lands in the wrong place
+// (Metal has no host-geometry override to correct it, unlike Vulkan).
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    if (self.isMacCatalystApp || realUIIdiom == UIUserInterfaceIdiomTV) {
+        return UIInterfaceOrientationMaskAll;
+    }
+    return UIInterfaceOrientationMaskLandscape;
+}
+
+- (UIInterfaceOrientation)preferredInterfaceOrientationForPresentation {
+    return UIInterfaceOrientationLandscapeRight;
+}
+
+- (void)launchMinecraftWhenLandscape {
+    if (self.minecraftLaunched) return;
+    CGSize size = self.view.bounds.size;
+    BOOL landscape = size.width >= size.height;
+    if (landscape || self.isMacCatalystApp || realUIIdiom == UIUserInterfaceIdiomTV) {
+        [self updateSavedResolution];
+        [self launchMinecraft];
+        return;
+    }
+    NSLog(@"[Surface] waiting for landscape before launch (bounds %.0fx%.0f)",
+          size.width, size.height);
+#if TARGET_OS_IOS
+    if (@available(iOS 16.0, *)) {
+        UIWindowScene *scene = self.view.window.windowScene;
+        if (scene) {
+            UIWindowSceneGeometryPreferencesIOS *prefs =
+                [[UIWindowSceneGeometryPreferencesIOS alloc]
+                    initWithInterfaceOrientations:UIInterfaceOrientationMaskLandscape];
+            [scene requestGeometryUpdateWithPreferences:prefs errorHandler:^(NSError *error) {
+                NSLog(@"[Surface] landscape geometry request failed: %@", error);
+            }];
+        }
+    }
+#endif
+    // Rotation can be locked (or refused inside LiveContainer): never hang
+    // the launch on it. The SDL bridge also corrects the window size if the
+    // rotation lands after this fallback fires.
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (!weakSelf || weakSelf.minecraftLaunched) return;
+        NSLog(@"[Surface] landscape wait timed out, launching anyway (bounds %.0fx%.0f)",
+              weakSelf.view.bounds.size.width, weakSelf.view.bounds.size.height);
+        [weakSelf updateSavedResolution];
+        [weakSelf launchMinecraft];
+    });
 }
 
 - (void)viewDidLoad
@@ -297,7 +352,7 @@ static __weak SurfaceViewController *touchOwner;
         [self switchToExternalDisplay];
     }
 
-    [self launchMinecraft];
+    [self launchMinecraftWhenLandscape];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -580,6 +635,9 @@ static __weak SurfaceViewController *touchOwner;
 }
 
 - (void)launchMinecraft {
+    if (self.minecraftLaunched) return;
+    self.minecraftLaunched = YES;
+    NSLog(@"[Surface] launching Minecraft with window %dx%d", windowWidth, windowHeight);
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         int minVersion = [self.metadata[@"javaVersion"][@"majorVersion"] intValue];
         if (minVersion == 0) {
@@ -695,6 +753,12 @@ static __weak SurfaceViewController *touchOwner;
         [GyroInput updateOrientation];
     } completion:^(id<UIViewControllerTransitionCoordinatorContext>  _Nonnull context) {
         virtualMouseFrame = CGRectMake(self.mousePointerView.center.x - self.mousePointerView.bounds.size.width / 2, self.mousePointerView.center.y - self.mousePointerView.bounds.size.height / 2, self.mousePointerView.bounds.size.width, self.mousePointerView.bounds.size.height);
+        // Rotation finished: if the launch was deferred for landscape, the
+        // bounds are final now, so seed the window size and start the game.
+        if (!self.minecraftLaunched && size.width >= size.height) {
+            [self updateSavedResolution];
+            [self launchMinecraft];
+        }
     }];
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
 }
