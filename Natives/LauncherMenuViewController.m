@@ -247,6 +247,9 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
 @property(nonatomic) UIBarButtonItem *statusLabelItem;
 @property(nonatomic) NSInteger statusGeneration;
 @property(nonatomic) LauncherMenuCustomItem *quickLaunchItem;
+@property(nonatomic) NSMutableArray<LauncherMenuCustomItem*> *moreOptions;
+@property(nonatomic) LauncherMenuCustomItem *moreItem;
+@property(nonatomic) BOOL moreExpanded;
 @property(nonatomic) int lastSelectedIndex;
 @property(nonatomic) NSInteger focusedMenuIndex;
 @property(nonatomic) BOOL menuFocusVisible;
@@ -307,17 +310,28 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
             [contentNavigationController performSelector:@selector(enterCustomControls)];
         }]];
     }
-    // Full old sidebar, expanded (Mohamed, 2026-12-19): every
-    // destination and action is its own row with its own coloured
-    // icon, like the old menu -- no More row and no action sheet.
-    [self.options addObject:(id)[LauncherMenuCustomItem
+    // Old sidebar look (Mohamed, 2026-12-19), with every secondary
+    // destination/action below a single More row. Tapping More expands
+    // them inline in exactly the old order, with the old coloured
+    // icons -- no action sheet and no blue pill buttons.
+    self.moreOptions = [NSMutableArray array];
+    __weak LauncherMenuViewController *weakMoreSelf = self;
+    self.moreItem = (id)[LauncherMenuCustomItem
+                                 title:@"More"
+                                 imageName:@"ellipsis.circle.fill"
+                                 imageColor:[UIColor colorWithRed:0.55 green:0.55 blue:0.60 alpha:1]
+                                 action:^{
+        [weakMoreSelf toggleMoreOptions];
+    }];
+    [self.options addObject:self.moreItem];
+    [self.moreOptions addObject:(id)[LauncherMenuCustomItem
                                  title:localize(@"launcher.menu.execute_jar", nil)
                                  imageName:@"terminal"
                                  imageColor:[UIColor colorWithRed:0.35 green:0.34 blue:0.84 alpha:1]
                                  action:^{
         [contentNavigationController performSelector:@selector(enterModInstaller)];
     }]];
-    [self.options addObject:(id)[LauncherMenuCustomItem
+    [self.moreOptions addObject:(id)[LauncherMenuCustomItem
                                  title:localize(@"launcher.menu.join_discord", nil)
                                  imageName:@"bubble.left.and.bubble.right.fill"
                                  imageColor:[UIColor colorWithRed:0.35 green:0.40 blue:0.95 alpha:1]
@@ -325,7 +339,7 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
         openLink(self, [NSURL URLWithString:
             @"https://discord.gg/angelauramc-discord-1359064958872195143"]);
     }]];
-    [self.options addObject:(id)[LauncherMenuCustomItem
+    [self.moreOptions addObject:(id)[LauncherMenuCustomItem
                                  title:localize(@"launcher.menu.github", nil)
                                  imageName:@"arrow.triangle.branch"
                                  imageColor:[UIColor colorWithRed:0.55 green:0.55 blue:0.60 alpha:1]
@@ -333,14 +347,14 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
         openLink(self, [NSURL URLWithString:
             @"https://github.com/Ayan4k/Amethyst-iOS"]);
     }]];
-    [self.options addObject:(id)[LauncherMenuCustomItem
+    [self.moreOptions addObject:(id)[LauncherMenuCustomItem
                                  title:localize(@"preference.title.whats_new", nil)
                                  imageName:@"sparkles"
                                  imageColor:[UIColor colorWithRed:0.95 green:0.55 blue:0.15 alpha:1]
                                  action:^{
         presentWhatsNew([self amethystTopViewController]);
     }]];
-    [self.options addObject:(id)[LauncherMenuCustomItem
+    [self.moreOptions addObject:(id)[LauncherMenuCustomItem
                                  title:localize(@"launcher.menu.statistics", nil)
                                  imageName:@"chart.bar.fill"
                                  imageColor:[UIColor colorWithRed:0.20 green:0.78 blue:0.35 alpha:1]
@@ -354,7 +368,7 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
             [presenter presentViewController:nav animated:YES completion:nil];
         }
     }]];
-    [self.options addObject:(id)[LauncherMenuCustomItem
+    [self.moreOptions addObject:(id)[LauncherMenuCustomItem
                                  title:localize(@"launcher.menu.share_log", nil)
                                  imageName:@"square.and.arrow.up"
                                  imageColor:[UIColor colorWithRed:0.20 green:0.68 blue:0.90 alpha:1]
@@ -377,22 +391,22 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
         }
         [contentNavigationController quickLaunchLastProfile];
     }];
-    [self.options addObject:self.quickLaunchItem];
-    [self.options addObject:(id)[LauncherMenuCustomItem
+    [self.moreOptions addObject:self.quickLaunchItem];
+    [self.moreOptions addObject:(id)[LauncherMenuCustomItem
                                  title:localize(@"worlds.title", nil)
                                  imageName:@"globe"
                                  imageColor:[UIColor colorWithRed:0.16 green:0.65 blue:0.45 alpha:1]
                                  action:^{
         [AMEWorldsHistory presentWorldsFromViewController:self];
     }]];
-    [self.options addObject:(id)[LauncherMenuCustomItem
+    [self.moreOptions addObject:(id)[LauncherMenuCustomItem
                                  title:localize(@"launcher.menu.switch_account", nil)
                                  imageName:@"person.2.fill"
                                  imageColor:[UIColor colorWithRed:0.55 green:0.35 blue:0.90 alpha:1]
                                  action:^{
         [self selectAccount:self.accountButton];
     }]];
-    [self.options addObject:(id)[LauncherMenuCustomItem
+    [self.moreOptions addObject:(id)[LauncherMenuCustomItem
                                  title:localize(@"crash_history.title", nil)
                                  imageName:@"exclamationmark.triangle.fill"
                                  imageColor:[UIColor colorWithRed:0.90 green:0.35 blue:0.25 alpha:1]
@@ -404,7 +418,7 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
     dateFormatter.dateFormat = @"MM-dd";
     NSString* date = [dateFormatter stringFromDate:NSDate.date];
     if([date isEqualToString:@"06-29"] || [date isEqualToString:@"06-30"] || [date isEqualToString:@"07-01"]) {
-        [self.options addObject:(id)[LauncherMenuCustomItem
+        [self.moreOptions addObject:(id)[LauncherMenuCustomItem
                                      title:@"Technoblade never dies!"
                                      imageName:@"" imageColor:nil action:^{
             openLink(self, [NSURL URLWithString:@"https://youtu.be/DPMluEVUqS0"]);
@@ -1255,6 +1269,35 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
     return self.accountBtnItem;
 }
 
+- (void)toggleMoreOptions {
+    NSUInteger moreIndex = [self.options indexOfObject:self.moreItem];
+    if (moreIndex == NSNotFound || self.moreOptions.count == 0) return;
+    NSMutableArray<NSIndexPath *> *paths = [NSMutableArray array];
+    for (NSUInteger i = 0; i < self.moreOptions.count; i++) {
+        [paths addObject:[NSIndexPath indexPathForRow:(NSInteger)(moreIndex + 1 + i)
+                                            inSection:0]];
+    }
+    [self.tableView beginUpdates];
+    if (self.moreExpanded) {
+        [self.options removeObjectsInArray:self.moreOptions];
+        [self.tableView deleteRowsAtIndexPaths:paths
+                              withRowAnimation:UITableViewRowAnimationFade];
+        self.moreExpanded = NO;
+    } else {
+        NSIndexSet *indexes = [NSIndexSet indexSetWithIndexesInRange:
+            NSMakeRange(moreIndex + 1, self.moreOptions.count)];
+        [self.options insertObjects:self.moreOptions atIndexes:indexes];
+        [self.tableView insertRowsAtIndexPaths:paths
+                              withRowAnimation:UITableViewRowAnimationFade];
+        self.moreExpanded = YES;
+    }
+    [self.tableView endUpdates];
+    [self.tableView reloadRowsAtIndexPaths:
+        @[[NSIndexPath indexPathForRow:(NSInteger)moreIndex inSection:0]]
+        withRowAnimation:UITableViewRowAnimationNone];
+    [self restoreHighlightedSelection];
+}
+
 - (void)restoreHighlightedSelection {
     // Restore the selected row when the view appears again
     NSIndexPath *indexPath = [NSIndexPath indexPathForRow:self.lastSelectedIndex inSection:0];
@@ -1312,6 +1355,21 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
     // Visible keyboard/controller focus, distinct from the selected
     // destination highlight. Only shown after arrows/D-pad are used,
     // so the untouched sidebar look is unchanged.
+    if (item == self.moreItem) {
+        UIImageSymbolConfiguration *chevronConfig =
+            [UIImageSymbolConfiguration configurationWithPointSize:13
+                weight:UIImageSymbolWeightSemibold];
+        UIImageView *chevron = [[UIImageView alloc] initWithImage:
+            [UIImage systemImageNamed:(self.moreExpanded ? @"chevron.up" : @"chevron.down")
+                    withConfiguration:chevronConfig]];
+        chevron.tintColor = UIColor.secondaryLabelColor;
+        cell.accessoryView = chevron;
+        cell.accessibilityTraits |= UIAccessibilityTraitButton;
+        cell.accessibilityValue = self.moreExpanded ? @"Expanded" : @"Collapsed";
+    } else {
+        cell.accessoryView = nil;
+        cell.accessibilityValue = nil;
+    }
     BOOL focused = self.menuFocusVisible && indexPath.row == self.focusedMenuIndex;
     cell.layer.borderWidth = focused ? 2 : 0;
     cell.layer.borderColor = focused ? self.view.tintColor.CGColor : nil;

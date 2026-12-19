@@ -57,6 +57,7 @@ static __weak SurfaceViewController *touchOwner;
 @property(nonatomic) BOOL gameViewVisible;
 @property(nonatomic) BOOL gameAppActive;
 @property(nonatomic) BOOL minecraftLaunched;
+@property(nonatomic) CGSize lastSurfaceLayoutSize;
 
 @property(nonatomic) TrackedTextField *inputTextField;
 @property(nonatomic) UIButton *touchEscapeButton;
@@ -108,6 +109,48 @@ static __weak SurfaceViewController *touchOwner;
     return UIInterfaceOrientationLandscapeRight;
 }
 
+// The game subviews are framed manually (no autoresizing masks), and
+// replacing the window's root view controller does not reliably deliver
+// viewWillTransitionToSize: in LiveContainer. The log from build #84
+// showed exactly that: view bounds rotated to 956x440, but the surface
+// frame stayed 440x956, so Minecraft/Metal launched with a 1320x2868
+// portrait window stretched over the landscape screen and the controls
+// (framed from the same stale geometry) landed in the wrong place.
+// Keep every game view framed from the view's current bounds.
+- (void)layoutGameSurfaceViews {
+    CGSize size = self.view.bounds.size;
+    if (size.width <= 0 || size.height <= 0) return;
+    self.rootView.frame = CGRectMake(0, 0, size.width + 30.0, size.height);
+    self.rootView.bounds = CGRectMake(0, 0, size.width + 30.0, size.height);
+    self.touchView.frame = CGRectMake(0, 0, size.width, size.height);
+    self.surfaceView.frame = CGRectMake(0, 0, size.width, size.height);
+    self.ctrlView.frame = getSafeArea(CGRectMake(0, 0, size.width, size.height));
+    [self.ctrlView.subviews makeObjectsPerformSelector:@selector(update)];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGSize size = self.view.bounds.size;
+    if (size.width <= 0 || size.height <= 0 ||
+        CGSizeEqualToSize(size, self.lastSurfaceLayoutSize)) {
+        return;
+    }
+    self.lastSurfaceLayoutSize = size;
+    [self layoutGameSurfaceViews];
+    if (self.surfaceView) {
+        [self updateSavedResolution];
+    }
+    // Rotation landed (possibly without viewWillTransitionToSize:):
+    // a launch deferred for landscape can go now, with final geometry.
+    if (!self.minecraftLaunched && size.width >= size.height &&
+        self.surfaceView &&
+        !self.isMacCatalystApp && realUIIdiom != UIUserInterfaceIdiomTV) {
+        NSLog(@"[Surface] landscape bounds %.0fx%.0f in layout, launching",
+              size.width, size.height);
+        [self launchMinecraft];
+    }
+}
+
 - (void)launchMinecraftWhenLandscape {
     if (self.minecraftLaunched) return;
     CGSize size = self.view.bounds.size;
@@ -139,7 +182,7 @@ static __weak SurfaceViewController *touchOwner;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         if (!weakSelf || weakSelf.minecraftLaunched) return;
-        NSLog(@"[Surface] landscape wait timed out, launching anyway (bounds %.0fx%.0f)",
+        NSLog(@"[Surface] landscape wait ended, launching (bounds %.0fx%.0f)",
               weakSelf.view.bounds.size.width, weakSelf.view.bounds.size.height);
         [weakSelf updateSavedResolution];
         [weakSelf launchMinecraft];
@@ -538,8 +581,12 @@ static __weak SurfaceViewController *touchOwner;
     }
 
     if (self.surfaceView.superview != nil) {
-        self.surfaceView.frame = AMUsesVulkanSurfaceGeometry() ?
-            self.surfaceView.superview.bounds : self.surfaceView.superview.frame;
+        // Never trust the superview's frame: it can still be the portrait
+        // frame from viewDidLoad after the bounds have rotated.
+        [self layoutGameSurfaceViews];
+        if (AMUsesVulkanSurfaceGeometry()) {
+            self.surfaceView.frame = self.surfaceView.superview.bounds;
+        }
     }
 
     resolutionScale = getPrefFloat(@"video.resolution") / 100.0;
