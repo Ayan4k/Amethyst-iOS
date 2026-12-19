@@ -20,6 +20,135 @@
                                   completion:(void (^)(NSDictionary * _Nullable result,
                                                        NSString * _Nullable error))completion;
 - (void)signOut;
+// Anisette server picker (SideInstaller-style): Auto, the community
+// server list, or a custom address. Selection persists in the bridge.
+@property(nonatomic) BOOL anisetteServerAuto;
+@property(nonatomic, copy) NSString *anisetteServerURL;
+@property(nonatomic, readonly, copy) NSString *anisetteAutoStartServerName;
+- (NSArray<NSDictionary<NSString *, NSString *> *> *)anisetteServers;
+- (void)refreshAnisetteServersWithCompletion:
+    (void (^)(NSArray<NSDictionary<NSString *, NSString *> *> *servers))completion;
+@end
+
+// Picker for the Anisette Server section: Auto, every server on the
+// list, then Custom... for a free-form address.
+@interface AMEAnisetteServerPickerViewController : UITableViewController
+@property(nonatomic) NSArray<NSDictionary<NSString *, NSString *> *> *servers;
+@property(nonatomic) BOOL autoSelected;
+@property(nonatomic, copy) NSString *selectedURL;
+@property(nonatomic, copy) void (^onSelect)(BOOL autoSelected, NSString *url);
+@end
+
+@implementation AMEAnisetteServerPickerViewController
+
+- (id)init {
+    self = [super initWithStyle:UITableViewStyleInsetGrouped];
+    self.title = localize(@"memory.section.anisette", nil);
+    return self;
+}
+
+- (BOOL)selectedIsCustom {
+    if (self.autoSelected || !self.selectedURL.length) return NO;
+    for (NSDictionary *server in self.servers) {
+        if ([server[@"address"] isEqualToString:self.selectedURL]) return NO;
+    }
+    return YES;
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return 3;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return section == 1 ? (NSInteger)self.servers.count : 1;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    cell.detailTextLabel.numberOfLines = 1;
+    cell.detailTextLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    switch (indexPath.section) {
+        case 0:
+            cell.textLabel.text = localize(@"memory.anisette.auto", nil);
+            cell.detailTextLabel.text = localize(@"memory.anisette.auto.footer", nil);
+            cell.accessoryType = self.autoSelected
+                ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+            break;
+        case 1: {
+            NSDictionary *server = self.servers[indexPath.row];
+            cell.textLabel.text = server[@"name"];
+            cell.detailTextLabel.text = server[@"address"];
+            cell.accessoryType = !self.autoSelected &&
+                    [server[@"address"] isEqualToString:self.selectedURL]
+                ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+            break;
+        }
+        default:
+            cell.textLabel.text = localize(@"memory.anisette.custom", nil);
+            cell.detailTextLabel.text = [self selectedIsCustom] ? self.selectedURL : nil;
+            cell.accessoryType = [self selectedIsCustom]
+                ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryDisclosureIndicator;
+            break;
+    }
+    return cell;
+}
+
+- (void)pickAuto:(BOOL)autoSelected url:(NSString *)url {
+    if (self.onSelect) self.onSelect(autoSelected, url);
+    [self.navigationController popViewControllerAnimated:YES];
+}
+
+- (void)promptCustomURL {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:localize(@"memory.anisette.custom.title", nil)
+                         message:localize(@"memory.anisette.custom.message", nil)
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = localize(@"memory.anisette.custom.placeholder", nil);
+        field.text = [self selectedIsCustom] ? self.selectedURL : nil;
+        field.keyboardType = UIKeyboardTypeURL;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
+                                              style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"memory.anisette.custom.save", nil)
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *action) {
+        NSString *text = [alert.textFields.firstObject.text
+            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (text.length && ![text containsString:@"://"]) {
+            text = [@"https://" stringByAppendingString:text];
+        }
+        NSURL *url = [NSURL URLWithString:text];
+        BOOL valid = url.host.length &&
+            ([url.scheme isEqualToString:@"https"] || [url.scheme isEqualToString:@"http"]);
+        if (!valid) {
+            showDialog(localize(@"Error", nil),
+                       localize(@"memory.anisette.custom.invalid", nil));
+            return;
+        }
+        [weakSelf pickAuto:NO url:text];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    switch (indexPath.section) {
+        case 0:
+            [self pickAuto:YES url:self.selectedURL];
+            break;
+        case 1:
+            [self pickAuto:NO url:self.servers[indexPath.row][@"address"]];
+            break;
+        default:
+            [self promptCustomURL];
+            break;
+    }
+}
+
 @end
 
 // Available since iOS 13; declared here to avoid a private header import.
@@ -54,6 +183,39 @@ extern size_t os_proc_available_memory(void);
     NSLog(@"[Amethyst] Memory Limit section opened (entitlement=%@, available=%@)",
           getEntitlementValue(@"com.apple.developer.kernel.increased-memory-limit") ? @"YES" : @"NO",
           [self formattedBytes:(long long)os_proc_available_memory()]);
+    // Swap the bundled anisette list for the live community list.
+    __weak typeof(self) weakSelf = self;
+    [AMEMemoryLimitBridge.shared refreshAnisetteServersWithCompletion:
+        ^(NSArray<NSDictionary<NSString *, NSString *> *> *servers) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [weakSelf.tableView reloadData];
+            });
+        }];
+}
+
+- (void)actionPickAnisetteServer {
+    AMEMemoryLimitBridge *bridge = AMEMemoryLimitBridge.shared;
+    AMEAnisetteServerPickerViewController *picker =
+        [[AMEAnisetteServerPickerViewController alloc] init];
+    picker.servers = bridge.anisetteServers;
+    picker.autoSelected = bridge.anisetteServerAuto;
+    picker.selectedURL = bridge.anisetteServerURL;
+    __weak typeof(self) weakSelf = self;
+    picker.onSelect = ^(BOOL autoSelected, NSString *url) {
+        if (url.length) bridge.anisetteServerURL = url;
+        bridge.anisetteServerAuto = autoSelected;
+        [weakSelf.tableView reloadData];
+    };
+    [self.navigationController pushViewController:picker animated:YES];
+    // Refresh again in case the section-open fetch had not landed.
+    __weak typeof(picker) weakPicker = picker;
+    [bridge refreshAnisetteServersWithCompletion:
+        ^(NSArray<NSDictionary<NSString *, NSString *> *> *servers) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                weakPicker.servers = servers;
+                [weakPicker.tableView reloadData];
+            });
+        }];
 }
 
 #pragma mark - Helpers
@@ -253,18 +415,20 @@ extern size_t os_proc_available_memory(void);
 
 #pragma mark - Table
 
-// Sections: 0 status, 1 account, 2 team (signed in), 3 app IDs, 4 enable
+// Sections: 0 status, 1 anisette server, 2 account,
+// 3 team (signed in), 4 app IDs, 5 enable
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return self.signedIn ? 5 : 2;
+    return self.signedIn ? 6 : 3;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
         case 0: return 4;
         case 1: return 1;
-        case 2: return MAX((NSInteger)self.teams.count, 1);
-        case 3: return MAX((NSInteger)self.appIDs.count, 1);
-        case 4: return 1;
+        case 2: return 1;
+        case 3: return MAX((NSInteger)self.teams.count, 1);
+        case 4: return MAX((NSInteger)self.appIDs.count, 1);
+        case 5: return 1;
         default: return 0;
     }
 }
@@ -272,19 +436,22 @@ extern size_t os_proc_available_memory(void);
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     switch (section) {
         case 0: return localize(@"memory.section.status", nil);
-        case 1: return localize(@"memory.section.account", nil);
-        case 2: return localize(@"memory.section.team", nil);
-        case 3: return localize(@"memory.section.app_id", nil);
+        case 1: return localize(@"memory.section.anisette", nil);
+        case 2: return localize(@"memory.section.account", nil);
+        case 3: return localize(@"memory.section.team", nil);
+        case 4: return localize(@"memory.section.app_id", nil);
         default: return nil;
     }
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == 0) return localize(@"memory.section.status.footer", nil);
+    if (section == 1) return localize(AMEMemoryLimitBridge.shared.anisetteServerAuto
+        ? @"memory.anisette.auto.footer" : @"memory.anisette.manual.footer", nil);
     // Sits directly above the App ID list, where the choice is made.
-    if (section == 2) return localize(@"memory.section.app_id.footer", nil);
-    if (section == 4) return self.statusText;
-    if (section == 1 && !self.signedIn) return self.statusText;
+    if (section == 3) return localize(@"memory.section.app_id.footer", nil);
+    if (section == 5) return self.statusText;
+    if (section == 2 && !self.signedIn) return self.statusText;
     return nil;
 }
 
@@ -318,13 +485,37 @@ extern size_t os_proc_available_memory(void);
                     break;
             }
             break;
-        case 1:
+        case 1: {
+            AMEMemoryLimitBridge *bridge = AMEMemoryLimitBridge.shared;
+            cell.textLabel.text = localize(@"memory.anisette.server", nil);
+            if (bridge.anisetteServerAuto) {
+                cell.detailTextLabel.text = [NSString stringWithFormat:@"%@\n%@",
+                    localize(@"memory.anisette.auto", nil),
+                    [NSString stringWithFormat:localize(@"memory.anisette.starts_with", nil),
+                     bridge.anisetteAutoStartServerName]];
+            } else {
+                NSString *name = nil;
+                for (NSDictionary *server in bridge.anisetteServers) {
+                    if ([server[@"address"] isEqualToString:bridge.anisetteServerURL]) {
+                        name = server[@"name"];
+                        break;
+                    }
+                }
+                cell.detailTextLabel.text = name
+                    ? [NSString stringWithFormat:@"%@\n%@", name, bridge.anisetteServerURL]
+                    : bridge.anisetteServerURL;
+            }
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            cell.userInteractionEnabled = !self.busy;
+            break;
+        }
+        case 2:
             cell.textLabel.text = localize(self.signedIn ? @"memory.signout" : @"memory.signin.action", nil);
             cell.detailTextLabel.text = self.busy ? localize(@"memory.status.working", nil) : nil;
             cell.userInteractionEnabled = !self.busy;
             cell.textLabel.textColor = self.busy ? UIColor.secondaryLabelColor : self.view.tintColor;
             break;
-        case 2: {
+        case 3: {
             if (!self.teams.count) {
                 cell.textLabel.text = localize(@"memory.team.none", nil);
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
@@ -338,7 +529,7 @@ extern size_t os_proc_available_memory(void);
             cell.userInteractionEnabled = !self.busy;
             break;
         }
-        case 3: {
+        case 4: {
             if (!self.appIDs.count) {
                 cell.textLabel.text = localize(@"memory.app_id.none", nil);
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
@@ -359,7 +550,7 @@ extern size_t os_proc_available_memory(void);
             cell.userInteractionEnabled = !self.busy;
             break;
         }
-        case 4:
+        case 5:
             cell.textLabel.text = localize(@"memory.enable.action", nil);
             cell.textLabel.textAlignment = NSTextAlignmentCenter;
             BOOL enabled = !self.busy && self.selectedAppID != nil;
@@ -375,10 +566,13 @@ extern size_t os_proc_available_memory(void);
     if (self.busy) return;
     switch (indexPath.section) {
         case 1:
+            [self actionPickAnisetteServer];
+            break;
+        case 2:
             if (self.signedIn) [self actionSignOut];
             else [self actionSignIn];
             break;
-        case 2:
+        case 3:
             if (indexPath.row < (NSInteger)self.teams.count) {
                 self.selectedTeam = self.teams[indexPath.row];
                 self.appIDs = nil;
@@ -387,13 +581,13 @@ extern size_t os_proc_available_memory(void);
                 [self actionFetchAppIDs];
             }
             break;
-        case 3:
+        case 4:
             if (indexPath.row < (NSInteger)self.appIDs.count) {
                 self.selectedAppID = self.appIDs[indexPath.row];
                 [self.tableView reloadData];
             }
             break;
-        case 4:
+        case 5:
             [self actionEnable];
             break;
         default:

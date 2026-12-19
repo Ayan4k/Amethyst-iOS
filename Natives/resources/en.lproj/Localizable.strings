@@ -761,6 +761,18 @@
 
 "memory.section.status" = "Status";
 "memory.section.status.footer" = "Available memory is what iOS currently allows this app to use before it is terminated. Increased Memory Limit raises that ceiling.";
+"memory.section.anisette" = "Anisette Server";
+"memory.anisette.server" = "Server";
+"memory.anisette.auto" = "Auto";
+"memory.anisette.starts_with" = "Starts with %@";
+"memory.anisette.auto.footer" = "Auto starts with the server that signed in last, then tries the others, the ones most likely to work first.";
+"memory.anisette.manual.footer" = "Only this server is tried. If it fails, so does sign-in: choose Auto to have Amethyst try the others.";
+"memory.anisette.custom" = "Custom...";
+"memory.anisette.custom.title" = "Custom Anisette Server";
+"memory.anisette.custom.message" = "Enter the address of an anisette server.";
+"memory.anisette.custom.placeholder" = "Server URL";
+"memory.anisette.custom.save" = "Save";
+"memory.anisette.custom.invalid" = "Enter a valid server address, for example https://ani.example.com.";
 "memory.section.account" = "Apple Account";
 "memory.section.team" = "Developer Team";
 "memory.section.app_id" = "App ID";

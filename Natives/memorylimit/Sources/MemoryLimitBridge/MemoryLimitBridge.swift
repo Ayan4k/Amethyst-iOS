@@ -34,19 +34,240 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
 
     @objc(shared) public static let shared = AMEMemoryLimitBridge()
 
-    // Remote anisette servers, in the order sign-in tries them.
-    // "SideStore" (ani.sidestore.io) is the entry that works on the
-    // owner's device in iRAM-Plus (reaches the 2FA prompt inside
-    // LiveContainer); new.ani.sidestore.io provisioned an identity
-    // GrandSlam answered with HTTP 503 on builds 61-63, and the
-    // identity was never persisted (savedIdentifier=no in the log).
-    // Sign-in falls through to the next server when fetching anisette
-    // data from one fails (for example a TLS error reaching that host)
-    // and on a GrandSlam 503.
-    private let anisetteServerURLs = [
-        URL(string: "https://ani.sidestore.io")!,
-        URL(string: "https://new.ani.sidestore.io")!
+    // MARK: - Anisette servers
+    //
+    // Server picker modelled on SideInstaller's Settings > Anisette
+    // Server (https://github.com/FrizzleM/SideInstaller): "Auto"
+    // starts with the server that signed in last, then tries the
+    // others, the ones most likely to work first; picking a server
+    // (or a custom address) tries only that one. The list is the
+    // community list SideStore and iLoader read from
+    // (servers.sidestore.io/servers.json), refreshed live when the
+    // Memory Limit section opens, with the bundled snapshot below
+    // used until then and whenever the fetch fails.
+
+    private struct AnisetteServerOption {
+        let name: String
+        let address: String
+    }
+
+    /// Snapshot of the community list, in list order.
+    private static let bundledAnisetteServers: [AnisetteServerOption] = [
+        .init(name: "SideStore", address: "https://ani.sidestore.io"),
+        .init(name: "SideStore (.app)", address: "https://ani.sidestore.app"),
+        .init(name: "SideStore (.zip)", address: "https://ani.sidestore.zip"),
+        .init(name: "SideStore (.xyz)", address: "https://ani.846969.xyz"),
+        .init(name: "SideStore (New)", address: "https://new.ani.sidestore.io"),
+        .init(name: "jkcoxson", address: "https://mac-ani.jkcoxson.com"),
+        // The community list still calls this "jkcoxson (Windows ADI)";
+        // it runs Apple's macOS ADI library now.
+        .init(name: "jkcoxson (Mac ADI)", address: "https://ani.jkcoxson.com"),
+        .init(name: "SideStore (Windows ADI)", address: "https://win.ani.sidestore.io"),
+        .init(name: "nythepegasus", address: "https://ani.npeg.us"),
+        .init(name: "Macley", address: "http://5.249.163.88:6969"),
+        .init(name: "WE. Studio", address: "https://anisette.wedotstud.io"),
+        .init(name: "SteX", address: "https://ani.xu30.top"),
+        .init(name: "owoellen", address: "https://ani.owoellen.rocks"),
+        .init(name: "iDH Server", address: "https://ani.idevicehacked.com"),
+        .init(name: "neoarz", address: "https://ani.neoarz.com"),
+        .init(name: "pythonplayer123", address: "https://ani3server.fly.dev"),
+        .init(name: "Jayden's Server", address: "https://ani.jaydenha.uk"),
+        .init(name: "crystall1nedev's server", address: "https://anisette.crystall1ne.dev"),
+        .init(name: "ethxn's omnisette server :3", address: "https://omni.ethxn.xyz"),
+        .init(name: "koremi", address: "https://ani.sjwon0368.dpdns.org"),
+        .init(name: "uwucloud", address: "https://ani.uwucloud.fun"),
+        .init(name: "Lill q", address: "https://anisette.lillq.me"),
     ]
+
+    /// Mac-ADI servers that are not on the community list, appended
+    /// to it (as SideInstaller and iLoader list them).
+    private static let extraAnisetteServers: [AnisetteServerOption] = [
+        .init(name: "StikStore (Mac ADI)", address: "https://ani3.stikstore.app"),
+        .init(name: "StikStore 2 (Mac ADI)", address: "https://ani2.stikstore.app"),
+        .init(name: "iLoader (Mac ADI)", address: "https://ani.iloader.app"),
+        .init(name: "iLoader 2 (Mac ADI)", address: "https://ani2.iloader.app"),
+    ]
+
+    /// The server a first sign-in starts with in Auto: lillq's pool,
+    /// which hands out a client Apple currently lets through.
+    private static let defaultAnisetteServer = "https://anisette.lillq.me"
+    /// The only server builds before the picker signed in through
+    /// first. Anyone with a saved anisette identity provisioned it
+    /// there (or through new.ani.sidestore.io after a fall-through),
+    /// so Auto keeps starting there for them instead of moving
+    /// libraries and costing a fresh provisioning and 2FA.
+    private static let legacyAnisetteServer = "https://ani.sidestore.io"
+
+    /// Hosts on Apple's macOS ADI library, in the order Auto tries
+    /// them. An identity provisioned through one works with the
+    /// others; the remaining community servers run the Android
+    /// library, whose sign-in token Apple refuses (-80046), so Auto
+    /// leaves them out unless one is the saved pick.
+    private static let macADIOrder = [
+        "new.ani.sidestore.io", "mac-ani.jkcoxson.com", "ani.iloader.app",
+        "ani3.stikstore.app", "ani2.iloader.app", "ani.jkcoxson.com",
+        "ani2.stikstore.app",
+    ]
+    private static let windowsADIHosts: Set<String> = ["win.ani.sidestore.io"]
+    private static let poolHosts: Set<String> = ["anisette.lillq.me"]
+
+    private static let anisetteAutoKey = "anisetteServerAuto"
+    private static let anisetteURLKey = "anisetteServerURL"
+    private static let anisetteListURL = URL(string: "https://servers.sidestore.io/servers.json")!
+
+    /// The live list once fetched; bundled until then.
+    private var cachedAnisetteServers: [AnisetteServerOption]?
+
+    private var anisetteServers: [AnisetteServerOption] {
+        lock.lock()
+        defer { lock.unlock() }
+        return cachedAnisetteServers
+            ?? Self.bundledAnisetteServers + Self.extraAnisetteServers
+    }
+
+    /// Whether sign-in may fall through to other servers. On by
+    /// default, as in SideInstaller.
+    @objc(anisetteServerAuto) public var anisetteServerAuto: Bool {
+        get { (UserDefaults.standard.object(forKey: Self.anisetteAutoKey) as? Bool) ?? true }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Self.anisetteAutoKey)
+            NSLog("[Amethyst] MemoryLimitBridge anisette server selection: %@",
+                  newValue ? "Auto" : anisetteServerURL)
+        }
+    }
+
+    /// The picked server, or the one Auto starts with (the last one
+    /// that signed in). Saved across launches.
+    @objc(anisetteServerURL) public var anisetteServerURL: String {
+        get {
+            if let saved = UserDefaults.standard.string(forKey: Self.anisetteURLKey),
+               !saved.isEmpty {
+                return saved
+            }
+            let start = BridgeKeychain.shared.anisetteDeviceIdentifier != nil
+                ? Self.legacyAnisetteServer : Self.defaultAnisetteServer
+            UserDefaults.standard.set(start, forKey: Self.anisetteURLKey)
+            return start
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            UserDefaults.standard.set(trimmed, forKey: Self.anisetteURLKey)
+            NSLog("[Amethyst] MemoryLimitBridge anisette server set to %@", trimmed)
+        }
+    }
+
+    /// Name of the server Auto starts with, for "Starts with %@".
+    @objc(anisetteAutoStartServerName) public var anisetteAutoStartServerName: String {
+        let url = anisetteServerURL
+        return anisetteServers.first {
+            Self.normalizedAnisetteAddress($0.address) == Self.normalizedAnisetteAddress(url)
+        }?.name ?? url
+    }
+
+    /// The picker list as [{name, address}]: bundled snapshot, or
+    /// the live list once `refreshAnisetteServers` has fetched it.
+    @objc(anisetteServers) public func anisetteServerOptions() -> [[String: String]] {
+        anisetteServers.map { ["name": $0.name, "address": $0.address] }
+    }
+
+    /// Refreshes the picker list from the community list, keeping
+    /// the bundled one when the fetch fails.
+    @objc(refreshAnisetteServersWithCompletion:) public func refreshAnisetteServers(
+        completion: @escaping ([[String: String]]) -> Void
+    ) {
+        Task {
+            do {
+                var request = URLRequest(url: Self.anisetteListURL)
+                request.timeoutInterval = 15
+                request.setValue("Amethyst", forHTTPHeaderField: "User-Agent")
+                let (data, response) = try await URLSession.shared.data(for: request)
+                let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard (200..<300).contains(statusCode),
+                      let body = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let entries = body["servers"] as? [[String: Any]]
+                else { throw BridgeError.message("HTTP \(statusCode)") }
+                var servers: [AnisetteServerOption] = entries.compactMap { entry in
+                    guard let name = entry["name"] as? String,
+                          let address = entry["address"] as? String,
+                          URL(string: address)?.host != nil
+                    else { return nil }
+                    // The list still calls jkcoxson's moved server
+                    // "jkcoxson (Windows ADI)".
+                    let relabeled = Self.macADIOrder.contains(URL(string: address)?.host ?? "")
+                        ? name.replacingOccurrences(of: "Windows ADI", with: "Mac ADI")
+                        : name
+                    return AnisetteServerOption(name: relabeled, address: address)
+                }
+                guard !servers.isEmpty else {
+                    throw BridgeError.message("empty server list")
+                }
+                for extra in Self.extraAnisetteServers where !servers.contains(where: {
+                    Self.normalizedAnisetteAddress($0.address)
+                        == Self.normalizedAnisetteAddress(extra.address)
+                }) {
+                    servers.append(extra)
+                }
+                lock.lock()
+                cachedAnisetteServers = servers
+                lock.unlock()
+                NSLog("[Amethyst] MemoryLimitBridge loaded %d anisette servers", servers.count)
+            } catch {
+                NSLog("[Amethyst] MemoryLimitBridge couldn't refresh anisette servers (%@); using %d bundled",
+                      error.localizedDescription, anisetteServers.count)
+            }
+            completion(anisetteServerOptions())
+        }
+    }
+
+    private static func normalizedAnisetteAddress(_ address: String) -> String {
+        var value = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        while value.hasSuffix("/") { value.removeLast() }
+        return value.lowercased()
+    }
+
+    private enum AnisetteLibrary { case pool, mac, windows, other }
+
+    private static func anisetteLibrary(of address: String) -> AnisetteLibrary {
+        let host = URL(string: normalizedAnisetteAddress(address))?.host?.lowercased() ?? ""
+        if poolHosts.contains(host) { return .pool }
+        if macADIOrder.contains(host) { return .mac }
+        if windowsADIHosts.contains(host) { return .windows }
+        return .other
+    }
+
+    /// Servers sign-in tries, in order. A picked server is the only
+    /// one. In Auto: the saved pick first (it keeps the anisette
+    /// identity and Apple's trust in that machine), then lillq's
+    /// pool, the Mac-ADI servers most likely to work first, then
+    /// the Windows-ADI one. The other community servers are left
+    /// out of Auto for the reason at `macADIOrder`.
+    private func anisetteCandidates() -> [URL] {
+        let pick = anisetteServerURL
+        guard anisetteServerAuto else {
+            return URL(string: pick).map { [$0] } ?? []
+        }
+        let servers = anisetteServers
+        func addresses(_ library: AnisetteLibrary) -> [String] {
+            servers.filter { Self.anisetteLibrary(of: $0.address) == library }
+                .map(\.address)
+        }
+        let mac = Self.macADIOrder.compactMap { host in
+            servers.first {
+                URL(string: Self.normalizedAnisetteAddress($0.address))?.host?.lowercased() == host
+            }?.address
+        } + addresses(.mac)
+        var seen = Set<String>()
+        var ordered: [URL] = []
+        for address in [pick] + addresses(.pool) + mac + addresses(.windows) {
+            let key = Self.normalizedAnisetteAddress(address)
+            guard !key.isEmpty, seen.insert(key).inserted,
+                  let url = URL(string: address), url.host != nil
+            else { continue }
+            ordered.append(url)
+        }
+        return ordered
+    }
     // Fallback client identity, used only when the anisette server's
     // /v3/client_info cannot be fetched. These are the values the
     // SideStore anisette servers currently advertise there. Builds
@@ -171,27 +392,39 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
         password: String,
         verificationCodeHandler: @escaping (@escaping (String?) -> Void) -> Void
     ) async throws -> [Team] {
-        // Try each anisette server in order. Failing to fetch anisette
-        // data from one server (a TLS or other connection error to that
-        // host, as in the iPad log where ani.sidestore.io could not be
-        // reached securely) must not end sign-in while another server
-        // remains untried. A GrandSlam 503 likewise means the
-        // provisioning identity that server produced was rejected, so
-        // discard it and fall through to the next server with a fresh
-        // identity instead of failing sign-in outright.
+        // Try the candidate servers in order (`anisetteCandidates`):
+        // just the picked one, or in Auto the last one that signed
+        // in and then the others most likely to work first.
+        // Failing to fetch anisette data from one server (a TLS or
+        // other connection error to that host, as in the iPad log
+        // where ani.sidestore.io could not be reached securely)
+        // must not end sign-in while another candidate remains. A
+        // GrandSlam 503 likewise means the provisioning identity
+        // that server produced was rejected, so discard that
+        // server's identity and fall through; so does Apple
+        // refusing the sign-in token for that server's ADI library
+        // (-80046). Anything else (wrong password, cancelled 2FA,
+        // rate limiting) would fail through every server, so it
+        // stops sign-in instead of replaying the password at each.
+        let candidates = anisetteCandidates()
+        guard !candidates.isEmpty else {
+            throw BridgeError.message("The anisette server address is not valid. Pick another server in the Anisette Server section.")
+        }
+        NSLog("[Amethyst] MemoryLimitBridge anisette selection=%@ candidates=%d startsWith=%@",
+              anisetteServerAuto ? "Auto" : "manual", candidates.count,
+              candidates[0].host ?? candidates[0].absoluteString)
         var authentication: AuthSession?
         var authenticatedServerURL: URL?
         var lastError: Error?
-        for (index, serverURL) in anisetteServerURLs.enumerated() {
-            NSLog("[Amethyst] MemoryLimitBridge fetching anisette data from %@",
-                  serverURL.host ?? serverURL.absoluteString)
+        for (index, serverURL) in candidates.enumerated() {
+            NSLog("[Amethyst] MemoryLimitBridge fetching anisette data from %@ (%d/%d)",
+                  serverURL.host ?? serverURL.absoluteString, index + 1, candidates.count)
             let anisetteData: AnisetteData
             do {
-                anisetteData = try await fetchAnisetteData(
-                    serverURL: serverURL, forceFreshIdentity: index > 0)
+                anisetteData = try await fetchAnisetteData(serverURL: serverURL)
             } catch {
                 lastError = error
-                guard index < anisetteServerURLs.count - 1 else { throw error }
+                guard index < candidates.count - 1 else { throw error }
                 let nsError = error as NSError
                 NSLog("[Amethyst] MemoryLimitBridge anisette fetch via %@ failed (\(nsError.domain) \(nsError.code): %@); trying next anisette server",
                       serverURL.host ?? "?", error.localizedDescription)
@@ -206,10 +439,19 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
                 authenticatedServerURL = serverURL
                 break
             } catch {
-                guard Self.isGrandSlamUnavailable(error) else { throw error }
-                NSLog("[Amethyst] MemoryLimitBridge Apple auth returned 503 via %@; trying next anisette server",
-                      serverURL.host ?? "?")
+                let unavailable = Self.isGrandSlamUnavailable(error)
+                guard unavailable || Self.isTokenRefusal(error) else { throw error }
+                if unavailable {
+                    // The identity this server provisioned was
+                    // rejected; do not present it again next time.
+                    BridgeKeychain.shared.clearAnisetteIdentity(
+                        for: serverURL.absoluteString)
+                }
                 lastError = error
+                guard index < candidates.count - 1 else { throw error }
+                NSLog("[Amethyst] MemoryLimitBridge Apple auth via %@ failed (%@); trying next anisette server",
+                      serverURL.host ?? "?",
+                      unavailable ? "GrandSlam 503" : "token refused -80046")
             }
         }
         guard let authentication else { throw lastError! }
@@ -221,6 +463,10 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
             throw BridgeError.message("No developer teams were returned for this Apple Account.")
         }
 
+        if anisetteServerAuto, let authenticatedServerURL {
+            // Auto starts with the server that signed in last.
+            anisetteServerURL = authenticatedServerURL.absoluteString
+        }
         lock.lock()
         account = authentication.account
         session = authentication.session
@@ -276,6 +522,15 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
         let text = (error as? LocalizedError)?.errorDescription
             ?? (error as NSError).localizedDescription
         return text.contains("503") && text.contains("Service Temporarily Unavailable")
+    }
+
+    /// True when Apple refused the sign-in token for the anisette
+    /// data's ADI library (-80046): another library's server may
+    /// still be accepted, so Auto falls through.
+    private static func isTokenRefusal(_ error: Error) -> Bool {
+        let text = (error as? LocalizedError)?.errorDescription
+            ?? (error as NSError).localizedDescription
+        return text.contains("-80046")
     }
 
     private func performFetchAppIDs(teamIdentifier: String) async throws -> [AppID] {
@@ -544,8 +799,9 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
         }
     }
 
-    private func fetchAnisetteData(serverURL: URL? = nil, forceFreshIdentity: Bool = false) async throws -> AnisetteData {
-        let serverURL = serverURL ?? anisetteServerURLs[0]
+    private func fetchAnisetteData(serverURL: URL? = nil) async throws -> AnisetteData {
+        let serverURL = serverURL ?? URL(string: anisetteServerURL)
+            ?? URL(string: Self.defaultAnisetteServer)!
         let keychain = BridgeKeychain.shared
         // One-time wipe: identities provisioned by builds 60-63 were
         // created under the mismatched hardcoded client identity, so
@@ -560,13 +816,22 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
         let identity = await fetchClientIdentity(serverURL: serverURL)
         DeveloperPortal.shared.customHeaders.grandSlam.userAgent = identity.userAgent
         DeveloperPortal.shared.customHeaders.appleAuth.userAgent = identity.userAgent
-        if forceFreshIdentity {
-            keychain.anisetteDeviceIdentifier = nil
-            keychain.adiBlob = nil
+        // One saved identity per server: an identity provisioned
+        // through one ADI library is refused by the others
+        // (-45061), so falling through in Auto must not overwrite
+        // the identity the previous server will accept next time.
+        // Builds before the picker kept a single identity, used
+        // with ani.sidestore.io (or new.ani.sidestore.io after a
+        // fall-through); it is adopted as that server's identity.
+        var saved = keychain.anisetteIdentity(for: serverURL.absoluteString)
+        if saved.identifier == nil,
+           ["ani.sidestore.io", "new.ani.sidestore.io"].contains(serverURL.host ?? ""),
+           let legacyIdentifier = keychain.anisetteDeviceIdentifier {
+            saved = (legacyIdentifier, keychain.adiBlob)
         }
-        let savedIdentifier = forceFreshIdentity ? nil : keychain.anisetteDeviceIdentifier
+        let savedIdentifier = saved.identifier
         let identifier = savedIdentifier ?? UUID()
-        let savedBlob = savedIdentifier == nil ? nil : keychain.adiBlob
+        let savedBlob = savedIdentifier == nil ? nil : saved.blob
         NSLog("[Amethyst] MemoryLimitBridge anisette server=%@ savedIdentifier=%@ savedBlob=%@",
               serverURL.host ?? "?",
               savedIdentifier == nil ? "no" : "yes",
@@ -589,15 +854,15 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
             where savedBlob != nil && payload.contains("-45061") {
             // Provisioning expired; retry once with a fresh session.
             NSLog("[Amethyst] MemoryLimitBridge anisette provisioning expired, retrying fresh")
-            keychain.adiBlob = nil
             result = try await manager.fetchAnisetteData(identifier: identifier, headers: headers)
         }
 
         if let newBlob = result.newAdiBlob {
-            keychain.anisetteDeviceIdentifier = identifier
-            keychain.adiBlob = newBlob
+            keychain.setAnisetteIdentity(identifier: identifier, blob: newBlob,
+                                         for: serverURL.absoluteString)
+            let readBack = keychain.anisetteIdentity(for: serverURL.absoluteString)
             NSLog("[Amethyst] MemoryLimitBridge anisette identity saved=%@",
-                  keychain.anisetteDeviceIdentifier == identifier && keychain.adiBlob == newBlob ? "yes" : "NO")
+                  readBack.identifier == identifier && readBack.blob == newBlob ? "yes" : "NO")
         } else {
             NSLog("[Amethyst] MemoryLimitBridge anisette fetch returned no new ADI blob (savedIdentifier was %@)",
                   savedIdentifier == nil ? "no" : "yes")
@@ -673,6 +938,31 @@ private final class BridgeKeychain {
             return String(data: data, encoding: .utf8)
         }
         set { write(key: "clientInfoIdentityVersion", data: newValue?.data(using: .utf8)) }
+    }
+
+    /// The saved anisette identity for one server address.
+    func anisetteIdentity(for address: String) -> (identifier: UUID?, blob: Data?) {
+        let suffix = "|" + address.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let identifier = read(key: "anisetteDeviceIdentifier" + suffix)
+            .flatMap { String(data: $0, encoding: .utf8) }
+            .flatMap(UUID.init(uuidString:))
+        return (identifier, identifier == nil ? nil : read(key: "adiBlob" + suffix))
+    }
+
+    func setAnisetteIdentity(identifier: UUID, blob: Data, for address: String) {
+        let suffix = "|" + address.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        write(key: "anisetteDeviceIdentifier" + suffix,
+              data: identifier.uuidString.data(using: .utf8))
+        write(key: "adiBlob" + suffix, data: blob)
+    }
+
+    func clearAnisetteIdentity(for address: String) {
+        let suffix = "|" + address.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        write(key: "anisetteDeviceIdentifier" + suffix, data: nil)
+        write(key: "adiBlob" + suffix, data: nil)
     }
 
     private func read(key: String) -> Data? {
