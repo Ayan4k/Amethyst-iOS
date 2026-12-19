@@ -40,7 +40,9 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
     // LiveContainer); new.ani.sidestore.io provisioned an identity
     // GrandSlam answered with HTTP 503 on builds 61-63, and the
     // identity was never persisted (savedIdentifier=no in the log).
-    // Sign-in falls through to the next server on a GrandSlam 503.
+    // Sign-in falls through to the next server when fetching anisette
+    // data from one fails (for example a TLS error reaching that host)
+    // and on a GrandSlam 503.
     private let anisetteServerURLs = [
         URL(string: "https://ani.sidestore.io")!,
         URL(string: "https://new.ani.sidestore.io")!
@@ -67,6 +69,11 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
     private var teams: [Team] = []
     private var selectedTeam: Team?
     private var appIDs: [AppID] = []
+    // The anisette server that produced the identity Apple accepted at
+    // sign-in. Later authenticated requests must keep using it instead
+    // of reverting to the first server, which may be the unreachable
+    // one sign-in fell through from.
+    private var signedInAnisetteServerURL: URL?
 
     private override init() {
         super.init()
@@ -152,6 +159,7 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
         teams = []
         selectedTeam = nil
         appIDs = []
+        signedInAnisetteServerURL = nil
         lock.unlock()
         NSLog("[Amethyst] MemoryLimitBridge signed out")
     }
@@ -163,23 +171,39 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
         password: String,
         verificationCodeHandler: @escaping (@escaping (String?) -> Void) -> Void
     ) async throws -> [Team] {
-        // Try each anisette server in order. A GrandSlam 503 means the
+        // Try each anisette server in order. Failing to fetch anisette
+        // data from one server (a TLS or other connection error to that
+        // host, as in the iPad log where ani.sidestore.io could not be
+        // reached securely) must not end sign-in while another server
+        // remains untried. A GrandSlam 503 likewise means the
         // provisioning identity that server produced was rejected, so
         // discard it and fall through to the next server with a fresh
         // identity instead of failing sign-in outright.
         var authentication: AuthSession?
+        var authenticatedServerURL: URL?
         var lastError: Error?
         for (index, serverURL) in anisetteServerURLs.enumerated() {
             NSLog("[Amethyst] MemoryLimitBridge fetching anisette data from %@",
                   serverURL.host ?? serverURL.absoluteString)
-            let anisetteData = try await fetchAnisetteData(
-                serverURL: serverURL, forceFreshIdentity: index > 0)
+            let anisetteData: AnisetteData
+            do {
+                anisetteData = try await fetchAnisetteData(
+                    serverURL: serverURL, forceFreshIdentity: index > 0)
+            } catch {
+                lastError = error
+                guard index < anisetteServerURLs.count - 1 else { throw error }
+                let nsError = error as NSError
+                NSLog("[Amethyst] MemoryLimitBridge anisette fetch via %@ failed (\(nsError.domain) \(nsError.code): %@); trying next anisette server",
+                      serverURL.host ?? "?", error.localizedDescription)
+                continue
+            }
             NSLog("[Amethyst] MemoryLimitBridge authenticating with Apple (gsa.apple.com)")
             do {
                 authentication = try await authenticateWithApple(
                     appleID: appleID, password: password,
                     anisetteData: anisetteData,
                     verificationCodeHandler: verificationCodeHandler)
+                authenticatedServerURL = serverURL
                 break
             } catch {
                 guard Self.isGrandSlamUnavailable(error) else { throw error }
@@ -203,9 +227,11 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
         teams = fetchedTeams
         selectedTeam = fetchedTeams.first
         appIDs = []
+        signedInAnisetteServerURL = authenticatedServerURL
         lock.unlock()
 
-        NSLog("[Amethyst] MemoryLimitBridge signed in, %d team(s)", fetchedTeams.count)
+        NSLog("[Amethyst] MemoryLimitBridge signed in via %@, %d team(s)",
+              authenticatedServerURL?.host ?? "?", fetchedTeams.count)
         return fetchedTeams
     }
 
@@ -464,7 +490,10 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
     }
 
     private func applyAuthHeaders(to request: inout URLRequest, session: Session) async throws {
-        let anisetteData = try await fetchAnisetteData()
+        lock.lock()
+        let serverURL = signedInAnisetteServerURL
+        lock.unlock()
+        let anisetteData = try await fetchAnisetteData(serverURL: serverURL)
         AnisetteDataManager.toHTTPHeaders(data: anisetteData).forEach {
             request.setValue($0.value, forHTTPHeaderField: $0.key)
         }
@@ -508,7 +537,8 @@ public final class AMEMemoryLimitBridge: NSObject, @unchecked Sendable {
                   serverURL.host ?? "?", clientInfo)
             return ClientIdentity(clientInfo: clientInfo, userAgent: userAgent)
         } catch {
-            NSLog("[Amethyst] MemoryLimitBridge client_info fetch from %@ failed (%@), using fallback identity",
+            let nsError = error as NSError
+            NSLog("[Amethyst] MemoryLimitBridge client_info fetch from %@ failed (\(nsError.domain) \(nsError.code): %@), using fallback identity",
                   serverURL.host ?? "?", error.localizedDescription)
             return fallback
         }
