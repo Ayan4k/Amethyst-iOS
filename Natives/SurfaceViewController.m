@@ -606,9 +606,9 @@ static __weak SurfaceViewController *touchOwner;
     self.mousePointerView.hidden = directTouch || isGrabbing || !virtualMouseEnabled;
 
     // Update virtual mouse appearance (shape, color, custom image, scale)
-    CGSize cursorSize = [VirtualMouseCursor currentCursorSize];
-    virtualMouseFrame = CGRectMake(self.view.frame.size.width / 2, self.view.frame.size.height / 2, cursorSize.width, cursorSize.height);
-    self.mousePointerView.frame = virtualMouseFrame;
+    virtualMouseFrame.size = [VirtualMouseCursor currentCursorSize];
+    self.mousePointerView.bounds = (CGRect){CGPointZero, virtualMouseFrame.size};
+    [self positionVirtualMouse];
     [VirtualMouseCursor applyCurrentCursorToImageView:self.mousePointerView];
 
     self.shouldHideControlsFromRecording = getPrefFloat(@"control.recording_hide");
@@ -756,7 +756,7 @@ static __weak SurfaceViewController *touchOwner;
         CallbackBridge_nativeSendCursorPos(ACTION_DOWN, lastVirtualMousePoint.x * screenScale, lastVirtualMousePoint.y * screenScale);
         virtualMouseFrame.origin.x = self.view.frame.size.width / 2;
         virtualMouseFrame.origin.y = self.view.frame.size.height / 2;
-        self.mousePointerView.frame = virtualMouseFrame;
+        [self positionVirtualMouse];
     }
     self.scrollPanGesture.enabled = !directTouch && !isGrabbing;
     self.mousePointerView.hidden = directTouch || isGrabbing || !virtualMouseEnabled;
@@ -916,6 +916,13 @@ static __weak SurfaceViewController *touchOwner;
     return touch == nil || touch.phase == UITouchPhaseEnded || touch.phase == UITouchPhaseCancelled;
 }
 
+// The cursor layer translates centered shapes by half their size. Setting
+// the view's frame with that transform active would move the hotspot.
+- (void)positionVirtualMouse {
+    self.mousePointerView.center = CGPointMake(CGRectGetMidX(virtualMouseFrame),
+                                               CGRectGetMidY(virtualMouseFrame));
+}
+
 - (void)sendTouchPoint:(CGPoint)location withEvent:(int)event
 {
     CGFloat screenScale = self.screenScale;
@@ -933,7 +940,7 @@ static __weak SurfaceViewController *touchOwner;
             virtualMouseFrame.origin.x = clamp(virtualMouseFrame.origin.x, 0, self.surfaceView.frame.size.width);
             virtualMouseFrame.origin.y = clamp(virtualMouseFrame.origin.y, 0, self.surfaceView.frame.size.height);
             lastVirtualMousePoint = location;
-            self.mousePointerView.frame = virtualMouseFrame;
+            [self positionVirtualMouse];
             CallbackBridge_nativeSendCursorPos(event, virtualMouseFrame.origin.x * screenScale, virtualMouseFrame.origin.y * screenScale);
             return;
         }
@@ -1062,13 +1069,13 @@ static __weak SurfaceViewController *touchOwner;
 }
 
 - (BOOL)prefersPointerLocked {
-    return GCMouse.mice.count > 0 && (isGrabbing || virtualMouseEnabled);
+    return isGrabbing && GCMouse.mice.count > 0;
 }
 
 - (void)registerMouseCallbacks:(GCMouse *)mouse {
     NSLog(@"Input: Got mouse %@", mouse);
     mouse.mouseInput.mouseMovedHandler = ^(GCMouseInput * _Nonnull mouse, float deltaX, float deltaY) {
-        if (!self.view.window.windowScene.pointerLockState.locked) {
+        if (!isGrabbing || !self.view.window.windowScene.pointerLockState.locked) {
             return;
         }
         [self sendTouchPoint:CGPointMake(deltaX, -deltaY) withEvent:ACTION_MOVE_MOTION];
@@ -1148,26 +1155,38 @@ static __weak SurfaceViewController *touchOwner;
     }
 }
 
-- (void)surfaceOnHover:(UIGestureRecognizer *)sender {
+// UIKit already applied pointer acceleration. Keep these absolute positions
+// separate from finger deltas, mouseSpeed and the controller's relative motion.
+- (void)syncSystemPointer:(CGPoint)point event:(int)event {
     if (isGrabbing) return;
-    
-    CGPoint point = [sender locationInView:self.rootView];
-    // NSLog(@"Mouse move!!");
-    // NSLog(@"Mouse pos = %f, %f", point.x, point.y);
-    switch (sender.state) {
-        case UIGestureRecognizerStateBegan:
-            [self sendTouchPoint:point withEvent:ACTION_DOWN];
-            break;
-        case UIGestureRecognizerStateChanged:
-            [self sendTouchPoint:point withEvent:ACTION_MOVE];
-            break;
-        case UIGestureRecognizerStateEnded:
-        case UIGestureRecognizerStateCancelled:
-            [self sendTouchPoint:point withEvent:ACTION_UP];
-            break;
-        default:
-            // point = CGPointMake(-1, -1);
-            break;
+    CGRect bounds = self.touchView.bounds;
+    CGSize size = self.surfaceView.bounds.size;
+    if (CGRectIsEmpty(bounds) || size.width <= 0 || size.height <= 0 ||
+        !isfinite(point.x) || !isfinite(point.y)) return;
+
+    // The touch view stays on the device even when the game is on AirPlay.
+    CGFloat x = clamp((point.x - bounds.origin.x) / bounds.size.width, 0, 1);
+    CGFloat y = clamp((point.y - bounds.origin.y) / bounds.size.height, 0, 1);
+    virtualMouseFrame.origin = CGPointMake(x * size.width, y * size.height);
+    [self positionVirtualMouse];
+
+    // Match the units used by CallbackBridge_nativeSendCursorPos. Vulkan
+    // normalizes by its logical size and input scale, other paths by window size.
+    RenderSurfaceGeometry geometry;
+    if (AmethystSDL3InputActive() && AMReadVulkanGeometry(&geometry)) {
+        CGFloat scale = geometry.screenScale * geometry.resolutionScale;
+        CallbackBridge_nativeSendCursorPos(event, x * geometry.logicalWidth * scale,
+                                           y * geometry.logicalHeight * scale);
+    } else if (windowWidth > 0 && windowHeight > 0) {
+        CallbackBridge_nativeSendCursorPos(event, x * windowWidth, y * windowHeight);
+    }
+}
+
+- (void)surfaceOnHover:(UIGestureRecognizer *)sender {
+    // A hover can end when a drag begins. Its final location may be invalid.
+    if (sender.state == UIGestureRecognizerStateBegan || sender.state == UIGestureRecognizerStateChanged) {
+        [self syncSystemPointer:[sender locationInView:self.touchView]
+                          event:sender.state == UIGestureRecognizerStateBegan ? ACTION_DOWN : ACTION_MOVE];
     }
 }
 
@@ -1572,7 +1591,9 @@ int touchesMovedCount;
     for (UITouch *touch in touches) {
         if ([self routeDirectTouch:touch action:AMDown]) continue;
         if (touch.type == UITouchTypeIndirectPointer) {
-            continue; // handle this in a different place
+            // GCMouse delivers button events. Only synchronize the location here.
+            [self syncSystemPointer:[touch locationInView:self.touchView] event:ACTION_DOWN];
+            continue;
         }
         CGPoint locationInView = [touch locationInView:self.rootView];
         CGFloat screenScale = [[UIScreen mainScreen] scale];
@@ -1597,11 +1618,8 @@ int touchesMovedCount;
     for (UITouch *touch in touches) {
         if ([self routeDirectTouch:touch action:AMMotion]) continue;
         if (touch.type == UITouchTypeIndirectPointer) {
-            if (!isGrabbing && !virtualMouseEnabled) {
-                CGPoint point = [touch locationInView:self.rootView];
-                [self sendTouchPoint:point withEvent:ACTION_MOVE];
-            }
-            continue; // handle this in a different place
+            [self syncSystemPointer:[touch locationInView:self.touchView] event:ACTION_MOVE];
+            continue;
         }
         if (self.hotbarTouch != touch && [self isTouchInactive:self.primaryTouch]) {
             // Replace the inactive touch with the current active touch
@@ -1618,7 +1636,10 @@ int touchesMovedCount;
     for (UITouch *touch in touches) {
         if ([self routeDirectTouch:touch action:touch.phase == UITouchPhaseCancelled ? AMCancel : AMUp]) continue;
         if (touch.type == UITouchTypeIndirectPointer) {
-            continue; // handle this in a different place
+            if (touch.phase == UITouchPhaseEnded) {
+                [self syncSystemPointer:[touch locationInView:self.touchView] event:ACTION_UP];
+            }
+            continue;
         }
         [self sendTouchEvent:touch withUIEvent:event withEvent:ACTION_UP];
     }
