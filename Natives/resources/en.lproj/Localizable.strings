@@ -261,6 +261,8 @@
 "preference.title.appearance-auto" = "Auto (system)";
 "preference.title.appearance-light" = "Light";
 "preference.title.appearance-dark" = "Dark";
+"preference.title.background_blur" = "Background blur";
+"preference.detail.background_blur" = "Softens your custom background or wallpaper so text stays readable. Turn it off to see the image sharp.";
 "preference.title.animated_background" = "Animated background";
 "preference.detail.animated_background" = "Calm stars drift behind the menu. Pauses in game, in the background, and when battery saver is active.";
 "preference.title.tinted_glass" = "Tinted glass";

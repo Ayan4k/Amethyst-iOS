@@ -133,6 +133,7 @@
             @"christmas_theme": @"christmas snow theme holiday festive winter xmas",
             @"theme_pack": @"theme pack amethyst purple midnight christmas appearance color background",
             @"appearance": @"appearance dark light mode auto system theme night",
+            @"background_blur": @"background blur wallpaper sharp photo theme appearance",
             @"animated_background": @"animated background stars particles motion theme",
             @"tinted_glass": @"tinted glass liquid capsule tint play profile",
             @"battery_saver": @"battery saver low power energy effects snow stars",

@@ -52,6 +52,10 @@ NSString *getAppearanceSetting(void);
 // on, subtle). Paused in the background, in game, and by battery saver.
 BOOL isAnimatedBackgroundEnabled(void);
 
+// Blur overlay over the custom background / wallpaper (Settings >
+// General, default on for readability). Off shows the image sharp.
+BOOL isBackgroundBlurEnabled(void);
+
 // Liquid Glass capsules take a subtle tint from the accent / custom
 // background (Settings > General, default on). The Play capsule keeps
 // its established accent tint either way; the toggle controls the

@@ -100,6 +100,7 @@
             @"hidden_sidebar": @(realUIIdiom == UIUserInterfaceIdiomPhone),
             @"appicon": @"AppIcon-Light",
             @"custom_background": @NO,
+            @"background_blur": @YES,
             @"custom_color": @"",
             @"christmas_theme": @YES,
             @"theme_pack": @"None",

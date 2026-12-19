@@ -337,6 +337,10 @@ BOOL isAnimatedBackgroundEnabled(void) {
     return getPrefBool(@"general.animated_background");
 }
 
+BOOL isBackgroundBlurEnabled(void) {
+    return getPrefBool(@"general.background_blur");
+}
+
 BOOL isTintedGlassEnabled(void) {
     return getPrefBool(@"general.tinted_glass");
 }

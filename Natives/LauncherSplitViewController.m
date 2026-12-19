@@ -187,7 +187,7 @@ extern NSMutableDictionary *prefDict;
     UIImage *image = getCustomBackgroundImage();
     self.customBackgroundView.image = image;
     self.customBackgroundView.hidden = image == nil;
-    self.customBackgroundOverlay.hidden = image == nil;
+    self.customBackgroundOverlay.hidden = image == nil || !isBackgroundBlurEnabled();
     // A custom photo wins over the theme-pack gradient.
     BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
     NSArray<UIColor *> *gradient = image ? nil : getThemeGradientColors(dark);

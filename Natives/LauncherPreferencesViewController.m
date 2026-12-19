@@ -218,6 +218,15 @@
               @"enableCondition": whenNotInGame,
               @"action": ^void(){ [self openWallpaperLibrary]; }
             },
+            @{@"key": @"background_blur",
+              @"hasDetail": @YES,
+              @"icon": @"drop.halffull",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame,
+              @"action": ^(BOOL enabled){
+                  applyCustomTheme(); // blur overlay updates live
+              }
+            },
             @{@"key": @"custom_color",
               @"hasDetail": @YES,
               @"icon": @"paintpalette",
