@@ -4622,8 +4622,7 @@ def patch_pixel_format_264(data: bytes) -> bytes:
     (R8_SINT -> R8Sint, RGBA32_UINT -> RGBA32Uint for the terrain
     vertex texel buffer, R32_FLOAT -> R32Float, ...); the 263/264
     sets truncated it to four entries. This restores the full map
-    for the shipped 26.4 GpuFormat ordinal order (verified against
-    the client jar; classes264 only ever runs on 26.4), keeping
+    for the shared 26.3 and 26.4 GpuFormat ordinal order, keeping
     RGBA8Unorm as the default for anything out of range.
     """
     owner = "com/metallum/client/metal/render/mtl/MTLPixelFormat"
@@ -5065,7 +5064,49 @@ def patch_compiler_264(data: bytes) -> bytes:
     else:
         data = bytes(out)
 
-    # amethystFixMsl(String) -> String, straight-line replaceAll.
+    return patch_msl_keywords(data)
+
+
+def patch_fabric_261(data: bytes) -> bytes:
+    """26.1 has an agent backend but no bundled MetalUniversal mod."""
+    owner = "com/metallum/agent/MetallumAgent"
+    entries, _ = _constant_pool(data)
+    fabric = _find_ref(entries, owner, "isFabricLoaderPresent", "()Z")
+    legacy = _find_ref(entries, owner, "is261", "()Z")
+    if not fabric or not legacy:
+        raise SystemExit("patch-metallum-agent: missing Fabric/version checks")
+
+    def build(first):
+        # isFabricLoaderPresent() & !is261(). The agent's existing 26.3
+        # exception and the 26.2 Fabric mod handoff remain unchanged.
+        code = struct.pack(">BHBH", 0xB8, fabric, 0xB8, legacy)
+        return [], {}, code + b"\x04\x82\x7e\xac", 3, 0
+
+    name = "amethystCheckFabricMod"
+    data = _add_method(data, 0x000A, name, "()Z", build)
+    return _rewrite_invoke(data, "premain",
+                           (owner, "isFabricLoaderPresent", "()Z"),
+                           (owner, name, "()Z"))
+
+
+def patch_cloud_format_261(data: bytes) -> bytes:
+    """RED8I stores signed cell offsets for isamplerBuffer CloudFaces."""
+    entries, _ = _constant_pool(data)
+    owner = "com/metallum/client/metal/render/mtl/MTLPixelFormat"
+    unsigned = _find_ref(entries, owner, "R8Uint")
+    signed = _find_ref(entries, owner, "R8Sint")
+    _, start, size = _method_code(data, entries, "from")
+    code = data[start:start + size]
+    # Only change the RED8I switch arm, never the enum's own initialization.
+    if unsigned and signed and code[52] == 0xB2:
+        ref = struct.unpack_from(">H", code, 53)[0]
+        if ref in (unsigned, signed):
+            return data[:start+53] + struct.pack(">H", signed) + data[start+55:]
+    raise SystemExit("patch-metallum-agent: unexpected 26.1 RED8I mapping")
+
+
+def patch_msl_keywords(data: bytes) -> bytes:
+    """Rename reserved MSL function names in both RenderPearl cloud shaders."""
     def fix_build(first):
         regex = rb"\b(vertex|fragment|kernel)(\s*)\("
         repl = rb"$1_compat$2("
@@ -5175,7 +5216,7 @@ def main() -> None:
                 data = patch_class(data)
             if info.filename == AGENT_CLASS:
                 data = patch_agent_level_extractor_probe(
-                    patch_premain(data)
+                    patch_fabric_261(patch_premain(data))
                 )
             if info.filename == DEVICE_CLASS:
                 data = _silence_prints(
@@ -5206,7 +5247,16 @@ def main() -> None:
                         patch_render_pass_264(data)
                     )
                 )
-            if info.filename == PIXEL_FORMAT_CLASS:
+            if info.filename == PIXEL_FORMAT_CLASS.replace("classes264/", "classes261/"):
+                data = patch_cloud_format_261(data)
+            # 26.3 and 26.4 share the GpuFormat ordinal layout and the
+            # signed R8 CloudFaces buffer. Keep 26.4-only pass changes out
+            # of the 26.3 backend, including Fabric 26.3's agent route.
+            if info.filename == COMPILER_CLASS.replace("classes264/", "classes263/"):
+                data = patch_msl_keywords(data)
+            if info.filename == RENDER_PASS_CLASS.replace("classes264/", "classes263/"):
+                data = patch_render_pass_texel_264(data)
+            if info.filename in (PIXEL_FORMAT_CLASS, PIXEL_FORMAT_CLASS.replace("classes264/", "classes263/")):
                 data = patch_pixel_format_264(data)
             if info.filename == PIPELINE_CLASS:
                 data = patch_pipeline_264(data)
