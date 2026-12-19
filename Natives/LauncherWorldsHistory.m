@@ -571,7 +571,7 @@ static NSString *AMEUniqueWorldName(NSString *base, NSString *savesDir) {
         [[UIBarButtonItem alloc] initWithTitle:localize(@"worlds.import", nil)
             style:UIBarButtonItemStylePlain target:self action:@selector(actionImport)],
         [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"person.crop.rectangle"]
-            style:UIBarButtonItemStylePlain target:self action:@selector(actionPickProfile)],
+            style:UIBarButtonItemStylePlain target:self action:@selector(actionPickProfile:)],
     ];
     [self reloadWorlds];
 }
@@ -1088,7 +1088,7 @@ static NSString *AMEUniqueWorldName(NSString *base, NSString *savesDir) {
     self.title = [formatter stringFromDate:self.entry[@"date"]];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemAction
-        target:self action:@selector(actionShare)];
+        target:self action:@selector(actionShare:)];
 
     UITextView *textView = [UITextView new];
     textView.editable = NO;
