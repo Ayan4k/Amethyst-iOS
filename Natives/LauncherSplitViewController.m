@@ -134,9 +134,9 @@ extern NSMutableDictionary *prefDict;
     self.snowEmitter.emitterCells = @[
         // Far, mid and near layers: small slow flakes behind, bigger
         // faster ones in front, like real snowfall depth.
-        [self snowCellWithBirthRate:14 scale:0.18 velocity:38 drift:-4],
-        [self snowCellWithBirthRate:10 scale:0.30 velocity:58 drift:3],
-        [self snowCellWithBirthRate:6 scale:0.45 velocity:82 drift:6],
+        [self snowCellWithBirthRate:18 scale:0.10 velocity:34 drift:-4],
+        [self snowCellWithBirthRate:14 scale:0.16 velocity:52 drift:3],
+        [self snowCellWithBirthRate:8 scale:0.24 velocity:74 drift:6],
     ];
     [self.snowView.layer addSublayer:self.snowEmitter];
     [NSNotificationCenter.defaultCenter addObserver:self
