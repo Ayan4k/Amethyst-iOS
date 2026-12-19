@@ -128,7 +128,7 @@ void init_loadCustomJvmFlags(int* argc, const char** argv) {
     }
 }
 
-static BOOL versionHasVulkanBackend(NSString *versionId) {
+static BOOL versionAtLeast26(NSString *versionId, int minimumMinor) {
     if (![versionId isKindOfClass:NSString.class]) return NO;
     NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"(?<![\\d.])(\\d{2})\\.(\\d+)" options:0 error:nil];
     __block BOOL found = NO;
@@ -136,7 +136,7 @@ static BOOL versionHasVulkanBackend(NSString *versionId) {
                       usingBlock:^(NSTextCheckingResult *m, NSMatchingFlags f, BOOL *stop) {
         int major = [versionId substringWithRange:[m rangeAtIndex:1]].intValue;
         int minor = [versionId substringWithRange:[m rangeAtIndex:2]].intValue;
-        if (major > 26 || (major == 26 && minor >= 2)) {
+        if (major > 26 || (major == 26 && minor >= minimumMinor)) {
             found = YES;
             *stop = YES;
         }
@@ -363,7 +363,7 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
 
         // Setup AME_RENDERER
         NSString *renderer = [PLProfiles resolveKeyForCurrentProfile:@"renderer"];
-        gameHasVulkanBackend = versionHasVulkanBackend(targetInfo[@"id"]) || versionHasVulkanBackend(targetInfo[@"inheritsFrom"]);
+        gameHasVulkanBackend = versionAtLeast26(targetInfo[@"id"], 2) || versionAtLeast26(targetInfo[@"inheritsFrom"], 2);
         if (ame_renderer_from_name(renderer.UTF8String) == AME_RENDERER_AUTO) {
             // zink is the default: it serves GL itself and reaches Vulkan through the loader underneath,
             // so one renderer covers both a game on OpenGL and a game on Vulkan
@@ -387,16 +387,20 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
             // Vanilla Metal, which never touches glslang.
             BOOL packaged = [files fileExistsAtPath:agent] && [files fileExistsAtPath:nativeLib]
                 && [files fileExistsAtPath:spvcLib];
+            // 26.1 has GpuBackend but predates Vulkan. Its agent transforms
+            // Minecraft directly, so keep the Vulkan surface gate separate.
+            BOOL supportsMetal = gameHasVulkanBackend || versionAtLeast26(targetInfo[@"id"], 1)
+                || versionAtLeast26(targetInfo[@"inheritsFrom"], 1);
             NSLog(@"[Metallum] selected gameHasBackendInterface=%@ agent=%@ libmetallum=%@ libspvc=%@ libglslang=%@",
-                  gameHasVulkanBackend ? @"YES" : @"NO",
+                  supportsMetal ? @"YES" : @"NO",
                   [files fileExistsAtPath:agent] ? @"present" : @"missing",
                   [files fileExistsAtPath:nativeLib] ? @"present" : @"missing",
                   [files fileExistsAtPath:spvcLib] ? @"present" : @"missing",
                   [files fileExistsAtPath:glslangLib] ? @"present" : @"missing");
-            if (!gameHasVulkanBackend) {
-                NSLog(@"[Metallum] fallback to Zink: metallum needs Minecraft 26.2+ (26.x graphics backend)");
+            if (!supportsMetal) {
+                NSLog(@"[Metallum] fallback to Zink: metallum needs Minecraft 26.1+ (26.x graphics backend)");
                 showDialog(localize(@"Error", nil),
-                    @"Metal (metallum) needs Minecraft 26.2 or newer. Launching with Zink instead.");
+                    @"Metal (metallum) needs Minecraft 26.1 or newer. Launching with Zink instead.");
                 renderer = @RENDERER_NAME_VK_ZINK;
             } else if (!packaged) {
                 NSLog(@"[Metallum] fallback to Zink: metallum agent/native libraries are not packaged in this build");

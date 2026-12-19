@@ -31,7 +31,10 @@
     [options setDefaultForKey:@"simulationDistance" value:@"5"];
     // Lighter defaults for fresh options.txt only; existing players keep theirs.
     [options setDefaultForKey:@"graphicsMode" value:@"0"]; // fast
-    [options setDefaultForKey:@"renderClouds" value:@"\"false\""];
+    // Let Minecraft choose its cloud quality on Metal. Never override a saved choice.
+    if (!getenv("AME_METALLUM")) {
+        [options setDefaultForKey:@"renderClouds" value:@"\"false\""];
+    }
     [options setDefaultForKey:@"entityShadows" value:@"false"];
     [options setDefaultForKey:@"biomeBlendRadius" value:@"0"];
     [options setDefaultForKey:@"entityDistanceScaling" value:@"0.5"];
@@ -64,8 +67,8 @@
         return;
     }
 
-    self.lineList = [contents componentsSeparatedByCharactersInSet:
-                                  [NSCharacterSet newlineCharacterSet]];
+    self.lineList = [[contents componentsSeparatedByCharactersInSet:
+                                  [NSCharacterSet newlineCharacterSet]] mutableCopy];
 }
 
 - (void)ensureLoaded {

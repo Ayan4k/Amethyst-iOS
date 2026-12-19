@@ -627,6 +627,7 @@ endif
 	test -s $(SOURCEDIR)/Natives/resources/mods_preload/MetalUniversal-1.0.2+mc26.4.1.jar || exit 1
 	cp $(SOURCEDIR)/Natives/resources/mods_preload/MetalUniversal-1.0.2+mc26.4.1.jar $(WORKINGDIR)/AngelAuraAmethyst.app/mods_preload/ || exit 1
 	cp $(WORKINGDIR)/metallum/libmetallum.dylib $(WORKINGDIR)/metallum/libmetallum_iris.dylib $(WORKINGDIR)/metallum/libspvc.dylib $(WORKINGDIR)/metallum/libglslang.dylib $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1
+	python3 $(SOURCEDIR)/scripts/patch-metallum-textures.py $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks || exit 1
 	# The metallum dylibs arrive adhoc-signed by upstream, and that signature
 	# is rejected on device (dlopen: code signature invalid, MetalNativeBridge
 	# falls back to extracting its jar copy into tmp, which iOS also refuses).
