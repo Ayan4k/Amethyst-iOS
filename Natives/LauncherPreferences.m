@@ -525,7 +525,7 @@ static UIView *AMGlassCardBackground(BOOL selected) {
     if (glassEffectClass) {
         effect = [glassEffectClass effectWithStyle:0];
         [(id)effect setValue:[getAccentColor()
-            colorWithAlphaComponent:selected ? 0.35 : 0.10]
+            colorWithAlphaComponent:selected ? 0.45 : 0.22]
                       forKey:@"tintColor"];
     } else {
         effect = [UIBlurEffect effectWithStyle:
@@ -537,7 +537,7 @@ static UIView *AMGlassCardBackground(BOOL selected) {
     glass.userInteractionEnabled = NO;
     glass.layer.cornerRadius = 16;
     glass.layer.cornerCurve = kCACornerCurveContinuous;
-    glass.layer.borderWidth = 1;
+    glass.layer.borderWidth = 1.5;
     glass.clipsToBounds = YES;
     glass.translatesAutoresizingMaskIntoConstraints = NO;
     [container addSubview:glass];
@@ -586,8 +586,10 @@ static void AMStyleGlassCardCell(UIView *cell) {
     // an appearance flip never leaves the wrong colour behind.
     BOOL dark = cell.traitCollection.userInterfaceStyle ==
         UIUserInterfaceStyleDark;
-    UIColor *border = dark ? [UIColor colorWithWhite:1.0 alpha:0.28]
-                           : [UIColor colorWithWhite:0.0 alpha:0.14];
+    // Strongly tinted with the accent colour so the card edge stays
+    // visible even over a bright, sharp (unblurred) wallpaper.
+    UIColor *border = [getAccentColor()
+        colorWithAlphaComponent:dark ? 0.85 : 0.70];
     NSArray<UIView *> *backgrounds = nil;
     if ([cell isKindOfClass:UITableViewCell.class]) {
         UITableViewCell *tableCell = (UITableViewCell *)cell;
