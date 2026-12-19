@@ -117,10 +117,21 @@ static const NSUInteger kMaxLogLines = 2000;
 // are shared as-is; large ones are copied to a bounded head+tail file
 // (header kept for environment info, tail kept for the crash) so the
 // share sheet never has to chew through a multi-megabyte log.
-+ (NSURL *)preparedShareURLForLatestlog {
+// The previous run's log is the one worth sending: by the time a user
+// shares, latestlog.txt is the fresh run that replaced the crash they
+// are reporting. Fall back to the current log only when no old log
+// exists yet (first run).
++ (NSString *)shareableLogPath {
     const char *home = getenv("AME_HOME");
     if (!home) return nil;
-    NSString *path = [NSString stringWithFormat:@"%s/latestlog.txt", home];
+    NSString *oldPath = [NSString stringWithFormat:@"%s/latestlog.old.txt", home];
+    if ([NSFileManager.defaultManager fileExistsAtPath:oldPath]) return oldPath;
+    return [NSString stringWithFormat:@"%s/latestlog.txt", home];
+}
+
++ (NSURL *)preparedShareURLForLatestlog {
+    NSString *path = [self shareableLogPath];
+    if (!path) return nil;
     NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:path];
     if (!handle) return nil;
     unsigned long long fileSize = [handle seekToEndOfFile];
@@ -140,7 +151,7 @@ static const NSUInteger kMaxLogLines = 2000;
     NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"latestlog-share"];
     [NSFileManager.defaultManager createDirectoryAtPath:dir
         withIntermediateDirectories:YES attributes:nil error:nil];
-    NSString *sharePath = [dir stringByAppendingPathComponent:@"latestlog.txt"];
+    NSString *sharePath = [dir stringByAppendingPathComponent:path.lastPathComponent];
     NSMutableData *data = [NSMutableData dataWithData:head];
     NSString *marker = [NSString stringWithFormat:
         @"\n... (middle of log omitted for sharing: %llu bytes total, head and tail kept) ...\n",
@@ -158,7 +169,7 @@ static const NSUInteger kMaxLogLines = 2000;
         NSURL *shareURL = [self preparedShareURLForLatestlog];
         dispatch_async(dispatch_get_main_queue(), ^{
             shareInProgress = NO;
-            NSArray *items = shareURL ? @[@"latestlog.txt", shareURL] : @[@"latestlog.txt was not available"];
+            NSArray *items = shareURL ? @[shareURL.lastPathComponent, shareURL] : @[@"latestlog.old.txt was not available"];
             UIActivityViewController *activityVC = [[UIActivityViewController alloc]
                 initWithActivityItems:items applicationActivities:nil];
             UIView *anchor = sourceView ?: presenter.view;
@@ -177,12 +188,11 @@ static const NSUInteger kMaxLogLines = 2000;
 }
 
 - (NSString *)latestLogTailWithMaxCharacters:(NSUInteger)maxCharacters {
-    const char *home = getenv("AME_HOME");
-    if (!home) return @"(latestlog.txt was not available)";
+    NSString *path = [PLLogOutputView shareableLogPath];
+    if (!path) return @"(latestlog.old.txt was not available)";
 
-    NSString *path = [NSString stringWithFormat:@"%s/latestlog.txt", home];
     NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:path];
-    if (!handle) return @"(latestlog.txt was not available)";
+    if (!handle) return @"(latestlog.old.txt was not available)";
 
     // Read a bounded chunk from the end of the file: crash logs can be
     // large, and the issue URL has a practical length limit even after
@@ -199,7 +209,7 @@ static const NSUInteger kMaxLogLines = 2000;
     if (!log) {
         log = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
     }
-    if (log.length == 0) return @"(latestlog.txt was empty)";
+    if (log.length == 0) return @"(log was empty)";
 
     NSArray<NSString *> *lines = [log componentsSeparatedByString:@"\n"];
 
@@ -337,7 +347,7 @@ static const NSUInteger kMaxLogLines = 2000;
              @"- Exit code: %d\n\n"
              @"## Latest log (crash excerpt + tail)\n"
              @"```text\n%@\n```\n\n"
-             @"_The log above is excerpted to fit the issue URL. Use the share button on the crash screen if the full latestlog.txt is requested._",
+             @"_The log above is excerpted to fit the issue URL. Use the share button on the crash screen if the full log is requested._",
             appVersion, appBuild, UIDevice.currentDevice.model,
             UIDevice.currentDevice.systemName, UIDevice.currentDevice.systemVersion,
             fatalExitCode, log];

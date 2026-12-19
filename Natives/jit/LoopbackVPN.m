@@ -124,9 +124,14 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
             return;
         }
         LoopbackVPNStatus interface = [self interfaceStatus];
-        BOOL recentHandshake = self.lastWireGuardHandshakeDate &&
-            [NSDate.date timeIntervalSinceDate:self.lastWireGuardHandshakeDate] < 180;
-        if (interface == LoopbackVPNStatusWireGuardWaiting && recentHandshake && self.responderRunning) {
+        // The tunnel interface only carries 10.7.0.10 while WireGuard
+        // is actually up, and our responder is listening, so that pair
+        // already means connected. Requiring a recent handshake left
+        // the indicator spinning forever when the VPN was turned on
+        // before the app opened: no handshake or data arrives until
+        // Prepare JIT generates traffic, which is exactly when users
+        // saw it flip green.
+        if (interface == LoopbackVPNStatusWireGuardWaiting && self.responderRunning) {
             [self publishStatus:LoopbackVPNStatusWireGuardConnected];
         } else if (interface == LoopbackVPNStatusLocalDevVPNConnected) {
             [self publishStatus:LoopbackVPNStatusLocalDevVPNConnected];
@@ -213,9 +218,9 @@ static int LoopbackRandomBytes(void *ctx, uint8_t *buffer, size_t length) {
         return;
     }
     LoopbackVPNStatus interface = [self interfaceStatus];
-    BOOL recentHandshake = self.lastWireGuardHandshakeDate &&
-        [NSDate.date timeIntervalSinceDate:self.lastWireGuardHandshakeDate] < 180;
-    if (interface == LoopbackVPNStatusWireGuardWaiting && recentHandshake && self.responderRunning) {
+    // See refreshStatus: tunnel interface up + responder listening is
+    // connected, no handshake needs to have been seen this run.
+    if (interface == LoopbackVPNStatusWireGuardWaiting && self.responderRunning) {
         [self publishStatus:LoopbackVPNStatusWireGuardConnected];
     } else {
         [self publishStatus:interface];
