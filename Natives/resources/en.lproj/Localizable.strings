@@ -75,6 +75,7 @@
 "launcher.mcl.error_download" = "Failed to download %@: %@";
 
 "launcher.menu.custom_controls" = "Custom controls";
+"launcher.menu.more" = "More";
 "launcher.menu.execute_jar" = "Execute .jar";
 "launcher.menu.join_discord" = "Join our Discord";
 "launcher.menu.github" = "GitHub";

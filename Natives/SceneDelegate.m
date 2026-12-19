@@ -15,11 +15,31 @@ extern UIWindow *mainWindow;
 
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)connectionOptions {
     UIWindowScene *windowScene = (UIWindowScene *)scene;
-    self.window = [[UIWindow alloc] initWithWindowScene:windowScene];
-    self.window.frame = windowScene.coordinateSpace.bounds;
-    mainWindow = self.window;
-    launchInitialViewController(self.window);
-    [self.window makeKeyAndVisible];
+    // LiveContainer keeps the guest process alive and can reconnect
+    // this scene every time the app is reopened. Creating a fresh
+    // window + split view on every reconnect left the old window in
+    // the scene rendering underneath the new one, so the screen drew
+    // over itself and repeated with each reopen. Reuse the existing
+    // window and hide any duplicate launcher windows instead.
+    if (self.window && self.window.rootViewController &&
+        self.window.windowScene == windowScene) {
+        self.window.frame = windowScene.coordinateSpace.bounds;
+        mainWindow = self.window;
+        for (UIWindow *other in windowScene.windows) {
+            if (other != self.window &&
+                [other.rootViewController isKindOfClass:
+                    NSClassFromString(@"LauncherSplitViewController")]) {
+                other.hidden = YES;
+            }
+        }
+        [self.window makeKeyAndVisible];
+    } else {
+        self.window = [[UIWindow alloc] initWithWindowScene:windowScene];
+        self.window.frame = windowScene.coordinateSpace.bounds;
+        mainWindow = self.window;
+        launchInitialViewController(self.window);
+        [self.window makeKeyAndVisible];
+    }
     // Answer WireGuard Loopback from app open, not only from JIT setup:
     // the tunnel is usually switched on before Amethyst, and its first
     // handshake (or data under a previous run's keys) must find a

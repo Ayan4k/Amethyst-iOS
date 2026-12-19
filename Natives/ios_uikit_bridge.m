@@ -154,6 +154,12 @@ void UIKit_returnToSplitView() {
 }
 
 void launchInitialViewController(UIWindow *window) {
+    // Already showing the launcher (scene reconnect on reopen from
+    // LiveContainer): keep the existing hierarchy instead of stacking
+    // a fresh copy of the whole UI over it.
+    if ([window.rootViewController isKindOfClass:LauncherSplitViewController.class]) {
+        return;
+    }
     window.rootViewController = [[LauncherSplitViewController alloc] initWithStyle:UISplitViewControllerStyleDoubleColumn];
 #if 0
     if (getPrefBool(@"internal.internal_launch_on_boot")) {

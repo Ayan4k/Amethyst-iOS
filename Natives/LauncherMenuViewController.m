@@ -272,6 +272,7 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
 - (UIBarButtonItem *)drawUpdateButton;
 - (void)refreshUpdateButton;
 - (UIViewController *)amethystTopViewController;
+- (void)selectAccount:(UIButton *)sender;
 - (void)checkForAmethystUpdateManual:(BOOL)manual;
 @end
 
@@ -306,11 +307,86 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
         }]];
     }
     // Menu stays simple: only the main destinations above plus
-    // Custom controls. Execute .jar, Discord, GitHub, What's New,
-    // Statistics, Share log, Quick launch, Worlds, Switch account
-    // and Crash history were removed from the sidebar at Mohamed's
-    // request (2026-12-19); What's New still shows once per version
-    // and the account button stays in the top bar.
+    // Custom controls and one More row. Everything that used to
+    // crowd the sidebar (Execute .jar, Discord, GitHub, What's New,
+    // Statistics, Share log, Quick launch, Worlds, Switch account,
+    // Crash history) is back behind More as one simple list, so
+    // nothing is lost and the sidebar itself stays short.
+    __weak LauncherMenuViewController *weakMoreSelf = self;
+    [self.options addObject:(id)[LauncherMenuCustomItem
+                                 title:localize(@"launcher.menu.more", nil)
+                                 imageName:@"ellipsis.circle"
+                                 imageColor:[UIColor colorWithRed:0.55 green:0.55 blue:0.60 alpha:1]
+                                 action:^{
+        LauncherMenuViewController *menu = weakMoreSelf;
+        if (!menu) return;
+        UIViewController *top = [menu amethystTopViewController];
+        if (!top.view.window) return;
+        UIAlertController *sheet = [UIAlertController
+            alertControllerWithTitle:localize(@"launcher.menu.more", nil)
+            message:nil
+            preferredStyle:UIAlertControllerStyleActionSheet];
+        void (^addItem)(NSString *, void (^)(void)) =
+            ^(NSString *title, void (^handler)(void)) {
+            [sheet addAction:[UIAlertAction actionWithTitle:title
+                style:UIAlertActionStyleDefault
+                handler:^(UIAlertAction *action) { handler(); }]];
+        };
+        addItem(localize(@"launcher.menu.quick_launch", nil), ^{
+            if (![AMEWorldsHistory lastLaunchedProfileName]) {
+                showDialog(localize(@"launcher.menu.quick_launch", nil),
+                           localize(@"launcher.menu.quick_launch.empty", nil));
+                return;
+            }
+            [(LauncherNavigationController *)menu.splitViewController.viewControllers[1] quickLaunchLastProfile];
+        });
+        addItem(localize(@"worlds.title", nil), ^{
+            [AMEWorldsHistory presentWorldsFromViewController:menu];
+        });
+        addItem(localize(@"launcher.menu.statistics", nil), ^{
+            AMEStatisticsViewController *statistics =
+                [[AMEStatisticsViewController alloc] init];
+            UINavigationController *nav = [[UINavigationController alloc]
+                initWithRootViewController:statistics];
+            UIViewController *presenter = [menu amethystTopViewController];
+            if (presenter.view.window) {
+                [presenter presentViewController:nav animated:YES completion:nil];
+            }
+        });
+        addItem(localize(@"launcher.menu.execute_jar", nil), ^{
+            [menu.splitViewController.viewControllers[1] performSelector:@selector(enterModInstaller)];
+        });
+        addItem(localize(@"launcher.menu.share_log", nil), ^{
+            UIViewController *presenter = [menu amethystTopViewController];
+            [PLLogOutputView shareLatestlogFromPresenter:presenter
+                                              sourceView:presenter.view];
+        });
+        addItem(localize(@"crash_history.title", nil), ^{
+            [AMEWorldsHistory presentCrashHistoryFromViewController:menu];
+        });
+        addItem(localize(@"launcher.menu.switch_account", nil), ^{
+            [menu selectAccount:menu.accountButton];
+        });
+        addItem(localize(@"preference.title.whats_new", nil), ^{
+            presentWhatsNew([menu amethystTopViewController]);
+        });
+        addItem(localize(@"launcher.menu.join_discord", nil), ^{
+            openLink(menu, [NSURL URLWithString:
+                @"https://discord.gg/angelauramc-discord-1359064958872195143"]);
+        });
+        addItem(localize(@"launcher.menu.github", nil), ^{
+            openLink(menu, [NSURL URLWithString:
+                @"https://github.com/Ayan4k/Amethyst-iOS"]);
+        });
+        [sheet addAction:[UIAlertAction
+            actionWithTitle:localize(@"Cancel", nil)
+            style:UIAlertActionStyleCancel handler:nil]];
+        sheet.popoverPresentationController.sourceView = top.view;
+        sheet.popoverPresentationController.sourceRect =
+            CGRectMake(CGRectGetMidX(top.view.bounds),
+                       CGRectGetMidY(top.view.bounds), 1, 1);
+        [top presentViewController:sheet animated:YES completion:nil];
+    }]];
 
     NSDateFormatter *dateFormatter = [[NSDateFormatter alloc] init];
     dateFormatter.dateFormat = @"MM-dd";

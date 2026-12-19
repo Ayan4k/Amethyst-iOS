@@ -321,10 +321,11 @@ extern NSMutableDictionary *prefDict;
     self.starsEmitter.emitterSize = self.view.bounds.size;
     // Screens pushed after the theme was applied arrive with opaque
     // page backgrounds; re-clear on layout so the background covers
-    // every screen in the app, not only the first one shown.
-    if (hasThemedBackground()) {
-        applyCustomBackgroundToViewTree(self.view);
-    }
+    // every screen in the app, not only the first one shown. Applied
+    // unconditionally so every card keeps its glass border even
+    // without a wallpaper; page backgrounds restore themselves when
+    // no themed background is set.
+    applyCustomBackgroundToViewTree(self.view);
 }
 
 - (void)viewWillAppear:(BOOL)animated {
