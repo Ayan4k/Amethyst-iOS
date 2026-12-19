@@ -482,10 +482,31 @@ final class SDL3Bridge {
                         + " does not match surface " + amethystW + "x" + amethystH
                         + ", resizing SDL window to " + wantW + "x" + wantH + " points");
                     SDLVideo.SDL_SetWindowSize(inputWindow, wantW, wantH);
-                    reportedW = 0;
-                    reportedH = 0;
-                    winW = 0;
-                    winSizeAt = 0;
+                    // SDL's own window is hidden once its view is embedded
+                    // in the game surface, so resizing it emits no event
+                    // Minecraft will ever see: it kept the portrait
+                    // framebuffer (1320x2868) stretched over the landscape
+                    // screen, with cursor mapping to match. Push the
+                    // resize ourselves, in points and in raw pixels (the
+                    // polled-event hook applies the resolution scale to
+                    // the pixel size, as in the scale path below).
+                    int rawWantW = Math.max(1, Math.round(amethystW / scale));
+                    int rawWantH = Math.max(1, Math.round(amethystH / scale));
+                    SDL_Event resized = SDL_Event.calloc(stack);
+                    resized.window().set(SDLEvents.SDL_EVENT_WINDOW_RESIZED, 0L, inputWindowId, wantW, wantH);
+                    boolean resizedOk = SDLEvents.SDL_PushEvent(resized);
+                    SDL_Event pixel = SDL_Event.calloc(stack);
+                    pixel.window().set(SDLEvents.SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, 0L, inputWindowId, rawWantW, rawWantH);
+                    boolean pixelOk = SDLEvents.SDL_PushEvent(pixel);
+                    warn("[SDL3] pushed WINDOW_RESIZED " + wantW + "x" + wantH + " ok=" + resizedOk
+                        + " PIXEL_SIZE_CHANGED " + rawWantW + "x" + rawWantH + " ok=" + pixelOk);
+                    reportedW = wantW;
+                    reportedH = wantH;
+                    winW = wantW;
+                    winH = wantH;
+                    pixW = rawWantW;
+                    pixH = rawWantH;
+                    winSizeAt = System.nanoTime();
                     // Do not fall through to the scale computation below:
                     // it would compare against the stale portrait raw size
                     // and clamp the resolution scale to 1.

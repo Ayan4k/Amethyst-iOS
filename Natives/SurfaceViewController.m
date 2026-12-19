@@ -49,6 +49,7 @@ static __weak SurfaceViewController *touchOwner;
     NSMutableSet<ControlButton *> *heldControls;
 }
 
+- (void)requestLandscapeGeometry;
 @property(nonatomic) NSDictionary* metadata;
 @property(nonatomic) CADisplayLink *gameDisplayLink;
 @property(nonatomic) ame_dynres_t dynRes;
@@ -57,6 +58,7 @@ static __weak SurfaceViewController *touchOwner;
 @property(nonatomic) BOOL gameViewVisible;
 @property(nonatomic) BOOL gameAppActive;
 @property(nonatomic) BOOL minecraftLaunched;
+@property(nonatomic) BOOL landscapeLaunchCheckScheduled;
 @property(nonatomic) CGSize lastSurfaceLayoutSize;
 
 @property(nonatomic) TrackedTextField *inputTextField;
@@ -136,18 +138,53 @@ static __weak SurfaceViewController *touchOwner;
         return;
     }
     self.lastSurfaceLayoutSize = size;
+    // Build #85 log: launch went out with a landscape window and a
+    // landscape surface frame, yet the Metal drawable stayed portrait
+    // (1320x2868 in the HUD) and the GUI/controls were squashed. A
+    // layout pass during the rotation animation can still report the
+    // old portrait bounds after the landscape one; reframing from it
+    // rewrites the surface frame, the CAMetalLayer drawableSize and
+    // the screen size sent to SDL back to portrait, and nothing
+    // corrected it afterwards. Once the game has launched landscape,
+    // a portrait bounds pass is transition noise, not geometry.
+    if (self.minecraftLaunched && size.width < size.height &&
+        !self.isMacCatalystApp && realUIIdiom != UIUserInterfaceIdiomTV) {
+        NSLog(@"[Surface] ignoring portrait layout %.0fx%.0f after landscape launch",
+              size.width, size.height);
+        return;
+    }
     [self layoutGameSurfaceViews];
     if (self.surfaceView) {
         [self updateSavedResolution];
     }
-    // Rotation landed (possibly without viewWillTransitionToSize:):
-    // a launch deferred for landscape can go now, with final geometry.
+    // Rotation landed (possibly without viewWillTransitionToSize:).
+    // Do not launch on this first landscape layout pass: the rotation
+    // animation may still deliver stale portrait geometry afterwards
+    // (see above). Wait a beat and launch only if the bounds are
+    // still landscape, so the final geometry is what seeds the game.
     if (!self.minecraftLaunched && size.width >= size.height &&
-        self.surfaceView &&
+        self.surfaceView && !self.landscapeLaunchCheckScheduled &&
         !self.isMacCatalystApp && realUIIdiom != UIUserInterfaceIdiomTV) {
-        NSLog(@"[Surface] landscape bounds %.0fx%.0f in layout, launching",
+        self.landscapeLaunchCheckScheduled = YES;
+        NSLog(@"[Surface] landscape bounds %.0fx%.0f in layout, confirming before launch",
               size.width, size.height);
-        [self launchMinecraft];
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            weakSelf.landscapeLaunchCheckScheduled = NO;
+            if (!weakSelf || weakSelf.minecraftLaunched) return;
+            CGSize settled = weakSelf.view.bounds.size;
+            if (settled.width < settled.height) {
+                NSLog(@"[Surface] bounds back to portrait %.0fx%.0f, still waiting",
+                      settled.width, settled.height);
+                return;
+            }
+            NSLog(@"[Surface] landscape bounds settled %.0fx%.0f, launching",
+                  settled.width, settled.height);
+            [weakSelf layoutGameSurfaceViews];
+            [weakSelf updateSavedResolution];
+            [weakSelf launchMinecraft];
+        });
     }
 }
 
@@ -162,6 +199,46 @@ static __weak SurfaceViewController *touchOwner;
     }
     NSLog(@"[Surface] waiting for landscape before launch (bounds %.0fx%.0f)",
           size.width, size.height);
+    [self requestLandscapeGeometry];
+    // Poll the bounds instead of one blind timeout: viewDidLayoutSubviews
+    // and viewWillTransitionToSize: are not reliably delivered for a root
+    // view controller swap inside LiveContainer, and launching portrait
+    // seeds a portrait drawable that stretches over the landscape screen
+    // (squashed GUI, controls landing in the wrong place). Rotation can
+    // still be locked or refused, so after ~10s launch anyway; the SDL
+    // bridge then corrects the window size when rotation lands.
+    __weak typeof(self) weakSelf = self;
+    __block int attempts = 0;
+    __block void (^check)(void);
+    check = ^{
+        if (!weakSelf || weakSelf.minecraftLaunched) return;
+        CGSize bounds = weakSelf.view.bounds.size;
+        if (bounds.width >= bounds.height) {
+            NSLog(@"[Surface] landscape bounds %.0fx%.0f while waiting, launching",
+                  bounds.width, bounds.height);
+            [weakSelf layoutGameSurfaceViews];
+            [weakSelf updateSavedResolution];
+            [weakSelf launchMinecraft];
+            return;
+        }
+        if (++attempts >= 20) {
+            NSLog(@"[Surface] landscape wait ended, launching (bounds %.0fx%.0f)",
+                  bounds.width, bounds.height);
+            [weakSelf updateSavedResolution];
+            [weakSelf launchMinecraft];
+            return;
+        }
+        [weakSelf requestLandscapeGeometry];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), check);
+    };
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), check);
+}
+
+// viewDidLoad can run before the view is in a window, so the geometry
+// request has to be repeatable once the surface is actually on screen.
+- (void)requestLandscapeGeometry {
 #if TARGET_OS_IOS
     if (@available(iOS 16.0, *)) {
         UIWindowScene *scene = self.view.window.windowScene;
@@ -175,18 +252,7 @@ static __weak SurfaceViewController *touchOwner;
         }
     }
 #endif
-    // Rotation can be locked (or refused inside LiveContainer): never hang
-    // the launch on it. The SDL bridge also corrects the window size if the
-    // rotation lands after this fallback fires.
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        if (!weakSelf || weakSelf.minecraftLaunched) return;
-        NSLog(@"[Surface] landscape wait ended, launching (bounds %.0fx%.0f)",
-              weakSelf.view.bounds.size.width, weakSelf.view.bounds.size.height);
-        [weakSelf updateSavedResolution];
-        [weakSelf launchMinecraft];
-    });
+    [self setNeedsUpdateOfSupportedInterfaceOrientations];
 }
 
 - (void)viewDidLoad
@@ -407,6 +473,14 @@ static __weak SurfaceViewController *touchOwner;
     self.gameViewVisible = YES;
     [self gameDisplayEnvironmentChanged:nil];
     [self setNeedsUpdateOfPrefersPointerLocked];
+    // The view is in its window now, so the landscape geometry request
+    // can actually reach the scene (it may have had no window in
+    // viewDidLoad).
+    if (!self.minecraftLaunched &&
+        self.view.bounds.size.width < self.view.bounds.size.height &&
+        !self.isMacCatalystApp && realUIIdiom != UIUserInterfaceIdiomTV) {
+        [self requestLandscapeGeometry];
+    }
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
@@ -572,6 +646,17 @@ static __weak SurfaceViewController *touchOwner;
 }
 
 - (void)updateSavedResolution {
+    // After a landscape launch, a portrait bounds pass is rotation
+    // animation noise: reseeding from it rewrites the drawableSize
+    // and the SDL screen size to portrait (build #85 squashed GUI).
+    CGSize bounds = self.view.bounds.size;
+    if (self.minecraftLaunched && bounds.width > 0 &&
+        bounds.width < bounds.height &&
+        !self.isMacCatalystApp && realUIIdiom != UIUserInterfaceIdiomTV) {
+        NSLog(@"[Surface] ignoring portrait resolution update %.0fx%.0f after landscape launch",
+              bounds.width, bounds.height);
+        return;
+    }
     [self gameDisplayEnvironmentChanged:nil];
     for (UIWindowScene *scene in UIApplication.sharedApplication.connectedScenes.allObjects) {
         self.screenScale = scene.screen.scale;
@@ -684,7 +769,15 @@ static __weak SurfaceViewController *touchOwner;
 - (void)launchMinecraft {
     if (self.minecraftLaunched) return;
     self.minecraftLaunched = YES;
-    NSLog(@"[Surface] launching Minecraft with window %dx%d", windowWidth, windowHeight);
+    CGSize drawable = CGSizeZero;
+    if ([self.surfaceView.layer isKindOfClass:CAMetalLayer.class]) {
+        drawable = ((CAMetalLayer *)self.surfaceView.layer).drawableSize;
+    }
+    NSLog(@"[Surface] launching Minecraft with window %dx%d bounds %.0fx%.0f surface %.0fx%.0f drawable %.0fx%.0f",
+          windowWidth, windowHeight,
+          self.view.bounds.size.width, self.view.bounds.size.height,
+          self.surfaceView.frame.size.width, self.surfaceView.frame.size.height,
+          drawable.width, drawable.height);
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         int minVersion = [self.metadata[@"javaVersion"][@"majorVersion"] intValue];
         if (minVersion == 0) {
@@ -800,11 +893,18 @@ static __weak SurfaceViewController *touchOwner;
         [GyroInput updateOrientation];
     } completion:^(id<UIViewControllerTransitionCoordinatorContext>  _Nonnull context) {
         virtualMouseFrame = CGRectMake(self.mousePointerView.center.x - self.mousePointerView.bounds.size.width / 2, self.mousePointerView.center.y - self.mousePointerView.bounds.size.height / 2, self.mousePointerView.bounds.size.width, self.mousePointerView.bounds.size.height);
-        // Rotation finished: if the launch was deferred for landscape, the
-        // bounds are final now, so seed the window size and start the game.
-        if (!self.minecraftLaunched && size.width >= size.height) {
+        // Rotation finished: the bounds are final now. Always re-seed
+        // the surface frame, drawableSize and SDL screen size from
+        // them, even if the game already launched -- a layout pass
+        // mid-animation can leave portrait geometry behind (build #85:
+        // landscape launch, portrait 1320x2868 drawable, squashed GUI
+        // and controls), and this is the last word on geometry.
+        if (size.width >= size.height) {
+            [self layoutGameSurfaceViews];
             [self updateSavedResolution];
-            [self launchMinecraft];
+            if (!self.minecraftLaunched) {
+                [self launchMinecraft];
+            }
         }
     }];
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
