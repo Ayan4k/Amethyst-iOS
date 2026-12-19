@@ -29,8 +29,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          IPA=$(find artifacts -name '*.ipa' | head -1)
-          TIPA=$(find artifacts -name '*.tipa' | head -1)
+          IPA=$(find artifacts -type f -name '*.ipa' | head -1)
+          TIPA=$(find artifacts -type f -name '*.tipa' | head -1)
           echo "IPA=$IPA"
           echo "TIPA=$TIPA"
           test -n "$IPA" && test -n "$TIPA"
