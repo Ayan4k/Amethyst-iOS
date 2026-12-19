@@ -1466,32 +1466,21 @@ static void *ProgressObserverContext = &ProgressObserverContext;
                               handler:(void(^)(void))handler
                               failure:(void (^)(NSString *message))failure {
     self.progressText.text = localize(@"launcher.wait_jit.title", nil);
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:localize(@"jit.method.builtin", nil)
-        message:localize(@"jit.status.working", nil) preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
-        [BuiltinJIT.shared cancelPendingEnable];
-    }]];
-    [presenter presentViewController:alert animated:YES completion:^{
-        [BuiltinJIT.shared enableWithReadyHandler:^(NSError *error) {
-            if ([error.domain isEqualToString:NSCocoaErrorDomain] && error.code == NSUserCancelledError) {
-                // UIAlertController dismisses itself for the Cancel action.
-                [self setInteractionEnabled:YES forDownloading:YES];
-                if (failure) failure(@"Installation cancelled before JIT was enabled.");
-                return;
-            }
-            void (^finished)(void) = ^{
-                if (error) {
-                    [self setInteractionEnabled:YES forDownloading:YES];
-                    if (failure) failure(error.localizedDescription);
-                    else showDialog(localize(@"Error", nil), error.localizedDescription);
-                } else {
-                    [ALTServerManager.sharedManager stopDiscovering];
-                    handler();
-                }
-            };
-            if (alert.presentingViewController) [alert dismissViewControllerAnimated:YES completion:finished];
-            else finished();
-        }];
+    // No modal alert while JIT prepares; the progress text is enough.
+    [BuiltinJIT.shared enableWithReadyHandler:^(NSError *error) {
+        if ([error.domain isEqualToString:NSCocoaErrorDomain] && error.code == NSUserCancelledError) {
+            [self setInteractionEnabled:YES forDownloading:YES];
+            if (failure) failure(@"Installation cancelled before JIT was enabled.");
+            return;
+        }
+        if (error) {
+            [self setInteractionEnabled:YES forDownloading:YES];
+            if (failure) failure(error.localizedDescription);
+            else showDialog(localize(@"Error", nil), error.localizedDescription);
+        } else {
+            [ALTServerManager.sharedManager stopDiscovering];
+            handler();
+        }
     }];
 }
 
