@@ -28,8 +28,6 @@
 #import <objc/runtime.h>
 #include <sys/time.h>
 
-#define AUTORESIZE_MASKS UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin
-
 static void *ProgressObserverContext = &ProgressObserverContext;
 
 @interface LauncherNavigationController () <UIDocumentPickerDelegate, UIPickerViewDataSource, PLPickerViewDelegate, UIPopoverPresentationControllerDelegate> {
@@ -37,12 +35,11 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
 @property(nonatomic) MinecraftResourceDownloadTask* task;
 @property(nonatomic) UINavigationController* progressVC;
-@property(nonatomic) NSArray* globalToolbarItems;
+@property(nonatomic) UIView *playBar;
 @property(nonatomic) PLPickerView* versionPickerView;
 @property(nonatomic) PickTextField* versionTextField;
 @property(nonatomic) UIButton* buttonInstall;
-@property(nonatomic) UIBarButtonItem* buttonInstallItem;
-@property(nonatomic) NSLayoutConstraint* profileSelectorWidthConstraint;
+@property(nonatomic) BOOL showingCancel;
 @property(nonatomic) UIVisualEffectView* playGlassView;
 @property(nonatomic) UIVisualEffectView* selectorGlassView;
 @property(nonatomic) int profileSelectedAt;
@@ -68,17 +65,6 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 @end
 
 @implementation LauncherNavigationController
-
-// Width for the profile selector in the bottom toolbar. The old formula
-// (80% of the smaller screen dimension) left no room for the Play button
-// on narrow phones in portrait, so Play was squeezed off-screen and only
-// appeared in landscape. Cap the selector so Play always keeps its space;
-// on wide screens the old width is unchanged.
-- (CGFloat)profileSelectorWidth {
-    CGFloat preferred = MIN(self.view.frame.size.width, self.view.frame.size.height) * 0.8 - 40;
-    CGFloat available = self.view.frame.size.width - 140; // Play button + spacing/margins
-    return MAX(MIN(preferred, available), 160);
-}
 
 // Liquid Glass stretch on touch, like the system bar button items at
 // the top: the capsule and its control scale up together with a spring
@@ -115,21 +101,160 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
 
 - (void)applyAccentColor {
-    // Play capsule follows the accent colour live (blended with the
-    // custom background when tinted glass is on); the profile-selector
-    // capsule takes a subtle tint from the same source, or stays plain
-    // glass when tinted glass is off. The two capsules stay separate.
-    // Cancel red is re-applied by setInteractionEnabled:forDownloading:
-    // when downloading.
+    // Changing themes during a download must keep Cancel red.
     if (self.playGlassView) {
-        [self.playGlassView.effect setValue:getPlayGlassTintColor()
-                                     forKey:@"tintColor"];
+        UIColor *tint = self.showingCancel ? [UIColor.systemRedColor colorWithAlphaComponent:0.5]
+                                           : getPlayGlassTintColor();
+        [self.playGlassView.effect setValue:tint forKey:@"tintColor"];
     } else if (self.buttonInstall) {
-        self.buttonInstall.backgroundColor = getAccentColor();
+        self.buttonInstall.backgroundColor = self.showingCancel ? UIColor.systemRedColor : getAccentColor();
     }
     if (self.selectorGlassView) {
         [self.selectorGlassView.effect setValue:getGlassTintColor(0.2)
                                          forKey:@"tintColor"];
+    }
+}
+
+- (void)setupPlayBar {
+    UIToolbar *targetToolbar = self.toolbar;
+    BOOL hasLiquidGlass = _UISolariumEnabled && _UISolariumEnabled();
+
+    if (hasLiquidGlass) {
+        // No blur/material strip behind the bottom bar: the two glass
+        // capsules float over the content like the top bar items do.
+        UIToolbarAppearance *toolbarAppearance = [[UIToolbarAppearance alloc] init];
+        [toolbarAppearance configureWithTransparentBackground];
+        toolbarAppearance.shadowColor = UIColor.clearColor;
+        targetToolbar.standardAppearance = toolbarAppearance;
+        if (@available(iOS 15.0, *)) {
+            targetToolbar.scrollEdgeAppearance = toolbarAppearance;
+        }
+        targetToolbar.compactAppearance = toolbarAppearance;
+        targetToolbar.backgroundColor = UIColor.clearColor;
+    }
+
+    // The split view can keep the detail view at the full window width
+    // and represent the sidebar as a safe-area inset. Use that guide
+    // directly, even when UIKit detaches an empty system toolbar.
+    UIView *bar = [[UIView alloc] init];
+    self.playBar = bar;
+    bar.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:bar];
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    CGFloat margin = hasLiquidGlass ? 12 : 4;
+    [NSLayoutConstraint activateConstraints:@[
+        [bar.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:margin],
+        [bar.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-margin],
+        [bar.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:hasLiquidGlass ? -6 : -4],
+        [bar.heightAnchor constraintEqualToConstant:hasLiquidGlass ? 44 : 36],
+    ]];
+
+    self.versionTextField = [[PickTextField alloc] initWithFrame:CGRectZero];
+    [self.versionTextField addTarget:self.versionTextField action:@selector(resignFirstResponder) forControlEvents:UIControlEventEditingDidEndOnExit];
+    self.versionTextField.placeholder = @"Specify version...";
+    self.versionTextField.leftView = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 40, 40)];
+    self.versionTextField.rightView = [[UIImageView alloc] initWithImage:[[UIImage imageNamed:@"SpinnerArrow"] _imageWithSize:CGSizeMake(30, 30)]];
+    self.versionTextField.rightView.frame = CGRectMake(0, 0, 32, 32);
+    self.versionTextField.leftViewMode = UITextFieldViewModeAlways;
+    self.versionTextField.rightViewMode = UITextFieldViewModeAlways;
+    self.versionTextField.textAlignment = NSTextAlignmentCenter;
+
+    self.versionPickerView = [[PLPickerView alloc] init];
+    self.versionPickerView.delegate = self;
+    self.versionPickerView.dataSource = self;
+
+    [self reloadProfileList];
+
+    self.versionTextField.inputView = self.versionPickerView;
+    [self.versionTextField setupDoneButtonWithTarget:self action:@selector(versionClosePicker)];
+
+    self.buttonInstall = [UIButton buttonWithType:UIButtonTypeSystem];
+    setButtonPointerInteraction(self.buttonInstall);
+    [self.buttonInstall setTitle:localize(@"Play", nil) forState:UIControlStateNormal];
+    self.buttonInstall.tintColor = UIColor.whiteColor;
+    self.buttonInstall.titleLabel.adjustsFontSizeToFitWidth = YES;
+    self.buttonInstall.titleLabel.minimumScaleFactor = 0.7;
+    [self.buttonInstall addTarget:self action:@selector(performInstallOrCancelDownload:) forControlEvents:UIControlEventPrimaryActionTriggered];
+    [self.buttonInstall addTarget:self action:@selector(playGlassTouchDown) forControlEvents:UIControlEventTouchDown];
+    [self.buttonInstall addTarget:self action:@selector(playGlassTouchUp)
+                 forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+
+    if (hasLiquidGlass) {
+        self.buttonInstall.titleLabel.font = [UIFont boldSystemFontOfSize:17];
+        [self.versionTextField addTarget:self action:@selector(selectorGlassTouchDown) forControlEvents:UIControlEventTouchDown];
+        [self.versionTextField addTarget:self action:@selector(selectorGlassTouchUp)
+                        forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel | UIControlEventEditingDidEnd];
+        // Keep the two glass capsules separate and support older SDKs.
+        Class glassEffectClass = NSClassFromString(@"UIGlassEffect");
+        if (glassEffectClass) {
+            id selectorEffect = [glassEffectClass effectWithStyle:0];
+            [selectorEffect setValue:getGlassTintColor(0.2) forKey:@"tintColor"];
+            [selectorEffect setValue:@YES forKey:@"interactive"];
+            self.selectorGlassView = [[UIVisualEffectView alloc] initWithEffect:selectorEffect];
+            id playEffect = [glassEffectClass effectWithStyle:0];
+            [playEffect setValue:getPlayGlassTintColor()
+                          forKey:@"tintColor"];
+            [playEffect setValue:@YES forKey:@"interactive"];
+            self.playGlassView = [[UIVisualEffectView alloc] initWithEffect:playEffect];
+            for (UIVisualEffectView *capsule in @[self.selectorGlassView, self.playGlassView]) {
+                capsule.layer.cornerRadius = 22;
+                capsule.clipsToBounds = YES;
+                capsule.userInteractionEnabled = NO;
+                capsule.translatesAutoresizingMaskIntoConstraints = NO;
+                [bar addSubview:capsule];
+            }
+        }
+    }
+    if (!self.playGlassView) {
+        self.buttonInstall.backgroundColor = getAccentColor();
+        self.buttonInstall.layer.cornerRadius = 5;
+    }
+
+    self.progressViewMain = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+    self.progressViewMain.hidden = YES;
+    self.progressText = [[UILabel alloc] init];
+    self.progressText.adjustsFontSizeToFitWidth = YES;
+    self.progressText.font = [UIFont monospacedDigitSystemFontOfSize:16 weight:UIFontWeightRegular];
+    self.progressText.textAlignment = NSTextAlignmentCenter;
+    self.progressText.userInteractionEnabled = NO;
+
+    for (UIView *view in @[self.versionTextField, self.buttonInstall, self.progressViewMain, self.progressText]) {
+        view.translatesAutoresizingMaskIntoConstraints = NO;
+        [bar addSubview:view];
+    }
+    // Long names and progress messages yield to the Play / Cancel button.
+    [self.versionTextField setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
+                                                          forAxis:UILayoutConstraintAxisHorizontal];
+    [self.progressText setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
+                                                      forAxis:UILayoutConstraintAxisHorizontal];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.buttonInstall.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor],
+        [self.buttonInstall.topAnchor constraintEqualToAnchor:bar.topAnchor],
+        [self.buttonInstall.bottomAnchor constraintEqualToAnchor:bar.bottomAnchor],
+        [self.buttonInstall.widthAnchor constraintEqualToConstant:84],
+        [self.versionTextField.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor],
+        [self.versionTextField.trailingAnchor constraintEqualToAnchor:self.buttonInstall.leadingAnchor constant:-12],
+        [self.versionTextField.topAnchor constraintEqualToAnchor:bar.topAnchor],
+        [self.versionTextField.bottomAnchor constraintEqualToAnchor:bar.bottomAnchor],
+        [self.progressViewMain.leadingAnchor constraintEqualToAnchor:self.versionTextField.leadingAnchor constant:20],
+        [self.progressViewMain.trailingAnchor constraintEqualToAnchor:self.versionTextField.trailingAnchor constant:-20],
+        [self.progressViewMain.centerYAnchor constraintEqualToAnchor:bar.centerYAnchor],
+        [self.progressText.leadingAnchor constraintEqualToAnchor:self.versionTextField.leadingAnchor],
+        [self.progressText.trailingAnchor constraintEqualToAnchor:self.versionTextField.trailingAnchor],
+        [self.progressText.topAnchor constraintEqualToAnchor:self.versionTextField.topAnchor],
+        [self.progressText.bottomAnchor constraintEqualToAnchor:self.versionTextField.bottomAnchor],
+    ]];
+    if (self.selectorGlassView) {
+        [NSLayoutConstraint activateConstraints:@[
+            [self.selectorGlassView.leadingAnchor constraintEqualToAnchor:self.versionTextField.leadingAnchor],
+            [self.selectorGlassView.trailingAnchor constraintEqualToAnchor:self.versionTextField.trailingAnchor],
+            [self.selectorGlassView.topAnchor constraintEqualToAnchor:self.versionTextField.topAnchor],
+            [self.selectorGlassView.bottomAnchor constraintEqualToAnchor:self.versionTextField.bottomAnchor],
+            [self.playGlassView.leadingAnchor constraintEqualToAnchor:self.buttonInstall.leadingAnchor],
+            [self.playGlassView.trailingAnchor constraintEqualToAnchor:self.buttonInstall.trailingAnchor],
+            [self.playGlassView.topAnchor constraintEqualToAnchor:self.buttonInstall.topAnchor],
+            [self.playGlassView.bottomAnchor constraintEqualToAnchor:self.buttonInstall.bottomAnchor],
+        ]];
     }
 }
 
@@ -149,193 +274,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     if ([self respondsToSelector:@selector(setNeedsUpdateOfScreenEdgesDeferringSystemGestures)]) {
         [self setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
     }
-    UIToolbar *targetToolbar = self.toolbar;
-    BOOL hasLiquidGlass = _UISolariumEnabled && _UISolariumEnabled();
-    
-    if(hasLiquidGlass) {
-        // No blur/material strip behind the bottom bar: the two glass
-        // capsules float over the content like the top bar items do.
-        UIToolbarAppearance *toolbarAppearance = [[UIToolbarAppearance alloc] init];
-        [toolbarAppearance configureWithTransparentBackground];
-        toolbarAppearance.shadowColor = UIColor.clearColor;
-        targetToolbar.standardAppearance = toolbarAppearance;
-        targetToolbar.scrollEdgeAppearance = toolbarAppearance;
-        targetToolbar.compactAppearance = toolbarAppearance;
-        targetToolbar.backgroundColor = UIColor.clearColor;
-        self.versionTextField = [[PickTextField alloc] initWithFrame:CGRectMake(0, 0, [self profileSelectorWidth], 36)];
-        self.progressViewMain = [[UIProgressView alloc] initWithFrame:CGRectMake(20, -5, self.versionTextField.frame.size.width-40, 0)];
-    } else {
-        self.versionTextField = [[PickTextField alloc] initWithFrame:CGRectMake(4, 4, self.toolbar.frame.size.width * 0.8 - 8, self.toolbar.frame.size.height - 8)];
-        self.progressViewMain = [[UIProgressView alloc] initWithFrame:CGRectMake(0, 0, targetToolbar.frame.size.width, 0)];
-    }
-    [self.versionTextField addTarget:self.versionTextField action:@selector(resignFirstResponder) forControlEvents:UIControlEventEditingDidEndOnExit];
-    self.versionTextField.autoresizingMask = AUTORESIZE_MASKS;
-    self.versionTextField.placeholder = @"Specify version...";
-    self.versionTextField.leftView = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 40, 40)];
-    self.versionTextField.rightView = [[UIImageView alloc] initWithImage:[[UIImage imageNamed:@"SpinnerArrow"] _imageWithSize:CGSizeMake(30, 30)]];
-    self.versionTextField.rightView.frame = CGRectMake(0, 0, self.versionTextField.frame.size.height * 0.9, self.versionTextField.frame.size.height * 0.9);
-    self.versionTextField.leftViewMode = UITextFieldViewModeAlways;
-    self.versionTextField.rightViewMode = UITextFieldViewModeAlways;
-    self.versionTextField.textAlignment = NSTextAlignmentCenter;
-
-    self.versionPickerView = [[PLPickerView alloc] init];
-    self.versionPickerView.delegate = self;
-    self.versionPickerView.dataSource = self;
-
-    [self reloadProfileList];
-
-    self.versionTextField.inputView = self.versionPickerView;
-    [self.versionTextField setupDoneButtonWithTarget:self action:@selector(versionClosePicker)];
-
-    UIView *textFieldContainer = nil;
-    if(hasLiquidGlass) {
-        // One custom view holding BOTH the profile selector and Play.
-        // As separate toolbar items on iOS 27.3 the Liquid Glass toolbar
-        // stretched the selector item and pushed Play off-screen in
-        // portrait (it only showed in landscape, clipped). Inside a
-        // single container sized to the bar, our own constraints decide:
-        // Play keeps a fixed 84pt at the trailing edge and the selector
-        // takes whatever is left, so Play can never be squeezed out.
-        // Visually they stay exactly as before this container existed:
-        // two separate Liquid Glass capsules with a gap, Play tinted
-        // translucent purple like the old bar button item -- not a
-        // solid purple button and not one long joined bar. The
-        // toolbar's shared glass background is hidden for this item
-        // and each control sits on its own glass capsule.
-        textFieldContainer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.frame.size.width - 24, 44)];
-        textFieldContainer.translatesAutoresizingMaskIntoConstraints = NO;
-        self.profileSelectorWidthConstraint = [textFieldContainer.widthAnchor
-            constraintEqualToConstant:MAX(self.view.frame.size.width - 24, 240)];
-        self.profileSelectorWidthConstraint.priority = UILayoutPriorityRequired;
-        [NSLayoutConstraint activateConstraints:@[
-            self.profileSelectorWidthConstraint,
-            [textFieldContainer.heightAnchor constraintEqualToConstant:44],
-        ]];
-        self.buttonInstall = [UIButton buttonWithType:UIButtonTypeSystem];
-        setButtonPointerInteraction(self.buttonInstall);
-        [self.buttonInstall setTitle:localize(@"Play", nil) forState:UIControlStateNormal];
-        self.buttonInstall.titleLabel.font = [UIFont boldSystemFontOfSize:17];
-        self.buttonInstall.backgroundColor = UIColor.clearColor;
-        self.buttonInstall.tintColor = UIColor.whiteColor;
-        self.buttonInstall.enabled = YES;
-        [self.buttonInstall addTarget:self action:@selector(performInstallOrCancelDownload:) forControlEvents:UIControlEventPrimaryActionTriggered];
-        self.buttonInstall.translatesAutoresizingMaskIntoConstraints = NO;
-        self.versionTextField.backgroundColor = UIColor.clearColor;
-        textFieldContainer.backgroundColor = UIColor.clearColor;
-        // Real Liquid Glass capsules behind each control, matching the
-        // old separate toolbar items: plain glass for the selector,
-        // translucent purple-tinted glass for Play (the old item set
-        // this colour on its glass view at alpha 0.5). Via runtime
-        // lookup so older SDKs still compile this file; if the class
-        // is unavailable the controls simply sit on clear backgrounds.
-        Class glassEffectClass = NSClassFromString(@"UIGlassEffect");
-        if (glassEffectClass) {
-            id selectorEffect = [glassEffectClass effectWithStyle:0];
-            [selectorEffect setValue:getGlassTintColor(0.2) forKey:@"tintColor"];
-            [selectorEffect setValue:@YES forKey:@"interactive"];
-            self.selectorGlassView = [[UIVisualEffectView alloc] initWithEffect:selectorEffect];
-            id playEffect = [glassEffectClass effectWithStyle:0];
-            [playEffect setValue:getPlayGlassTintColor()
-                          forKey:@"tintColor"];
-            [playEffect setValue:@YES forKey:@"interactive"];
-            self.playGlassView = [[UIVisualEffectView alloc] initWithEffect:playEffect];
-            for (UIVisualEffectView *capsule in @[self.selectorGlassView, self.playGlassView]) {
-                capsule.layer.cornerRadius = 22;
-                capsule.clipsToBounds = YES;
-                capsule.userInteractionEnabled = NO;
-                capsule.translatesAutoresizingMaskIntoConstraints = NO;
-                [textFieldContainer addSubview:capsule];
-            }
-        }
-        [textFieldContainer addSubview:self.buttonInstall];
-        [textFieldContainer addSubview:self.versionTextField];
-        [textFieldContainer addSubview:self.progressViewMain];
-        self.versionTextField.translatesAutoresizingMaskIntoConstraints = NO;
-        self.progressViewMain.translatesAutoresizingMaskIntoConstraints = NO;
-        [NSLayoutConstraint activateConstraints:@[
-            [self.buttonInstall.trailingAnchor constraintEqualToAnchor:textFieldContainer.trailingAnchor],
-            [self.buttonInstall.topAnchor constraintEqualToAnchor:textFieldContainer.topAnchor],
-            [self.buttonInstall.bottomAnchor constraintEqualToAnchor:textFieldContainer.bottomAnchor],
-            [self.buttonInstall.widthAnchor constraintEqualToConstant:84],
-            [self.versionTextField.leadingAnchor constraintEqualToAnchor:textFieldContainer.leadingAnchor],
-            [self.versionTextField.trailingAnchor constraintEqualToAnchor:self.buttonInstall.leadingAnchor constant:-12],
-            [self.versionTextField.topAnchor constraintEqualToAnchor:textFieldContainer.topAnchor],
-            [self.versionTextField.bottomAnchor constraintEqualToAnchor:textFieldContainer.bottomAnchor],
-            [self.progressViewMain.leadingAnchor constraintEqualToAnchor:self.versionTextField.leadingAnchor constant:20],
-            [self.progressViewMain.trailingAnchor constraintEqualToAnchor:self.versionTextField.trailingAnchor constant:-20],
-            [self.progressViewMain.centerYAnchor constraintEqualToAnchor:textFieldContainer.centerYAnchor],
-        ]];
-        if (self.selectorGlassView) {
-            [NSLayoutConstraint activateConstraints:@[
-                [self.selectorGlassView.leadingAnchor constraintEqualToAnchor:self.versionTextField.leadingAnchor],
-                [self.selectorGlassView.trailingAnchor constraintEqualToAnchor:self.versionTextField.trailingAnchor],
-                [self.selectorGlassView.topAnchor constraintEqualToAnchor:self.versionTextField.topAnchor],
-                [self.selectorGlassView.bottomAnchor constraintEqualToAnchor:self.versionTextField.bottomAnchor],
-                [self.playGlassView.leadingAnchor constraintEqualToAnchor:self.buttonInstall.leadingAnchor],
-                [self.playGlassView.trailingAnchor constraintEqualToAnchor:self.buttonInstall.trailingAnchor],
-                [self.playGlassView.topAnchor constraintEqualToAnchor:self.buttonInstall.topAnchor],
-                [self.playGlassView.bottomAnchor constraintEqualToAnchor:self.buttonInstall.bottomAnchor],
-            ]];
-        }
-        UIBarButtonItem *playBarItem = [[UIBarButtonItem alloc] initWithCustomView:textFieldContainer];
-        // iOS 26+: without this the toolbar wraps the whole container in
-        // one shared glass capsule, joining selector and Play into a
-        // single bar. Hiding it lets the two capsules above stand apart.
-        // Via KVC so older SDKs still compile this file.
-        if ([playBarItem respondsToSelector:NSSelectorFromString(@"setHidesSharedBackground:")]) {
-            [playBarItem setValue:@YES forKey:@"hidesSharedBackground"];
-        }
-        // Stretch both capsules on touch like the top bar items.
-        [self.buttonInstall addTarget:self action:@selector(playGlassTouchDown) forControlEvents:UIControlEventTouchDown];
-        [self.buttonInstall addTarget:self action:@selector(playGlassTouchUp)
-                     forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
-        [self.versionTextField addTarget:self action:@selector(selectorGlassTouchDown) forControlEvents:UIControlEventTouchDown];
-        [self.versionTextField addTarget:self action:@selector(selectorGlassTouchUp)
-                        forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel | UIControlEventEditingDidEnd];
-        self.globalToolbarItems = @[playBarItem];
-    } else {
-        self.buttonInstall = [UIButton buttonWithType:UIButtonTypeSystem];
-        setButtonPointerInteraction(self.buttonInstall);
-        [self.buttonInstall setTitle:localize(@"Play", nil) forState:UIControlStateNormal];
-        self.buttonInstall.autoresizingMask = AUTORESIZE_MASKS;
-        self.buttonInstall.backgroundColor = getAccentColor();
-        self.buttonInstall.layer.cornerRadius = 5;
-        self.buttonInstall.frame = CGRectMake(self.toolbar.frame.size.width * 0.8, 4, self.toolbar.frame.size.width * 0.2, self.toolbar.frame.size.height - 8);
-        self.buttonInstall.tintColor = UIColor.whiteColor;
-        self.buttonInstall.enabled = YES;
-        [self.buttonInstall addTarget:self action:@selector(performInstallOrCancelDownload:) forControlEvents:UIControlEventPrimaryActionTriggered];
-        [self.buttonInstall addTarget:self action:@selector(playGlassTouchDown) forControlEvents:UIControlEventTouchDown];
-        [self.buttonInstall addTarget:self action:@selector(playGlassTouchUp)
-                     forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
-        [targetToolbar addSubview:self.progressViewMain];
-        [targetToolbar addSubview:self.versionTextField];
-        [targetToolbar addSubview:self.buttonInstall];
-    }
-    
-    self.progressViewMain.autoresizingMask = AUTORESIZE_MASKS;
-    self.progressViewMain.hidden = YES;
-    self.progressText = [[UILabel alloc] initWithFrame:self.versionTextField.frame];
-    self.progressText.adjustsFontSizeToFitWidth = YES;
-    self.progressText.autoresizingMask = AUTORESIZE_MASKS;
-    // Monospaced digits: the percent/bytes/speed text updates several
-    // times a second and must not shift sideways while downloading.
-    self.progressText.font = [UIFont monospacedDigitSystemFontOfSize:16 weight:UIFontWeightRegular];
-    self.progressText.textAlignment = NSTextAlignmentCenter;
-    self.progressText.userInteractionEnabled = NO;
-    
-    if(hasLiquidGlass) {
-        [textFieldContainer addSubview:self.progressText];
-        self.progressText.translatesAutoresizingMaskIntoConstraints = NO;
-        [NSLayoutConstraint activateConstraints:@[
-            [self.progressText.leadingAnchor constraintEqualToAnchor:self.versionTextField.leadingAnchor],
-            [self.progressText.trailingAnchor constraintEqualToAnchor:self.versionTextField.trailingAnchor],
-            [self.progressText.topAnchor constraintEqualToAnchor:self.versionTextField.topAnchor],
-            [self.progressText.bottomAnchor constraintEqualToAnchor:self.versionTextField.bottomAnchor],
-        ]];
-    } else {
-        [targetToolbar addSubview:self.progressText];
-    }
-
+    [self setupPlayBar];
     [self fetchRemoteVersionList];
     [NSNotificationCenter.defaultCenter addObserver:self
         selector:@selector(receiveNotification:) 
@@ -364,9 +303,6 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
 - (void)setViewControllers:(NSArray<UIViewController *> *)viewControllers animated:(BOOL)animated {
     [super setViewControllers:viewControllers animated:animated];
-    if (!viewControllers.firstObject.toolbarItems.count && self.globalToolbarItems) {
-        viewControllers.firstObject.toolbarItems = self.globalToolbarItems;
-    }
     // The Play bar must never disappear when switching destinations.
     self.toolbarHidden = NO;
 }
@@ -417,10 +353,10 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         [remoteVersionList addObjectsFromArray:responseObject[@"versions"]];
         NSDebugLog(@"[VersionList] Got %d versions", remoteVersionList.count);
         setPrefObject(@"internal.latest_version", responseObject[@"latest"]);
-        [(id)(self.buttonInstall ?: self.buttonInstallItem) setEnabled:YES];
+        self.buttonInstall.enabled = YES;
     } failure:^(NSURLSessionTask *operation, NSError *error) {
         NSDebugLog(@"[VersionList] Warning: Unable to fetch version list: %@", error.localizedDescription);
-        [(id)(self.buttonInstall ?: self.buttonInstallItem) setEnabled:YES];
+        self.buttonInstall.enabled = YES;
     }];
 }
 
@@ -640,34 +576,12 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     self.progressViewMain.hidden = enabled;
     self.progressText.text = nil;
     if (downloading) {
-        // While downloading, the bottom button is a direct Cancel instead
-        // of Details: stopping a wrong-version download should not need
-        // opening the progress sheet first.
-        if(self.buttonInstall) {
-            [self.buttonInstall setTitle:localize(enabled ? @"Play" : @"Cancel", nil) forState:UIControlStateNormal];
-            if (self.playGlassView) {
-                // Liquid Glass capsule: tint the glass, never a solid
-                // fill -- translucent purple for Play, red for Cancel,
-                // like the old bar button item.
-                self.buttonInstall.backgroundColor = UIColor.clearColor;
-                [self.playGlassView.effect setValue:enabled ?
-                    getPlayGlassTintColor() :
-                    [UIColor.systemRedColor colorWithAlphaComponent:0.5]
-                    forKey:@"tintColor"];
-            } else {
-                self.buttonInstall.backgroundColor = enabled ?
-                    getAccentColor() :
-                    UIColor.systemRedColor;
-            }
-            self.buttonInstall.enabled = YES;
-        } else {
-            self.buttonInstallItem.title = localize(enabled ? @"Play" : @"Cancel", nil);
-            self.buttonInstallItem.tintColor = enabled ? nil : UIColor.systemRedColor;
-            self.buttonInstallItem.enabled = YES;
-        }
+        self.showingCancel = !enabled;
+        [self.buttonInstall setTitle:localize(enabled ? @"Play" : @"Cancel", nil) forState:UIControlStateNormal];
+        [self applyAccentColor];
+        self.buttonInstall.enabled = YES;
     } else {
         self.buttonInstall.enabled = enabled;
-        self.buttonInstallItem.enabled = enabled;
     }
     UIApplication.sharedApplication.idleTimerDisabled = !enabled;
 }
@@ -1243,7 +1157,6 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         // Disable until the queue resets the toolbar back to Play, so
         // a double tap cannot cancel twice.
         self.buttonInstall.enabled = NO;
-        self.buttonInstallItem.enabled = NO;
         [self.progressVC dismissViewControllerAnimated:YES completion:nil];
         if (job) {
             [manager cancelJob:job];
@@ -1541,26 +1454,13 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     [sidebarViewController updateAccountInfo];
-    if (self.globalToolbarItems) {
-        // Assign to whichever screen is actually on top (root or a
-        // pushed page), not only the root: an empty toolbarItems on
-        // the visible screen left the Play bar missing entirely.
-        if (!self.topViewController.toolbarItems.count) {
-            self.topViewController.toolbarItems = self.globalToolbarItems;
-        }
-        if (self.toolbarHidden) {
-            self.toolbarHidden = NO;
-        }
-        // The bar container spans the view width (minus margins) in both
-        // orientations; Play's fixed width inside it stays visible.
-        // Only touch the constraint when it changed to avoid a layout loop.
-        CGFloat barWidth = MAX(self.view.frame.size.width - 24, 240);
-        if (self.profileSelectorWidthConstraint &&
-            fabs(self.profileSelectorWidthConstraint.constant - barWidth) > 0.5) {
-            self.profileSelectorWidthConstraint.constant = barWidth;
-            NSLog(@"[PlayBar] barWidth=%.0f viewWidth=%.0f items=%lu",
-                  barWidth, self.view.frame.size.width,
-                  (unsigned long)self.globalToolbarItems.count);
+    if (!self.playBar) return;
+    // Downloads supplies its own Cancel All / Clear Finished items.
+    self.playBar.hidden = self.topViewController.toolbarItems.count > 0;
+    if (!self.playBar.hidden) {
+        if (self.toolbarHidden) self.toolbarHidden = NO;
+        if (self.view.subviews.lastObject != self.playBar) {
+            [self.view bringSubviewToFront:self.playBar];
         }
     }
 }
