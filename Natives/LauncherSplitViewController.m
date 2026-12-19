@@ -127,16 +127,17 @@ extern NSMutableDictionary *prefDict;
         [self.snowView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
     ]];
     self.snowEmitter = [CAEmitterLayer layer];
-    self.snowEmitter.emitterShape = kCAEmitterLayerLine;
+    // Spawn across the whole screen (rectangle), not only from a line
+    // at the top: flakes are everywhere from the first frame and fall
+    // down through the full height, instead of clustering at the top.
+    self.snowEmitter.emitterShape = kCAEmitterLayerRectangle;
     self.snowEmitter.emitterCells = @[
-        [self snowCellWithBirthRate:16 scale:0.55 velocity:62],
-        [self snowCellWithBirthRate:9 scale:0.95 velocity:88],
+        // Far, mid and near layers: small slow flakes behind, bigger
+        // faster ones in front, like real snowfall depth.
+        [self snowCellWithBirthRate:14 scale:0.18 velocity:38 drift:-4],
+        [self snowCellWithBirthRate:10 scale:0.30 velocity:58 drift:3],
+        [self snowCellWithBirthRate:6 scale:0.45 velocity:82 drift:6],
     ];
-    // Pre-warm: start the emitter clock in the past so flakes are
-    // already spread over the whole screen height the moment the
-    // menu appears, instead of only snowing near the top for the
-    // first seconds while they fall.
-    self.snowEmitter.beginTime = CACurrentMediaTime() - 14;
     [self.snowView.layer addSublayer:self.snowEmitter];
     [NSNotificationCenter.defaultCenter addObserver:self
         selector:@selector(refreshChristmasSnow)
@@ -263,31 +264,49 @@ extern NSMutableDictionary *prefDict;
     }
 }
 
-- (CAEmitterCell *)snowCellWithBirthRate:(float)birthRate scale:(CGFloat)scale velocity:(CGFloat)velocity {
-    // One soft round flake drawn once and reused by every particle.
+- (CAEmitterCell *)snowCellWithBirthRate:(float)birthRate scale:(CGFloat)scale velocity:(CGFloat)velocity drift:(CGFloat)drift {
+    // One soft round flake drawn once and reused by every particle:
+    // a radial gradient, bright core fading to a transparent edge,
+    // like a real out-of-focus snowflake instead of a hard disc.
     static CGImageRef flakeImage;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        UIGraphicsBeginImageContextWithOptions(CGSizeMake(12, 12), NO, 0);
+        UIGraphicsBeginImageContextWithOptions(CGSizeMake(24, 24), NO, 0);
         CGContextRef ctx = UIGraphicsGetCurrentContext();
-        CGContextSetFillColorWithColor(ctx, [UIColor colorWithWhite:1.0 alpha:0.9].CGColor);
-        CGContextFillEllipseInRect(ctx, CGRectMake(1, 1, 10, 10));
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        NSArray *colors = @[
+            (id)[UIColor colorWithWhite:1.0 alpha:0.95].CGColor,
+            (id)[UIColor colorWithWhite:1.0 alpha:0.55].CGColor,
+            (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
+        ];
+        CGFloat locations[3] = {0.0, 0.55, 1.0};
+        CGGradientRef gradient = CGGradientCreateWithColors(
+            space, (__bridge CFArrayRef)colors, locations);
+        CGContextDrawRadialGradient(ctx, gradient,
+            CGPointMake(12, 12), 0, CGPointMake(12, 12), 12, 0);
+        CGGradientRelease(gradient);
+        CGColorSpaceRelease(space);
         flakeImage = CGImageRetain(UIGraphicsGetImageFromCurrentImageContext().CGImage);
         UIGraphicsEndImageContext();
     });
     CAEmitterCell *cell = [CAEmitterCell emitterCell];
     cell.contents = (__bridge id)flakeImage;
+    // Without contentsScale the flake renders at pixel size (3x too
+    // big on Retina) as a huge blob; with it, scale is in points.
+    cell.contentsScale = UIScreen.mainScreen.scale;
     cell.birthRate = birthRate;
-    cell.lifetime = 22; // long enough to reach the bottom of tall phones
+    cell.lifetime = 18;
+    cell.lifetimeRange = 6;
     cell.velocity = velocity;
-    cell.velocityRange = velocity * 0.4;
+    cell.velocityRange = velocity * 0.35;
     cell.emissionLongitude = M_PI_2; // straight down
-    cell.emissionRange = 0.12;
-    cell.xAcceleration = 6; // gentle sideways drift
+    cell.emissionRange = 0.18; // slight sideways wander while falling
+    cell.xAcceleration = drift;
     cell.scale = scale;
-    cell.scaleRange = scale * 0.4;
-    cell.alphaRange = 0.35;
-    cell.spinRange = 0.6;
+    cell.scaleRange = scale * 0.45;
+    cell.alphaRange = 0.25;
+    cell.alphaSpeed = -0.015; // fade gently as it falls
+    cell.spinRange = 0.4;
     return cell;
 }
 
@@ -313,8 +332,9 @@ extern NSMutableDictionary *prefDict;
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     self.snowEmitter.frame = self.snowView.bounds;
-    self.snowEmitter.emitterPosition = CGPointMake(self.view.bounds.size.width / 2, -12);
-    self.snowEmitter.emitterSize = CGSizeMake(self.view.bounds.size.width, 1);
+    self.snowEmitter.emitterPosition = CGPointMake(
+        self.view.bounds.size.width / 2, self.view.bounds.size.height / 2);
+    self.snowEmitter.emitterSize = self.view.bounds.size;
     self.themeGradientLayer.frame = self.themeGradientView.bounds;
     self.starsEmitter.emitterPosition = CGPointMake(
         self.view.bounds.size.width / 2, self.view.bounds.size.height / 2);
