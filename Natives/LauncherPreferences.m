@@ -493,15 +493,27 @@ static char kThemeOriginalBackgroundKey;
 void applyCustomBackgroundToViewTree(UIView *root) {
     if (!root) return;
     BOOL custom = hasThemedBackground();
-    // Only page/table backgrounds are cleared so the image shows around the
-    // (still opaque) grouped cards; cells and controls keep their colours,
-    // which keeps text readable and the Liquid Glass look unchanged.
-    BOOL isPageBackground = [root isKindOfClass:UITableView.class] ||
-        [root isKindOfClass:UICollectionView.class] ||
-        [root.backgroundColor isEqual:UIColor.systemBackgroundColor] ||
-        [root.backgroundColor isEqual:UIColor.systemGroupedBackgroundColor];
-    if (isPageBackground && ![root isKindOfClass:UITableViewCell.class] &&
-        ![root.accessibilityIdentifier isEqualToString:@"custom-background"]) {
+    // Clear every plain container/page background in the whole split
+    // hierarchy (menu, profiles, settings, mods, ...) so the themed
+    // background shows across the entire app, not just behind the
+    // sidebar. Cells, controls, labels, images, glass/effect views and
+    // rounded cards/buttons keep their colours for readability.
+    NSString *identifier = root.accessibilityIdentifier;
+    BOOL isPageBackground = ![root isKindOfClass:UITableViewCell.class] &&
+        ![root isKindOfClass:UICollectionViewCell.class] &&
+        ![root isKindOfClass:UIControl.class] &&
+        ![root isKindOfClass:UILabel.class] &&
+        ![root isKindOfClass:UIImageView.class] &&
+        ![root isKindOfClass:UIVisualEffectView.class] &&
+        ![root isKindOfClass:UISearchBar.class] &&
+        ![root isKindOfClass:UINavigationBar.class] &&
+        ![root isKindOfClass:UIToolbar.class] &&
+        root.layer.cornerRadius == 0 &&
+        ![identifier isEqualToString:@"custom-background"] &&
+        ![identifier isEqualToString:@"animated-background"] &&
+        ![identifier isEqualToString:@"christmas-snow"] &&
+        ![identifier isEqualToString:@"amethyst-intro"];
+    if (isPageBackground) {
         id original = objc_getAssociatedObject(root, &kThemeOriginalBackgroundKey);
         if (!original) {
             original = root.backgroundColor ?: NSNull.null;

@@ -319,6 +319,12 @@ extern NSMutableDictionary *prefDict;
     self.starsEmitter.emitterPosition = CGPointMake(
         self.view.bounds.size.width / 2, self.view.bounds.size.height / 2);
     self.starsEmitter.emitterSize = self.view.bounds.size;
+    // Screens pushed after the theme was applied arrive with opaque
+    // page backgrounds; re-clear on layout so the background covers
+    // every screen in the app, not only the first one shown.
+    if (hasThemedBackground()) {
+        applyCustomBackgroundToViewTree(self.view);
+    }
 }
 
 - (void)viewWillAppear:(BOOL)animated {
