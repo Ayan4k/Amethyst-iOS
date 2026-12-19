@@ -129,9 +129,14 @@ extern NSMutableDictionary *prefDict;
     self.snowEmitter = [CAEmitterLayer layer];
     self.snowEmitter.emitterShape = kCAEmitterLayerLine;
     self.snowEmitter.emitterCells = @[
-        [self snowCellWithBirthRate:7 scale:0.5 velocity:38],
-        [self snowCellWithBirthRate:4 scale:0.9 velocity:55],
+        [self snowCellWithBirthRate:16 scale:0.55 velocity:62],
+        [self snowCellWithBirthRate:9 scale:0.95 velocity:88],
     ];
+    // Pre-warm: start the emitter clock in the past so flakes are
+    // already spread over the whole screen height the moment the
+    // menu appears, instead of only snowing near the top for the
+    // first seconds while they fall.
+    self.snowEmitter.beginTime = CACurrentMediaTime() - 14;
     [self.snowView.layer addSublayer:self.snowEmitter];
     [NSNotificationCenter.defaultCenter addObserver:self
         selector:@selector(refreshChristmasSnow)
@@ -273,7 +278,7 @@ extern NSMutableDictionary *prefDict;
     CAEmitterCell *cell = [CAEmitterCell emitterCell];
     cell.contents = (__bridge id)flakeImage;
     cell.birthRate = birthRate;
-    cell.lifetime = 14;
+    cell.lifetime = 22; // long enough to reach the bottom of tall phones
     cell.velocity = velocity;
     cell.velocityRange = velocity * 0.4;
     cell.emissionLongitude = M_PI_2; // straight down
@@ -307,6 +312,7 @@ extern NSMutableDictionary *prefDict;
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+    self.snowEmitter.frame = self.snowView.bounds;
     self.snowEmitter.emitterPosition = CGPointMake(self.view.bounds.size.width / 2, -12);
     self.snowEmitter.emitterSize = CGSizeMake(self.view.bounds.size.width, 1);
     self.themeGradientLayer.frame = self.themeGradientView.bounds;

@@ -305,94 +305,12 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
             [contentNavigationController performSelector:@selector(enterCustomControls)];
         }]];
     }
-    [self.options addObject:
-     (id)[LauncherMenuCustomItem
-          title:localize(@"launcher.menu.execute_jar", nil)
-          imageName:@"terminal" imageColor:[UIColor colorWithRed:0.35 green:0.34 blue:0.84 alpha:1] action:^{
-        [contentNavigationController performSelector:@selector(enterModInstaller)];
-    }]];
-    
-    [self.options addObject:
-     (id)[LauncherMenuCustomItem
-          title:localize(@"launcher.menu.join_discord", nil)
-          imageName:@"bubble.left.and.bubble.right.fill" imageColor:[UIColor colorWithRed:0.35 green:0.40 blue:0.95 alpha:1] action:^{
-        openLink(self, [NSURL URLWithString:@"https://discord.gg/angelauramc-discord-1359064958872195143"]);
-    }]];
-
-    [self.options addObject:
-     (id)[LauncherMenuCustomItem
-          title:localize(@"launcher.menu.github", nil)
-          imageName:@"arrow.triangle.branch" imageColor:[UIColor colorWithRed:0.25 green:0.25 blue:0.27 alpha:1] action:^{
-        openLink(self, [NSURL URLWithString:@"https://github.com/Ayan4k/Amethyst-iOS"]);
-    }]];
-
-    [self.options addObject:
-     (id)[LauncherMenuCustomItem
-          title:localize(@"preference.title.whats_new", nil)
-          imageName:@"sparkles" imageColor:[UIColor colorWithRed:0.95 green:0.55 blue:0.15 alpha:1] action:^{
-        presentWhatsNew(self);
-    }]];
-
-    [self.options addObject:
-     (id)[LauncherMenuCustomItem
-          title:localize(@"launcher.menu.statistics", nil)
-          imageName:@"chart.bar.fill" imageColor:[UIColor colorWithRed:0.20 green:0.78 blue:0.35 alpha:1] action:^{
-        AMEStatisticsViewController *statistics = [[AMEStatisticsViewController alloc] init];
-        UINavigationController *nav = [[UINavigationController alloc]
-            initWithRootViewController:statistics];
-        UIViewController *top = [self amethystTopViewController];
-        if (top.view.window) {
-            [top presentViewController:nav animated:YES completion:nil];
-        }
-    }]];
-
-    [self.options addObject:
-     (id)[LauncherMenuCustomItem
-          title:localize(@"launcher.menu.share_log", nil)
-          imageName:@"square.and.arrow.up" imageColor:[UIColor colorWithRed:0.20 green:0.68 blue:0.90 alpha:1] action:^{
-        // Same bounded head+tail share as the crash screen, available
-        // any time from the menu. Presented from the visible screen:
-        // in portrait/collapsed split view the menu itself is off-screen.
-        UIViewController *top = [self amethystTopViewController];
-        [PLLogOutputView shareLatestlogFromPresenter:top sourceView:top.view];
-    }]];
-    
-    // Quick Launch goes through the normal Play path (pre-launch
-    // checks included) with the last played profile selected. The
-    // Java launcher has no direct-to-world argument, so the world
-    // itself is not opened directly; the title says profile only.
-    self.quickLaunchItem = (id)[LauncherMenuCustomItem
-         title:localize(@"launcher.menu.quick_launch", nil)
-         imageName:@"bolt.fill" imageColor:[UIColor colorWithRed:0.98 green:0.75 blue:0.14 alpha:1] action:^{
-        if (![AMEWorldsHistory lastLaunchedProfileName]) {
-            showDialog(localize(@"launcher.menu.quick_launch", nil),
-                       localize(@"launcher.menu.quick_launch.empty", nil));
-            return;
-        }
-        [contentNavigationController quickLaunchLastProfile];
-    }];
-    [self.options addObject:self.quickLaunchItem];
-
-    [self.options addObject:
-     (id)[LauncherMenuCustomItem
-          title:localize(@"worlds.title", nil)
-          imageName:@"globe" imageColor:[UIColor colorWithRed:0.16 green:0.65 blue:0.45 alpha:1] action:^{
-        [AMEWorldsHistory presentWorldsFromViewController:self];
-    }]];
-
-    [self.options addObject:
-     (id)[LauncherMenuCustomItem
-          title:localize(@"launcher.menu.switch_account", nil)
-          imageName:@"person.2.fill" imageColor:[UIColor colorWithRed:0.55 green:0.35 blue:0.90 alpha:1] action:^{
-        [self selectAccount:self.accountButton];
-    }]];
-
-    [self.options addObject:
-     (id)[LauncherMenuCustomItem
-          title:localize(@"crash_history.title", nil)
-          imageName:@"exclamationmark.triangle.fill" imageColor:[UIColor colorWithRed:0.90 green:0.35 blue:0.25 alpha:1] action:^{
-        [AMEWorldsHistory presentCrashHistoryFromViewController:self];
-    }]];
+    // Menu stays simple: only the main destinations above plus
+    // Custom controls. Execute .jar, Discord, GitHub, What's New,
+    // Statistics, Share log, Quick launch, Worlds, Switch account
+    // and Crash history were removed from the sidebar at Mohamed's
+    // request (2026-12-19); What's New still shows once per version
+    // and the account button stays in the top bar.
 
     NSDateFormatter *dateFormatter = [[NSDateFormatter alloc] init];
     dateFormatter.dateFormat = @"MM-dd";
@@ -978,7 +896,7 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
 - (void)installMenuStatusBar {
     UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 60)];
     self.menuFooterView = footer;
-    [self installNewsCardInFooter:footer];
+    // News card removed from the menu footer (menu simplification).
     UIVisualEffectView *bar = [[UIVisualEffectView alloc]
         initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
     bar.layer.cornerRadius = 14;

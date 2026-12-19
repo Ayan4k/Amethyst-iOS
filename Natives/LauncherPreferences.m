@@ -311,15 +311,14 @@ void applyThemePack(NSString *pack) {
 
 UIColor *getAccentColor(void) {
     // Precedence: a user-picked custom colour always wins, then the
-    // theme pack, then the Christmas toggle's festive red, then the
-    // default Amethyst purple.
+    // theme pack, then the default Amethyst purple. The Christmas
+    // snow toggle only controls the snow; it no longer turns the
+    // whole app red by default (Mohamed, 2026-12-19). Red remains
+    // available by explicitly picking the Christmas theme pack.
     UIColor *custom = getCustomAccentColor();
     if (custom) return custom;
     UIColor *pack = themePackAccentColor();
     if (pack) return pack;
-    if (isChristmasThemeEnabled()) {
-        return [UIColor colorWithRed:198/255.0 green:32/255.0 blue:39/255.0 alpha:1.0];
-    }
     return [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:1.0];
 }
 
@@ -469,12 +468,10 @@ UIImage *getCustomBackgroundImage(void) {
 
 void applyCustomTheme(void) {
     registerBatterySaverObservers();
-    // Custom colour wins; a theme pack or the Christmas red tints the
-    // window when no custom colour is set; nil restores the system
-    // default tint.
-    UIColor *accent = getCustomAccentColor() ?:
-        (themePackAccentColor() || isChristmasThemeEnabled() ?
-            getAccentColor() : nil);
+    // The accent (custom colour, theme pack, or the default Amethyst
+    // purple) always tints the window, so the default look is purple
+    // everywhere instead of the system blue or the old Christmas red.
+    UIColor *accent = getAccentColor();
     // Auto follows the system appearance live; Light/Dark force it.
     NSString *appearance = getAppearanceSetting();
     UIUserInterfaceStyle style = [appearance isEqualToString:@"Light"] ?
@@ -561,11 +558,38 @@ void showIntroAnimationIfNeeded(UIView *hostView, void (^completion)(void)) {
 
     AMIntroOverlayView *overlay = [[AMIntroOverlayView alloc] initWithFrame:hostView.bounds];
     overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    overlay.backgroundColor = UIColor.systemBackgroundColor;
     overlay.accessibilityIdentifier = @"amethyst-intro";
     overlay.onDismiss = completion;
     [hostView addSubview:overlay];
     [hostView bringSubviewToFront:overlay];
+
+    // Modern opening screen: deep Amethyst-purple gradient, the app
+    // icon as a rounded Liquid Glass-style tile with a soft glow,
+    // the name in a rounded font and a small glass version pill.
+    // (The old square icon inside a thin ring on flat black is gone.)
+    CAGradientLayer *gradient = [CAGradientLayer layer];
+    gradient.frame = overlay.bounds;
+    gradient.colors = @[
+        (id)[UIColor colorWithRed:43/255.0 green:16/255.0 blue:84/255.0 alpha:1.0].CGColor,
+        (id)[UIColor colorWithRed:18/255.0 green:8/255.0 blue:38/255.0 alpha:1.0].CGColor,
+        (id)[UIColor colorWithRed:8/255.0 green:4/255.0 blue:20/255.0 alpha:1.0].CGColor,
+    ];
+    gradient.locations = @[@0.0, @0.55, @1.0];
+    gradient.startPoint = CGPointMake(0.5, 0.0);
+    gradient.endPoint = CGPointMake(0.5, 1.0);
+    [overlay.layer addSublayer:gradient];
+
+    // Soft accent glow behind the icon tile.
+    UIView *glow = [[UIView alloc] init];
+    glow.backgroundColor = [getAccentColor() colorWithAlphaComponent:0.45];
+    glow.layer.cornerRadius = 90;
+    glow.layer.shadowColor = getAccentColor().CGColor;
+    glow.layer.shadowRadius = 60;
+    glow.layer.shadowOpacity = 0.9;
+    glow.layer.shadowOffset = CGSizeZero;
+    glow.alpha = 0;
+    glow.translatesAutoresizingMaskIntoConstraints = NO;
+    [overlay addSubview:glow];
 
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
         initWithTarget:overlay action:@selector(dismissIntro)];
@@ -574,73 +598,88 @@ void showIntroAnimationIfNeeded(UIView *hostView, void (^completion)(void)) {
     UIImage *logo = [UIImage imageNamed:@"AppLogo"] ?:
         [UIImage imageNamed:@"AppIcon-Light60x60@2x"];
     UIImageView *logoView = [[UIImageView alloc] initWithImage:logo];
-    logoView.contentMode = UIViewContentModeScaleAspectFit;
+    logoView.contentMode = UIViewContentModeScaleAspectFill;
+    logoView.layer.cornerRadius = 34;
+    logoView.layer.cornerCurve = kCACornerCurveContinuous;
+    logoView.clipsToBounds = YES;
+    logoView.layer.borderWidth = 1;
+    logoView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.25].CGColor;
     logoView.translatesAutoresizingMaskIntoConstraints = NO;
     logoView.alpha = 0;
-    logoView.transform = CGAffineTransformMakeScale(0.82, 0.82);
-    logoView.layer.shadowColor = getAccentColor().CGColor;
-    logoView.layer.shadowRadius = 24;
-    logoView.layer.shadowOpacity = 0;
-    logoView.layer.shadowOffset = CGSizeZero;
+    logoView.transform = CGAffineTransformMakeScale(0.8, 0.8);
     [overlay addSubview:logoView];
 
     UILabel *nameLabel = [[UILabel alloc] init];
     nameLabel.text = @"Amethyst";
-    nameLabel.font = [UIFont systemFontOfSize:30 weight:UIFontWeightBold];
-    nameLabel.textColor = UIColor.labelColor;
+    UIFontDescriptor *rounded = [[UIFontDescriptor preferredFontDescriptorWithTextStyle:UIFontTextStyleLargeTitle]
+        fontDescriptorWithDesign:UIFontDescriptorSystemDesignRounded];
+    nameLabel.font = [UIFont fontWithDescriptor:rounded size:38];
+    nameLabel.textColor = UIColor.whiteColor;
     nameLabel.textAlignment = NSTextAlignmentCenter;
     nameLabel.alpha = 0;
+    nameLabel.transform = CGAffineTransformMakeTranslation(0, 10);
     nameLabel.translatesAutoresizingMaskIntoConstraints = NO;
     [overlay addSubview:nameLabel];
 
+    // Glass version pill under the name.
+    UIVisualEffect *pillEffect = nil;
+    Class glassEffectClass = NSClassFromString(@"UIGlassEffect");
+    if (glassEffectClass) {
+        pillEffect = [glassEffectClass effectWithStyle:0];
+        [(id)pillEffect setValue:[getAccentColor() colorWithAlphaComponent:0.35]
+                           forKey:@"tintColor"];
+    } else {
+        pillEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark];
+    }
+    UIVisualEffectView *versionPill = [[UIVisualEffectView alloc] initWithEffect:pillEffect];
+    versionPill.layer.cornerRadius = 15;
+    versionPill.layer.cornerCurve = kCACornerCurveContinuous;
+    versionPill.clipsToBounds = YES;
+    versionPill.alpha = 0;
+    versionPill.translatesAutoresizingMaskIntoConstraints = NO;
+    [overlay addSubview:versionPill];
+    UILabel *versionLabel = [[UILabel alloc] init];
+    NSString *version = NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"";
+    versionLabel.text = [NSString stringWithFormat:@"Version %@", version];
+    versionLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    versionLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.9];
+    versionLabel.textAlignment = NSTextAlignmentCenter;
+    versionLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [versionPill.contentView addSubview:versionLabel];
+
     [NSLayoutConstraint activateConstraints:@[
+        [glow.centerXAnchor constraintEqualToAnchor:overlay.centerXAnchor],
+        [glow.centerYAnchor constraintEqualToAnchor:overlay.centerYAnchor constant:-52],
+        [glow.widthAnchor constraintEqualToConstant:180],
+        [glow.heightAnchor constraintEqualToConstant:180],
         [logoView.centerXAnchor constraintEqualToAnchor:overlay.centerXAnchor],
-        [logoView.centerYAnchor constraintEqualToAnchor:overlay.centerYAnchor constant:-36],
-        [logoView.widthAnchor constraintEqualToConstant:150],
-        [logoView.heightAnchor constraintEqualToConstant:150],
+        [logoView.centerYAnchor constraintEqualToAnchor:overlay.centerYAnchor constant:-52],
+        [logoView.widthAnchor constraintEqualToConstant:136],
+        [logoView.heightAnchor constraintEqualToConstant:136],
         [nameLabel.centerXAnchor constraintEqualToAnchor:overlay.centerXAnchor],
-        [nameLabel.topAnchor constraintEqualToAnchor:logoView.bottomAnchor constant:18],
+        [nameLabel.topAnchor constraintEqualToAnchor:logoView.bottomAnchor constant:26],
+        [versionPill.centerXAnchor constraintEqualToAnchor:overlay.centerXAnchor],
+        [versionPill.topAnchor constraintEqualToAnchor:nameLabel.bottomAnchor constant:14],
+        [versionPill.heightAnchor constraintEqualToConstant:30],
+        [versionLabel.leadingAnchor constraintEqualToAnchor:versionPill.contentView.leadingAnchor constant:16],
+        [versionLabel.trailingAnchor constraintEqualToAnchor:versionPill.contentView.trailingAnchor constant:-16],
+        [versionLabel.centerYAnchor constraintEqualToAnchor:versionPill.contentView.centerYAnchor],
     ]];
 
-    // Accent ring that draws itself around the logo.
-    CAShapeLayer *ring = [CAShapeLayer layer];
-    CGFloat ringDiameter = 196;
-    ring.path = [UIBezierPath bezierPathWithOvalInRect:
-        CGRectMake(0, 0, ringDiameter, ringDiameter)].CGPath;
-    ring.fillColor = UIColor.clearColor.CGColor;
-    ring.strokeColor = getAccentColor().CGColor;
-    ring.lineWidth = 3;
-    ring.lineCap = kCALineCapRound;
-    ring.strokeEnd = 0;
-    ring.shadowColor = getAccentColor().CGColor;
-    ring.shadowRadius = 10;
-    ring.shadowOpacity = 0.7;
-    ring.shadowOffset = CGSizeZero;
-    [overlay.layer addSublayer:ring];
-    // Centre the ring on the logo once layout has run.
-    dispatch_async(dispatch_get_main_queue(), ^{
-        ring.position = CGPointMake(CGRectGetMidX(overlay.bounds) - ringDiameter / 2,
-                                    CGRectGetMidY(overlay.bounds) - 36 - ringDiameter / 2);
-        CABasicAnimation *draw = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
-        draw.fromValue = @0;
-        draw.toValue = @1;
-        draw.duration = 0.65;
-        draw.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-        ring.strokeEnd = 1;
-        [ring addAnimation:draw forKey:@"draw"];
-    });
-
-    [UIView animateWithDuration:0.55 delay:0
-                        options:UIViewAnimationOptionCurveEaseOut
+    [UIView animateWithDuration:0.7 delay:0
+         usingSpringWithDamping:0.72 initialSpringVelocity:0.6
+                        options:UIViewAnimationOptionAllowUserInteraction
                      animations:^{
         logoView.alpha = 1;
         logoView.transform = CGAffineTransformIdentity;
-        logoView.layer.shadowOpacity = 0.55;
+        glow.alpha = 0.55;
         nameLabel.alpha = 1;
+        nameLabel.transform = CGAffineTransformIdentity;
+        versionPill.alpha = 1;
     } completion:nil];
 
-    // Never hold the menu hostage: gone by ~1.1s even without a tap.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)),
+    // Never hold the menu hostage: gone by ~1.3s even without a tap.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.05 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [overlay dismissIntro];
     });
@@ -1172,6 +1211,26 @@ static NSDictionary<NSString *, NSDictionary *> *whatsNewContent(void) {
 
 @implementation WhatsNewViewController
 
+// Liquid Glass card (iOS 26+ UIGlassEffect via runtime lookup so older
+// SDKs still compile; falls back to a thin material blur).
+- (UIVisualEffectView *)glassCardWithTint:(UIColor *)tint cornerRadius:(CGFloat)radius {
+    UIVisualEffect *effect = nil;
+    Class glassEffectClass = NSClassFromString(@"UIGlassEffect");
+    if (glassEffectClass) {
+        effect = [glassEffectClass effectWithStyle:0];
+        if (tint) [(id)effect setValue:tint forKey:@"tintColor"];
+        [(id)effect setValue:@YES forKey:@"interactive"];
+    } else {
+        effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+    }
+    UIVisualEffectView *card = [[UIVisualEffectView alloc] initWithEffect:effect];
+    card.layer.cornerRadius = radius;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.clipsToBounds = YES;
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    return card;
+}
+
 - (UILabel *)labelWithText:(NSString *)text font:(UIFont *)font color:(UIColor *)color {
     UILabel *label = [[UILabel alloc] init];
     label.text = text;
@@ -1201,26 +1260,37 @@ static NSDictionary<NSString *, NSDictionary *> *whatsNewContent(void) {
     textStack.spacing = 2;
     textStack.translatesAutoresizingMaskIntoConstraints = NO;
 
-    UIView *row = [[UIView alloc] init];
-    row.translatesAutoresizingMaskIntoConstraints = NO;
-    [row addSubview:iconView];
-    [row addSubview:textStack];
+    UIVisualEffectView *row = [self glassCardWithTint:nil cornerRadius:20];
+    UIView *content = row.contentView;
+    [content addSubview:iconView];
+    [content addSubview:textStack];
     [NSLayoutConstraint activateConstraints:@[
-        [iconView.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
-        [iconView.topAnchor constraintEqualToAnchor:row.topAnchor constant:2],
+        [iconView.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:16],
+        [iconView.topAnchor constraintEqualToAnchor:content.topAnchor constant:16],
         [iconView.widthAnchor constraintEqualToConstant:28],
         [iconView.heightAnchor constraintEqualToConstant:28],
         [textStack.leadingAnchor constraintEqualToAnchor:iconView.trailingAnchor constant:12],
-        [textStack.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
-        [textStack.topAnchor constraintEqualToAnchor:row.topAnchor],
-        [textStack.bottomAnchor constraintEqualToAnchor:row.bottomAnchor],
+        [textStack.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-16],
+        [textStack.topAnchor constraintEqualToAnchor:content.topAnchor constant:14],
+        [textStack.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-14],
     ]];
     return row;
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    // Liquid Glass sheet: clear background with a full-bleed glass
+    // backdrop so the launcher (and the snow) shows through softly.
+    self.view.backgroundColor = UIColor.clearColor;
+    UIVisualEffectView *backdrop = [self glassCardWithTint:
+        [getAccentColor() colorWithAlphaComponent:0.12] cornerRadius:0];
+    [self.view addSubview:backdrop];
+    [NSLayoutConstraint activateConstraints:@[
+        [backdrop.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [backdrop.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [backdrop.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [backdrop.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+    ]];
     NSDictionary *content = whatsNewContent()[self.version];
 
     UIScrollView *scrollView = [[UIScrollView alloc] init];
@@ -1236,7 +1306,7 @@ static NSDictionary<NSString *, NSDictionary *> *whatsNewContent(void) {
     UIImage *appIcon = [UIImage imageNamed:@"AppIcon-Light60x60@2x"];
     UIImageView *iconView = [[UIImageView alloc] initWithImage:appIcon];
     iconView.contentMode = UIViewContentModeScaleAspectFit;
-    iconView.layer.cornerRadius = 18;
+    iconView.layer.cornerRadius = 22;
     iconView.clipsToBounds = YES;
     iconView.translatesAutoresizingMaskIntoConstraints = NO;
     [iconView.widthAnchor constraintEqualToConstant:80].active = YES;
@@ -1269,14 +1339,23 @@ static NSDictionary<NSString *, NSDictionary *> *whatsNewContent(void) {
     UIButton *continueButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [continueButton setTitle:@"Continue" forState:UIControlStateNormal];
     continueButton.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
-    continueButton.backgroundColor = getAccentColor();
+    continueButton.backgroundColor = UIColor.clearColor;
     [continueButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    continueButton.layer.cornerRadius = 14;
     continueButton.translatesAutoresizingMaskIntoConstraints = NO;
-    [continueButton.heightAnchor constraintEqualToConstant:52].active = YES;
+    [continueButton.heightAnchor constraintEqualToConstant:56].active = YES;
     [continueButton addTarget:self action:@selector(dismissWhatsNew)
              forControlEvents:UIControlEventTouchUpInside];
+    UIVisualEffectView *continueGlass = [self glassCardWithTint:
+        [getAccentColor() colorWithAlphaComponent:0.65] cornerRadius:28];
+    continueGlass.userInteractionEnabled = NO;
+    [self.view addSubview:continueGlass];
     [self.view addSubview:continueButton];
+    [NSLayoutConstraint activateConstraints:@[
+        [continueGlass.leadingAnchor constraintEqualToAnchor:continueButton.leadingAnchor],
+        [continueGlass.trailingAnchor constraintEqualToAnchor:continueButton.trailingAnchor],
+        [continueGlass.topAnchor constraintEqualToAnchor:continueButton.topAnchor],
+        [continueGlass.bottomAnchor constraintEqualToAnchor:continueButton.bottomAnchor],
+    ]];
 
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[

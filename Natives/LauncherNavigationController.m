@@ -361,9 +361,16 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
 - (void)setViewControllers:(NSArray<UIViewController *> *)viewControllers animated:(BOOL)animated {
     [super setViewControllers:viewControllers animated:animated];
-    if (!viewControllers.firstObject.toolbarItems && self.globalToolbarItems) {
+    if (!viewControllers.firstObject.toolbarItems.count && self.globalToolbarItems) {
         viewControllers.firstObject.toolbarItems = self.globalToolbarItems;
     }
+    // The Play bar must never disappear when switching destinations.
+    self.toolbarHidden = NO;
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    self.toolbarHidden = NO;
 }
 
 - (BOOL)isVersionInstalled:(NSString *)versionId {
@@ -1543,8 +1550,14 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     [super viewDidLayoutSubviews];
     [sidebarViewController updateAccountInfo];
     if (self.globalToolbarItems) {
-        if (!self.viewControllers.firstObject.toolbarItems) {
-            self.viewControllers.firstObject.toolbarItems = self.globalToolbarItems;
+        // Assign to whichever screen is actually on top (root or a
+        // pushed page), not only the root: an empty toolbarItems on
+        // the visible screen left the Play bar missing entirely.
+        if (!self.topViewController.toolbarItems.count) {
+            self.topViewController.toolbarItems = self.globalToolbarItems;
+        }
+        if (self.toolbarHidden) {
+            self.toolbarHidden = NO;
         }
         // The bar container spans the view width (minus margins) in both
         // orientations; Play's fixed width inside it stays visible.
