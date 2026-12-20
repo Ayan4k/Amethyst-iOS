@@ -365,9 +365,13 @@
         cell.textLabel.text = localize(([NSString stringWithFormat:@"preference.section.%@", key]), nil);
     } else {
         CreateView createView = item[@"type"];
-        createView(cell, [self prefSectionKeyForDisplaySection:indexPath.section], key, item);
+        // An item may live in a different display section than the
+        // section its value is stored under (Customization items still
+        // store under general.*), so honour its prefSection if present.
+        NSString *itemSection = item[@"prefSection"] ?: [self prefSectionKeyForDisplaySection:indexPath.section];
+        createView(cell, itemSection, key, item);
         if (cell.accessoryView) {
-            objc_setAssociatedObject(cell.accessoryView, @"section", [self prefSectionKeyForDisplaySection:indexPath.section], OBJC_ASSOCIATION_ASSIGN);
+            objc_setAssociatedObject(cell.accessoryView, @"section", itemSection, OBJC_ASSOCIATION_ASSIGN);
             objc_setAssociatedObject(cell.accessoryView, @"key", key, OBJC_ASSOCIATION_ASSIGN);
             objc_setAssociatedObject(cell.accessoryView, @"item", item, OBJC_ASSOCIATION_ASSIGN);
         }
@@ -626,7 +630,7 @@
             identifier:nil
             handler:^(UIAction *action) {
                 cell.detailTextLabel.text = pickKeys[i];
-                self.setPreference([self prefSectionKeyForDisplaySection:indexPath.section], item[@"key"], pickKeys[i]);
+                self.setPreference(item[@"prefSection"] ?: [self prefSectionKeyForDisplaySection:indexPath.section], item[@"key"], pickKeys[i]);
                 void(^invokeAction)(NSString *) = item[@"action"];
                 if (invokeAction) {
                     invokeAction(pickKeys[i]);

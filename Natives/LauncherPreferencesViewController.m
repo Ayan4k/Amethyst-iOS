@@ -56,7 +56,7 @@
     self.prefSearchEnabled = YES;
     self.prefDetailVisible = self.navigationController == nil;
     
-    self.prefSections = @[@"general", @"video", @"control", @"java", @"debug"];
+    self.prefSections = @[@"general", @"customization", @"video", @"control", @"java", @"debug"];
 
     self.rendererKeys = getRendererKeys(NO);
     self.rendererList = getRendererNames(NO);
@@ -138,7 +138,87 @@
                   NSLog(@"[Debugging] Debug log enabled: %@", enabled ? @"YES" : @"NO");
               }
             },
-            @{@"key": @"appicon",
+            @{@"key": @"whats_new",
+              @"hasDetail": @YES,
+              @"icon": @"sparkles",
+              @"type": self.typeButton,
+              @"enableCondition": whenNotInGame,
+              @"action": ^void(){ presentWhatsNew(self); }
+            },
+            @{@"key": @"storage_warning",
+              @"hasDetail": @YES,
+              @"icon": @"internaldrive",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame
+            },
+            @{@"key": @"storage_usage",
+              @"hasDetail": @YES,
+              @"icon": @"chart.bar",
+              @"type": self.typeButton,
+              @"enableCondition": whenNotInGame,
+              @"action": ^void(){ [AMEWorldsHistory presentStorageUsageFromViewController:self]; }
+            },
+            @{@"key": @"crash_history",
+              @"hasDetail": @YES,
+              @"icon": @"exclamationmark.triangle",
+              @"type": self.typeButton,
+              @"enableCondition": whenNotInGame,
+              @"action": ^void(){ [AMEWorldsHistory presentCrashHistoryFromViewController:self]; }
+            },
+            @{@"key": @"reset_warnings",
+              @"icon": @"exclamationmark.triangle",
+              @"type": self.typeButton,
+              @"enableCondition": whenNotInGame,
+              @"action": ^void(){
+                  resetWarnings();
+              }
+            },
+            @{@"key": @"reset_settings",
+              @"icon": @"trash",
+              @"type": self.typeButton,
+              @"enableCondition": whenNotInGame,
+              @"requestReload": @YES,
+              @"showConfirmPrompt": @YES,
+              @"destructive": @YES,
+              @"action": ^void(){
+                  loadPreferences(YES);
+                  [self.tableView reloadData];
+              }
+            },
+            @{@"key": @"erase_demo_data",
+              @"icon": @"trash",
+              @"type": self.typeButton,
+              @"enableCondition": ^BOOL(){
+                  NSString *demoPath = [NSString stringWithFormat:@"%s/.demo", getenv("AME_HOME")];
+                  int count = [NSFileManager.defaultManager contentsOfDirectoryAtPath:demoPath error:nil].count;
+                  return whenNotInGame() && count > 0;
+              },
+              @"showConfirmPrompt": @YES,
+              @"destructive": @YES,
+              @"action": ^void(){
+                  NSString *demoPath = [NSString stringWithFormat:@"%s/.demo", getenv("AME_HOME")];
+                  NSError *error;
+                  if([NSFileManager.defaultManager removeItemAtPath:demoPath error:&error]) {
+                      [NSFileManager.defaultManager createDirectoryAtPath:demoPath
+                                              withIntermediateDirectories:YES attributes:nil error:nil];
+                      [NSFileManager.defaultManager changeCurrentDirectoryPath:demoPath];
+                      if (getenv("DEMO_LOCK")) {
+                          [(LauncherNavigationController *)self.navigationController fetchLocalVersionList];
+                      }
+                  } else {
+                      NSLog(@"Error in erase_demo_data: %@", error);
+                      showDialog(localize(@"Error", nil), error.localizedDescription);
+                  }
+              }
+            }
+        ], @[
+            // Customization (Mohamed, 2026-12-20): every appearance
+            // option that used to crowd General Settings lives here now.
+            // Items keep prefSection general so their stored keys
+            // (general.appicon, general.christmas_theme, ...) do not
+            // change and nobody loses their current setup.
+            @{@"icon": @"paintpalette"},
+            @{@"prefSection": @"general", @"key": @"appicon",
               @"hasDetail": @YES,
               @"icon": @"paintbrush",
               @"type": self.typePickField,
@@ -195,7 +275,7 @@
                   @"AppIcon-Development60x60@2x",
               ]
             },
-            @{@"key": @"theme_pack",
+            @{@"prefSection": @"general", @"key": @"theme_pack",
               @"hasDetail": @YES,
               @"icon": @"paintbrush.pointed",
               @"type": self.typePickField,
@@ -212,7 +292,7 @@
                   localize(@"preference.title.theme_pack-christmas", nil)
               ]
             },
-            @{@"key": @"appearance",
+            @{@"prefSection": @"general", @"key": @"appearance",
               @"hasDetail": @YES,
               @"icon": @"circle.lefthalf.filled",
               @"type": self.typePickField,
@@ -227,21 +307,21 @@
                   localize(@"preference.title.appearance-dark", nil)
               ]
             },
-            @{@"key": @"custom_background",
+            @{@"prefSection": @"general", @"key": @"custom_background",
               @"hasDetail": @YES,
               @"icon": @"photo.on.rectangle.angled",
               @"type": self.typeButton,
               @"enableCondition": whenNotInGame,
               @"action": ^void(){ [self editCustomBackground]; }
             },
-            @{@"key": @"wallpaper_library",
+            @{@"prefSection": @"general", @"key": @"wallpaper_library",
               @"hasDetail": @YES,
               @"icon": @"photo.stack",
               @"type": self.typeButton,
               @"enableCondition": whenNotInGame,
               @"action": ^void(){ [self openWallpaperLibrary]; }
             },
-            @{@"key": @"background_blur",
+            @{@"prefSection": @"general", @"key": @"background_blur",
               @"hasDetail": @YES,
               @"icon": @"drop.halffull",
               @"type": self.typeSwitch,
@@ -250,14 +330,14 @@
                   applyCustomTheme(); // blur overlay updates live
               }
             },
-            @{@"key": @"custom_color",
+            @{@"prefSection": @"general", @"key": @"custom_color",
               @"hasDetail": @YES,
               @"icon": @"paintpalette",
               @"type": self.typeButton,
               @"enableCondition": whenNotInGame,
               @"action": ^void(){ [self editCustomColor]; }
             },
-            @{@"key": @"christmas_theme",
+            @{@"prefSection": @"general", @"key": @"christmas_theme",
               @"hasDetail": @YES,
               @"icon": @"snowflake",
               @"type": self.typeSwitch,
@@ -266,7 +346,7 @@
                   applyCustomTheme(); // snow + accent update live
               }
             },
-            @{@"key": @"animated_background",
+            @{@"prefSection": @"general", @"key": @"animated_background",
               @"hasDetail": @YES,
               @"icon": @"wand.and.stars",
               @"type": self.typeSwitch,
@@ -275,7 +355,7 @@
                   applyCustomTheme(); // star layer updates live
               }
             },
-            @{@"key": @"tinted_glass",
+            @{@"prefSection": @"general", @"key": @"tinted_glass",
               @"hasDetail": @YES,
               @"icon": @"eyedropper.halffull",
               @"type": self.typeSwitch,
@@ -284,7 +364,7 @@
                   applyCustomTheme(); // glass capsules update live
               }
             },
-            @{@"key": @"battery_saver",
+            @{@"prefSection": @"general", @"key": @"battery_saver",
               @"hasDetail": @YES,
               @"icon": @"leaf",
               @"type": self.typeSwitch,
@@ -293,20 +373,13 @@
                   applyCustomTheme(); // pause/resume effects immediately
               }
             },
-            @{@"key": @"whats_new",
-              @"hasDetail": @YES,
-              @"icon": @"sparkles",
-              @"type": self.typeButton,
-              @"enableCondition": whenNotInGame,
-              @"action": ^void(){ presentWhatsNew(self); }
-            },
-            @{@"key": @"intro_animation",
+            @{@"prefSection": @"general", @"key": @"intro_animation",
               @"hasDetail": @YES,
               @"icon": @"play.circle",
               @"type": self.typeSwitch,
               @"enableCondition": whenNotInGame
             },
-            @{@"key": @"ui_sounds",
+            @{@"prefSection": @"general", @"key": @"ui_sounds",
               @"hasDetail": @YES,
               @"icon": @"speaker.wave.2",
               @"type": self.typeSwitch,
@@ -315,7 +388,7 @@
                   if (enabled) playUISuccessSound();
               }
             },
-            @{@"key": @"haptics",
+            @{@"prefSection": @"general", @"key": @"haptics",
               @"hasDetail": @YES,
               @"icon": @"hand.tap",
               @"type": self.typeSwitch,
@@ -324,7 +397,7 @@
                   if (enabled) playUISuccessHaptic();
               }
             },
-            @{@"key": @"news_card",
+            @{@"prefSection": @"general", @"key": @"news_card",
               @"hasDetail": @YES,
               @"icon": @"newspaper",
               @"type": self.typeSwitch,
@@ -333,78 +406,12 @@
                   applyCustomTheme(); // main-menu news card shows/hides live
               }
             },
-            @{@"key": @"storage_warning",
-              @"hasDetail": @YES,
-              @"icon": @"internaldrive",
-              @"type": self.typeSwitch,
-              @"enableCondition": whenNotInGame
-            },
-            @{@"key": @"storage_usage",
-              @"hasDetail": @YES,
-              @"icon": @"chart.bar",
-              @"type": self.typeButton,
-              @"enableCondition": whenNotInGame,
-              @"action": ^void(){ [AMEWorldsHistory presentStorageUsageFromViewController:self]; }
-            },
-            @{@"key": @"crash_history",
-              @"hasDetail": @YES,
-              @"icon": @"exclamationmark.triangle",
-              @"type": self.typeButton,
-              @"enableCondition": whenNotInGame,
-              @"action": ^void(){ [AMEWorldsHistory presentCrashHistoryFromViewController:self]; }
-            },
-            @{@"key": @"hidden_sidebar",
+            @{@"prefSection": @"general", @"key": @"hidden_sidebar",
               @"hasDetail": @YES,
               @"icon": @"sidebar.leading",
               @"type": self.typeSwitch,
               @"enableCondition": whenNotInGame
             },
-            @{@"key": @"reset_warnings",
-              @"icon": @"exclamationmark.triangle",
-              @"type": self.typeButton,
-              @"enableCondition": whenNotInGame,
-              @"action": ^void(){
-                  resetWarnings();
-              }
-            },
-            @{@"key": @"reset_settings",
-              @"icon": @"trash",
-              @"type": self.typeButton,
-              @"enableCondition": whenNotInGame,
-              @"requestReload": @YES,
-              @"showConfirmPrompt": @YES,
-              @"destructive": @YES,
-              @"action": ^void(){
-                  loadPreferences(YES);
-                  [self.tableView reloadData];
-              }
-            },
-            @{@"key": @"erase_demo_data",
-              @"icon": @"trash",
-              @"type": self.typeButton,
-              @"enableCondition": ^BOOL(){
-                  NSString *demoPath = [NSString stringWithFormat:@"%s/.demo", getenv("AME_HOME")];
-                  int count = [NSFileManager.defaultManager contentsOfDirectoryAtPath:demoPath error:nil].count;
-                  return whenNotInGame() && count > 0;
-              },
-              @"showConfirmPrompt": @YES,
-              @"destructive": @YES,
-              @"action": ^void(){
-                  NSString *demoPath = [NSString stringWithFormat:@"%s/.demo", getenv("AME_HOME")];
-                  NSError *error;
-                  if([NSFileManager.defaultManager removeItemAtPath:demoPath error:&error]) {
-                      [NSFileManager.defaultManager createDirectoryAtPath:demoPath
-                                              withIntermediateDirectories:YES attributes:nil error:nil];
-                      [NSFileManager.defaultManager changeCurrentDirectoryPath:demoPath];
-                      if (getenv("DEMO_LOCK")) {
-                          [(LauncherNavigationController *)self.navigationController fetchLocalVersionList];
-                      }
-                  } else {
-                      NSLog(@"Error in erase_demo_data: %@", error);
-                      showDialog(localize(@"Error", nil), error.localizedDescription);
-                  }
-              }
-            }
         ], @[
             // Video and renderer settings
             @{@"icon": @"video"},

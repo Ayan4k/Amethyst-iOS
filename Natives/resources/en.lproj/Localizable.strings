@@ -141,6 +141,7 @@
 "preference.search_placeholder" = "Search settings";
 "preference.search_no_results" = "No results";
 "preference.section.general" = "General Settings";
+"preference.section.customization" = "Customization";
 "preference.section.video" = "Video and Audio Settings";
 "preference.section.footer.video" = "Auto renderer allows Amethyst to choose the best option based on Minecraft version. Decreasing resolution reduces GPU workload for better performance.";
 "preference.section.control" = "Control customization";
