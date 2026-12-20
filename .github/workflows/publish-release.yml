@@ -29,11 +29,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          IPA=$(find artifacts -type f -name '*.ipa' | head -1)
-          TIPA=$(find artifacts -type f -name '*.tipa' | head -1)
+          IPA=$(find artifacts -type f -name '*.ipa' ! -name '*update-only.ipa' | sort | head -1)
+          TIPA=$(find artifacts -type f -name '*.tipa' ! -name '*update-only.tipa' | sort | head -1)
+          UPDATE_IPA=$(find artifacts -type f -name '*update-only.ipa' | sort | head -1)
+          UPDATE_TIPA=$(find artifacts -type f -name '*update-only.tipa' | sort | head -1)
           echo "IPA=$IPA"
           echo "TIPA=$TIPA"
+          echo "UPDATE_IPA=$UPDATE_IPA"
+          echo "UPDATE_TIPA=$UPDATE_TIPA"
           test -n "$IPA" && test -n "$TIPA"
-          gh release upload ${{ inputs.tag }} "$IPA" "$TIPA" --repo ${{ github.repository }} --clobber
+          assets=("$IPA" "$TIPA")
+          if [ -n "$UPDATE_IPA" ]; then assets+=("$UPDATE_IPA"); fi
+          if [ -n "$UPDATE_TIPA" ]; then assets+=("$UPDATE_TIPA"); fi
+          gh release upload ${{ inputs.tag }} "${assets[@]}" --repo ${{ github.repository }} --clobber
           gh release edit ${{ inputs.tag }} --repo ${{ github.repository }} --draft=false --latest
           gh release view ${{ inputs.tag }} --repo ${{ github.repository }}
