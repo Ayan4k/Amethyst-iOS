@@ -126,11 +126,15 @@ static __weak SurfaceViewController *touchOwner;
     self.rootView.frame = CGRectMake(0, 0, size.width + 30.0, size.height);
     self.rootView.bounds = CGRectMake(0, 0, size.width + 30.0, size.height);
     self.touchView.frame = CGRectMake(0, 0, size.width, size.height);
-    // While the keyboard is up the game surface is shorter (not moved):
-    // Minecraft is told the smaller height, so it draws chat, command
-    // suggestions and the hotbar above the keyboard + text box.
-    CGFloat surfaceHeight = MAX(size.height - self.keyboardInsetHeight, 120.0);
-    self.surfaceView.frame = CGRectMake(0, 0, size.width, surfaceHeight);
+    // While the keyboard is up the game surface keeps its full size and
+    // slides up by the keyboard + text box height, so its bottom edge
+    // (chat, command suggestions, hotbar) sits above them. Minecraft is
+    // never told a smaller height: shrinking the window squashed the
+    // picture into a wide strip (2868x492 on iPhone, worse on iPad) and
+    // shrank the GUI. Sliding keeps the natural aspect; only the top of
+    // the picture is cropped off-screen while typing.
+    self.surfaceView.frame = CGRectMake(0, -self.keyboardInsetHeight,
+                                        size.width, size.height);
     self.ctrlView.frame = getSafeArea(CGRectMake(0, 0, size.width, size.height));
     [self.ctrlView.subviews makeObjectsPerformSelector:@selector(update)];
 }
@@ -481,9 +485,9 @@ static __weak SurfaceViewController *touchOwner;
         CGRect end = [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
         CGRect local = [self.view convertRect:end fromCoordinateSpace:self.view.window.screen.coordinateSpace];
         CGRect overlap = CGRectIntersection(self.view.bounds, local);
-        // Only a docked keyboard (touching the bottom edge) shrinks the
-        // game; a floating keyboard leaves it alone. +52 keeps the chat
-        // clear of the text box that sits above the keyboard.
+        // Only a docked keyboard (touching the bottom edge) slides the
+        // game up; a floating keyboard leaves it alone. +52 keeps the
+        // chat clear of the text box that sits above the keyboard.
         if (!CGRectIsEmpty(overlap) &&
             CGRectGetMaxY(overlap) >= CGRectGetMaxY(self.view.bounds) - 1.0) {
             inset = CGRectGetHeight(overlap) + 52.0;
@@ -491,9 +495,14 @@ static __weak SurfaceViewController *touchOwner;
     }
     if (fabs(inset - self.keyboardInsetHeight) < 1.0) return;
     self.keyboardInsetHeight = inset;
-    NSLog(@"[Surface] keyboard inset %.0f, resizing game surface", inset);
-    [self layoutGameSurfaceViews];
-    [self updateSavedResolution];
+    NSLog(@"[Surface] keyboard inset %.0f, sliding game surface up", inset);
+    // No resolution update: the game keeps its full window size, only
+    // the surface origin moves, so nothing re-renders squashed.
+    NSTimeInterval duration = [note.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
+    [UIView animateWithDuration:duration animations:^{
+        [self layoutGameSurfaceViews];
+        [self positionVirtualMouse];
+    }];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -702,8 +711,10 @@ static __weak SurfaceViewController *touchOwner;
         // frame from viewDidLoad after the bounds have rotated.
         [self layoutGameSurfaceViews];
         if (AMUsesVulkanSurfaceGeometry()) {
+            // Full-size surface, slid up while the keyboard is up; the
+            // Vulkan drawable is a subview and moves with its host.
             CGRect hostBounds = self.surfaceView.superview.bounds;
-            hostBounds.size.height = MAX(hostBounds.size.height - self.keyboardInsetHeight, 120.0);
+            hostBounds.origin.y = -self.keyboardInsetHeight;
             self.surfaceView.frame = hostBounds;
         }
     }
@@ -953,8 +964,18 @@ static __weak SurfaceViewController *touchOwner;
 // The cursor layer translates centered shapes by half their size. Setting
 // the view's frame with that transform active would move the hotspot.
 - (void)positionVirtualMouse {
+    // virtualMouseFrame is in game coordinates; the surface (and so the
+    // picture) slides up by keyboardInsetHeight while typing.
     self.mousePointerView.center = CGPointMake(CGRectGetMidX(virtualMouseFrame),
-                                               CGRectGetMidY(virtualMouseFrame));
+                                               CGRectGetMidY(virtualMouseFrame) - self.keyboardInsetHeight);
+}
+
+// Touch points arrive in rootView (screen) coordinates; the game picture
+// is slid up by keyboardInsetHeight while the keyboard is up, so shift
+// back into game coordinates before sending or hit-testing the hotbar.
+- (CGPoint)gamePointFromRootPoint:(CGPoint)point {
+    point.y += self.keyboardInsetHeight;
+    return point;
 }
 
 - (void)sendTouchPoint:(CGPoint)location withEvent:(int)event
@@ -1004,7 +1025,7 @@ static __weak SurfaceViewController *touchOwner;
 
 - (void)sendTouchEvent:(UITouch *)touchEvent withUIEvent:(UIEvent *)uievent withEvent:(int)event
 {
-    CGPoint locationInView = [touchEvent locationInView:self.rootView];
+    CGPoint locationInView = [self gamePointFromRootPoint:[touchEvent locationInView:self.rootView]];
 
     //if (touchEvent.view == self.surfaceView) {
         switch (event) {
@@ -1048,7 +1069,7 @@ static __weak SurfaceViewController *touchOwner;
             if ([self isTouchInactive:self.primaryTouch]) return; // FIXME: should be? ACTION_UP will never be sent
             if (event == ACTION_MOVE && isGrabbing) {
                 event = ACTION_MOVE_MOTION;
-                CGPoint prevLocationInView = [touchEvent previousLocationInView:self.rootView];
+                CGPoint prevLocationInView = [self gamePointFromRootPoint:[touchEvent previousLocationInView:self.rootView]];
                 locationInView.x -= prevLocationInView.x;
                 locationInView.y -= prevLocationInView.y;
             }
@@ -1179,7 +1200,7 @@ static __weak SurfaceViewController *touchOwner;
     
     if (sender.state == UIGestureRecognizerStateRecognized && isGrabbing) {
         CGFloat screenScale = [[UIScreen mainScreen] scale];
-        CGPoint point = [sender locationInView:self.rootView];
+        CGPoint point = [self gamePointFromRootPoint:[sender locationInView:self.rootView]];
         int hotbarSlot = self.enableHotbarGestures ?
             callback_SurfaceViewController_touchHotbar(point.x * screenScale, point.y * screenScale) : -1;
         if (hotbarSlot != -1 && currentHotbarSlot == hotbarSlot) {
@@ -1200,7 +1221,8 @@ static __weak SurfaceViewController *touchOwner;
 
     // The touch view stays on the device even when the game is on AirPlay.
     CGFloat x = clamp((point.x - bounds.origin.x) / bounds.size.width, 0, 1);
-    CGFloat y = clamp((point.y - bounds.origin.y) / bounds.size.height, 0, 1);
+    // The picture is slid up by keyboardInsetHeight while typing.
+    CGFloat y = clamp((point.y + self.keyboardInsetHeight - bounds.origin.y) / bounds.size.height, 0, 1);
     virtualMouseFrame.origin = CGPointMake(x * size.width, y * size.height);
     [self positionVirtualMouse];
 
@@ -1233,7 +1255,7 @@ static __weak SurfaceViewController *touchOwner;
     }
     
     if (!self.slideableHotbar) {
-        CGPoint location = [sender locationInView:self.rootView];
+        CGPoint location = [self gamePointFromRootPoint:[sender locationInView:self.rootView]];
         CGFloat screenScale = UIScreen.mainScreen.scale;
         currentHotbarSlot = self.enableHotbarGestures ?
             callback_SurfaceViewController_touchHotbar(location.x * screenScale, location.y * screenScale) : -1;
@@ -1629,7 +1651,7 @@ int touchesMovedCount;
             [self syncSystemPointer:[touch locationInView:self.touchView] event:ACTION_DOWN];
             continue;
         }
-        CGPoint locationInView = [touch locationInView:self.rootView];
+        CGPoint locationInView = [self gamePointFromRootPoint:[touch locationInView:self.rootView]];
         CGFloat screenScale = [[UIScreen mainScreen] scale];
         currentHotbarSlot = self.enableHotbarGestures ?
             callback_SurfaceViewController_touchHotbar(locationInView.x * screenScale, locationInView.y * screenScale) : -1;
