@@ -303,10 +303,15 @@ public class SDLKeyboard {
 
       if (rect != null && rect.remaining() > 0) {
          SDL_Rect r = rect.get(rect.position());
-         java.nio.IntBuffer ww = java.nio.IntBuffer.allocate(1);
-         java.nio.IntBuffer wh = java.nio.IntBuffer.allocate(1);
-         SDLVideo.SDL_GetWindowSize(window, ww, wh);
-         AmethystTouch.textArea(r.x(), r.y(), r.w(), r.h(), wh.get(0));
+         // off-heap buffers only: SDL_GetWindowSize writes through the buffer's native
+         // address, and a heap IntBuffer's address is a bogus small offset (0x14), so
+         // hostWindowSize's memPutInt segfaulted on the Vulkan host surface
+         try (MemoryStack stack = MemoryStack.stackPush()) {
+            IntBuffer ww = stack.mallocInt(1);
+            IntBuffer wh = stack.mallocInt(1);
+            SDLVideo.SDL_GetWindowSize(window, ww, wh);
+            AmethystTouch.textArea(r.x(), r.y(), r.w(), r.h(), wh.get(0));
+         }
       }
       return true;
    }
