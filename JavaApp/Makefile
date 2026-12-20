@@ -85,7 +85,8 @@ $$(OUTPUTDIR)/lwjgl-$(1).jar: $$(CLASSES) check_empty_classes
 	@mkdir -p $$(OUTPUTDIR)/lwjgl_lib_$(1)
 	@cd $$(OUTPUTDIR)/lwjgl_lib_$(1) && find ../../libs/lwjgl-$(patsubst %-clean,%,$(1)) -name 'lwjgl*.jar' ! -name 'lwjgl-lwjglx.jar' -exec $$(BOOTJDK)/jar -xf {} \; ; \
 	if echo " $(LWJGL2_VERSIONS) " | grep -q " $(1) "; then \
-		$$(BOOTJDK)/jar -xf ../../libs/lwjgl-$(patsubst %-clean,%,$(1))/lwjgl-lwjglx.jar; \
+		$$(BOOTJDK)/jar -xf ../../libs/lwjgl-$(patsubst %-clean,%,$(1))/lwjgl-lwjglx.jar && \
+		python3 ../../scripts/patch-lwjglx-seticon.py org/lwjgl/opengl/Display.class; \
 	fi
 	@cd $$(OUTPUTDIR)/lwjgl_lib_$(1) && rm -f META-INF/MANIFEST.MF META-INF/*.SF META-INF/*.RSA META-INF/*.DSA
 	@cp -R $$(OUTPUTDIR)/lwjgl/. $$(OUTPUTDIR)/lwjgl_lib_$(1)/

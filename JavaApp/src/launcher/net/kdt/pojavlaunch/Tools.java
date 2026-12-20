@@ -84,9 +84,19 @@ public final class Tools {
         Class<?> clazz = loader.loadClass(versionInfo.mainClass);
         Method method = clazz.getMethod("main", String[].class);
         installShutdownDump(Thread.currentThread());
+        long mainStart = System.currentTimeMillis();
         try {
             method.invoke(null, new Object[]{launchArgs});
             log("[Amethyst] Main.main returned normally");
+            // Old versions (pre-1.7, e.g. 1.2.5/1.5.2/1.6.x) do not run
+            // the game on the main thread: Minecraft.main spawns a
+            // "Minecraft main thread" and returns immediately. Exiting
+            // here killed the game before it ever opened (Mohamed's
+            // 1.5.2 log on build #94 ends right after Main returned).
+            // Wait for that thread; modern versions run inline, so by
+            // the time Main returns the game is really over and no
+            // such thread exists.
+            waitForSpawnedGameThread(mainStart);
             // The game has already saved and stopped by the time Main
             // returns, but non-daemon threads (executors, sound, log4j)
             // keep the JVM alive with the destroyed Metal view on
@@ -105,6 +115,51 @@ public final class Tools {
             cause.printStackTrace();
             throw cause;
         }
+    }
+
+    private static Thread findSpawnedGameThread() {
+        for (Thread thread : Thread.getAllStackTraces().keySet()) {
+            if (thread != Thread.currentThread() && thread.isAlive()
+                    && "Minecraft main thread".equals(thread.getName())) {
+                return thread;
+            }
+        }
+        return null;
+    }
+
+    private static void waitForSpawnedGameThread(long mainStart) {
+        Thread gameThread = findSpawnedGameThread();
+        if (gameThread == null && System.currentTimeMillis() - mainStart < 60000L) {
+            // Main returned quickly, which is what old versions do
+            // after spawning the game thread. Give it a moment to
+            // appear before deciding the game is really over. A
+            // modern version quit this fast pays at most this wait.
+            long deadline = System.currentTimeMillis() + 3000L;
+            while (gameThread == null && System.currentTimeMillis() < deadline) {
+                try {
+                    Thread.sleep(100L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                gameThread = findSpawnedGameThread();
+            }
+        }
+        if (gameThread == null) {
+            return;
+        }
+        log("[Amethyst] game thread \"" + gameThread.getName()
+            + "\" still running after Main returned, waiting for it");
+        while (gameThread.isAlive()) {
+            try {
+                gameThread.join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                log("[Amethyst] interrupted while waiting for the game thread");
+                return;
+            }
+        }
+        log("[Amethyst] game thread finished");
     }
 
     // The metallum agent defines unsigned mirror classes for the
