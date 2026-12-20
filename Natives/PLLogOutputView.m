@@ -162,14 +162,64 @@ static const NSUInteger kMaxLogLines = 2000;
     return [NSURL fileURLWithPath:sharePath];
 }
 
+// Newest hs_err_pid*.log in the instance folders, or nil when there is
+// none. A native crash (SIGSEGV and friends) leaves the exact faulting
+// stack only in this file; the log alone just says the game died. The
+// JVM writes it into the game's working directory, which is the
+// instance folder, so only that level is scanned -- no recursive walk
+// through mods and worlds. (Mohamed, 2026-12-20: Share Log should
+// include it whenever it exists.)
++ (NSURL *)newestHsErrURL {
+    const char *home = getenv("AME_HOME");
+    if (!home) return nil;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *instances = [NSString stringWithFormat:@"%s/instances", home];
+    NSMutableArray<NSString *> *dirs = [NSMutableArray arrayWithObject:instances];
+    for (NSString *name in [fm contentsOfDirectoryAtPath:instances error:nil]) {
+        NSString *path = [instances stringByAppendingPathComponent:name];
+        BOOL isDir = NO;
+        if ([fm fileExistsAtPath:path isDirectory:&isDir] && isDir) {
+            [dirs addObject:path];
+        }
+    }
+    NSURL *newest = nil;
+    NSDate *newestDate = nil;
+    for (NSString *dir in dirs) {
+        for (NSString *name in [fm contentsOfDirectoryAtPath:dir error:nil]) {
+            if (![name hasPrefix:@"hs_err_pid"] || ![name hasSuffix:@".log"]) continue;
+            NSString *path = [dir stringByAppendingPathComponent:name];
+            NSDate *modified = [fm attributesOfItemAtPath:path error:nil].fileModificationDate;
+            if (!newestDate || [modified compare:newestDate] == NSOrderedDescending) {
+                newestDate = modified;
+                newest = [NSURL fileURLWithPath:path];
+            }
+        }
+    }
+    return newest;
+}
+
 + (void)shareLatestlogFromPresenter:(UIViewController *)presenter sourceView:(UIView *)sourceView {
     if (shareInProgress) return;
     shareInProgress = YES;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSURL *shareURL = [self preparedShareURLForLatestlog];
+        NSURL *hsErrURL = [self newestHsErrURL];
         dispatch_async(dispatch_get_main_queue(), ^{
             shareInProgress = NO;
-            NSArray *items = shareURL ? @[shareURL.lastPathComponent, shareURL] : @[@"latestlog.old.txt was not available"];
+            // Old log as before, plus the newest hs_err when one exists;
+            // with no hs_err this is exactly the old single-file share.
+            NSMutableArray *items = [NSMutableArray array];
+            if (shareURL) {
+                [items addObject:shareURL.lastPathComponent];
+                [items addObject:shareURL];
+            }
+            if (hsErrURL) {
+                [items addObject:hsErrURL.lastPathComponent];
+                [items addObject:hsErrURL];
+            }
+            if (items.count == 0) {
+                [items addObject:@"latestlog.old.txt was not available"];
+            }
             UIActivityViewController *activityVC = [[UIActivityViewController alloc]
                 initWithActivityItems:items applicationActivities:nil];
             UIView *anchor = sourceView ?: presenter.view;
