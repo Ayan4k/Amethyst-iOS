@@ -8,6 +8,11 @@
 # (GL33 cannot inherit from final GL32), while jumping those games to 3.4.1
 # breaks them the other way (3.4 removed STBIIOCallbacks.mallocStack and
 # changed STBImageResize.nstbir_resize_uint8, which 1.18.2/1.20.1 call).
+# The 3.4 line ships Mojang's 3.4.3 Java side (dep_lwjgl343 fetches it into
+# JavaApp/libs/lwjgl-3.4.3) on the existing lwjgl34 iOS natives. This entry
+# is what makes the fat jar build, land in libs/lwjgl34, and get selected
+# for games asking for 3.4.3-mojang; without it those jars were downloaded
+# every build and never shipped, and 26.4.1 ran on the older 3.4.1 jars.
 3.3.3 lwjgl33 lwjgl2
 3.3.3-clean lwjgl33clean
-3.4.1 lwjgl34 sdl
+3.4.3 lwjgl34 sdl
