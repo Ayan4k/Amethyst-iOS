@@ -13,6 +13,7 @@
 @interface MinecraftResourceDownloadTask ()
 @property AFURLSessionManager* manager;
 @property(nonatomic, readwrite, getter=isCancelled) BOOL cancelled;
+@property(nonatomic, copy, readwrite) NSString *lastErrorMessage;
 // Destination paths that did not exist before this download. On cancel
 // they are removed again; pre-existing files are never touched.
 @property NSMutableSet<NSString*>* cleanupPaths;
@@ -121,6 +122,15 @@
         versionStr = getPrefObject(@"internal.latest_version.release");
     } else if ([versionStr isEqualToString:@"latest-snapshot"]) {
         versionStr = getPrefObject(@"internal.latest_version.snapshot");
+    }
+
+    if (![versionStr isKindOfClass:NSString.class] ||
+        [versionStr stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length == 0) {
+        // No version id (empty profile version, or latest-* with no
+        // resolved latest yet): building versions//.json from it only
+        // produced a raw file-not-found dialog. Fail clearly instead.
+        [self finishDownloadWithErrorString:@"No Minecraft version is selected for this profile. Edit the profile and choose a version, then try again."];
+        return;
     }
 
     NSString *path = [NSString stringWithFormat:@"%1$s/versions/%2$@/%2$@.json", getenv("GAME_DIR"), versionStr];
@@ -375,6 +385,7 @@
         // User cancelled: no error dialog, handleCancel already reset the UI
         return;
     }
+    self.lastErrorMessage = error;
     [self.progress cancel];
     [self.manager invalidateSessionCancelingTasks:YES resetSession:YES];
     showDialog(localize(@"Error", nil), error);

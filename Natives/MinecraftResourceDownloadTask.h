@@ -9,6 +9,9 @@
 @property(nonatomic, copy) void(^handleError)(void);
 @property(nonatomic, copy) void(^handleCancel)(void);
 @property(nonatomic, readonly, getter=isCancelled) BOOL cancelled;
+// The message finishDownloadWithErrorString: last reported, so the
+// download queue can show/log it instead of a nil failure reason.
+@property(nonatomic, copy, readonly) NSString *lastErrorMessage;
 
 - (NSURLSessionDownloadTask *)createDownloadTask:(NSString *)url size:(NSUInteger)size sha:(NSString *)sha altName:(NSString *)altName toPath:(NSString *)path;
 - (void)finishDownloadWithErrorString:(NSString *)error;

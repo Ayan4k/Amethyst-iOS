@@ -796,12 +796,25 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         return;
     }
 
+    NSString *versionId = PLProfiles.current.profiles[self.versionTextField.text][@"lastVersionId"];
+    if (![versionId isKindOfClass:NSString.class] ||
+        [versionId stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length == 0) {
+        // A profile with no version selected used to queue a download
+        // for the empty id, which built the path versions//.json and
+        // failed with a raw file-not-found dialog. Stop here, before
+        // anything is queued, and say what to fix instead.
+        NSLog(@"[Downloads] Profile %@ has no version selected, not queueing a version download",
+              self.versionTextField.text);
+        showDialog(localize(@"Error", nil),
+                   @"This profile has no Minecraft version selected. Edit the profile and choose a version, then try again.");
+        return;
+    }
+
     // Remember this launch for Quick Launch / last played world.
     [AMEWorldsHistory recordLaunchOfProfile:self.versionTextField.text];
 
     [self setInteractionEnabled:NO forDownloading:YES];
 
-    NSString *versionId = PLProfiles.current.profiles[self.versionTextField.text][@"lastVersionId"];
     self.pendingLaunchProfileName = self.versionTextField.text;
     self.pendingLaunchVersionId = versionId;
     NSDictionary *object = [remoteVersionList filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"(id == %@)", versionId]].firstObject;
@@ -843,7 +856,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
                 task.handleError = ^{
                     dispatch_async(dispatch_get_main_queue(), ^{
                         [weakSelf dismissLaunchLoadingOverlay];
-                        [DownloadQueueManager.sharedManager failJob:job message:nil];
+                        [DownloadQueueManager.sharedManager failJob:job message:task.lastErrorMessage];
                         [weakSelf refreshDownloadInteractionForTask:task];
                     });
                 };

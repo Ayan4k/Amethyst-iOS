@@ -33,6 +33,17 @@ static AMVulkanDrawableView *sDrawableView;
 static __weak UIWindow *sSDLWindow;
 static BOOL sHasGeometry;
 static BOOL sHighDensity;
+// The Metal performance HUD only sticks when developerHUDProperties is
+// (re)set after the layer has a device. MoltenVK assigns the device when
+// it creates the swapchain, which is after this file first sizes the
+// layer, so remember whether the HUD was applied with a device present
+// and retry until it was. Setting the properties before the device
+// arrives leaves them non-nil but no HUD on screen (iPad mini log,
+// 26.3 Fabric Vulkan: HUD enabled, layer CALayer on the Zink host view,
+// nothing shown).
+static BOOL sHUDAppliedWithDevice;
+static BOOL sHUDRetryScheduled;
+static int sHUDRetryCount;
 
 void AMConfigureVulkanSurface(BOOL enabled) {
     atomic_store_explicit(&sAllowed, enabled, memory_order_release);
@@ -75,6 +86,8 @@ void AMUpdateVulkanSurfaceGeometry(UIView *host) {
         sDrawableView.opaque = YES;
         sDrawableView.layer.magnificationFilter = host.layer.magnificationFilter;
         sDrawableView.layer.minificationFilter = host.layer.minificationFilter;
+        sHUDAppliedWithDevice = NO;
+        sHUDRetryCount = 0;
         state.surfaceGeneration = ++sGeneration;
     }
     UIView *view = sDrawableView;
@@ -87,8 +100,36 @@ void AMUpdateVulkanSurfaceGeometry(UIView *host) {
     if (!CGSizeEqualToSize(layer.drawableSize, drawable)) layer.drawableSize = drawable;
     if (@available(iOS 16.0, tvOS 16.0, *)) {
         BOOL enabled = getPrefBool(@"video.performance_hud");
-        if (enabled != (layer.developerHUDProperties != nil))
-            layer.developerHUDProperties = enabled ? @{@"mode": @"default"} : nil;
+        if (!enabled) {
+            if (layer.developerHUDProperties != nil)
+                layer.developerHUDProperties = nil;
+            sHUDAppliedWithDevice = NO;
+            sHUDRetryCount = 0;
+        } else if (layer.device && !sHUDAppliedWithDevice) {
+            // Force a fresh set now that MoltenVK has given the layer a
+            // device; a set from before that does not create the HUD.
+            layer.developerHUDProperties = nil;
+            layer.developerHUDProperties = @{@"mode": @"default"};
+            sHUDAppliedWithDevice = YES;
+            sHUDRetryCount = 0;
+            NSLog(@"[Vulkan] performance HUD applied device=%@ drawable=%.0fx%.0f",
+                  layer.device.name, drawable.width, drawable.height);
+        } else if (!layer.device) {
+            if (layer.developerHUDProperties == nil)
+                layer.developerHUDProperties = @{@"mode": @"default"};
+            // No layout pass is guaranteed after the swapchain assigns
+            // the device, so keep retrying for a few seconds.
+            if (!sHUDRetryScheduled && sHUDRetryCount < 20) {
+                sHUDRetryScheduled = YES;
+                sHUDRetryCount++;
+                UIView *retryHost = host;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    sHUDRetryScheduled = NO;
+                    AMUpdateVulkanSurfaceGeometry(retryHost);
+                });
+            }
+        }
     }
     [CATransaction commit];
 
@@ -164,6 +205,8 @@ void AMClearVulkanWindow(uintptr_t window) {
         sSDLWindow = nil;
         [sDrawableView removeFromSuperview];
         sDrawableView = nil;
+        sHUDAppliedWithDevice = NO;
+        sHUDRetryCount = 0;
         sHasGeometry = NO;
         os_unfair_lock_lock(&sSnapshotLock);
         sSnapshot = (SurfaceSnapshot){0};

@@ -690,6 +690,21 @@ static __weak SurfaceViewController *touchOwner;
     if (!self.surfaceView) return;
     BOOL enabled = getPrefBool(@"video.performance_hud");
     if (@available(iOS 16, tvOS 16, *)) {
+        // On the Vulkan path the presenting CAMetalLayer is the drawable
+        // subview VulkanSurface owns, not this view's layer: with the
+        // Zink renderer selected the host layer is a plain CALayer (the
+        // game still boots on Vulkan from options.txt), so checking only
+        // surfaceView.layer logged "not CAMetalLayer" and never applied
+        // the HUD where frames are presented. VulkanSurface applies it
+        // to its drawable layer, retrying until MoltenVK sets a device.
+        if (AMUsesVulkanSurfaceGeometry()) {
+            AMUpdateVulkanSurfaceGeometry(self.surfaceView);
+            if (!self.perfHUDLogged) {
+                self.perfHUDLogged = YES;
+                NSLog(@"[Surface] performance HUD enabled=%d on Vulkan drawable layer", enabled);
+            }
+            return;
+        }
         if ([self.surfaceView.layer isKindOfClass:CAMetalLayer.class]) {
             CAMetalLayer *layer = (CAMetalLayer *)self.surfaceView.layer;
             NSDictionary *want = enabled ? @{@"mode": @"default"} : nil;
@@ -810,6 +825,7 @@ static __weak SurfaceViewController *touchOwner;
         physicalWidth = round(self.surfaceView.bounds.size.width * self.screenScale);
         physicalHeight = round(self.surfaceView.bounds.size.height * self.screenScale);
         AMUpdateVulkanSurfaceGeometry(self.surfaceView);
+        [self applyPerformanceHUD];
         return;
     }
     // ANGLE sizes its drawable from bounds * contentsScale and ignores drawableSize, MoltenVK compares the two

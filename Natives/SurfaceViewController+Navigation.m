@@ -157,6 +157,12 @@ static CGPoint lastCenterPoint;
 }
 
 - (void)actionOpenPreferences {
+    // The swipe menu shrinks the game (rootView scaled to 0.7) to make
+    // room for itself. Restore full size before presenting Settings, the
+    // same way Custom Controls does: without this, dismissing Settings
+    // returned to the still-shrunk game with the menu hanging beside it
+    // (friend's iPad mini video), instead of the full-screen game.
+    [self animateMenuScale:1 duration:0.5];
     LauncherPreferencesViewController *vc = [[LauncherPreferencesViewController alloc] init];
     [self presentViewController:vc animated:YES completion:nil];
 }
