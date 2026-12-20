@@ -399,7 +399,6 @@ static __weak SurfaceViewController *touchOwner;
     self.inputTextField = [[TrackedTextField alloc] initWithFrame:CGRectZero];
     self.inputTextField.delegate = self;
     self.inputTextField.clearsOnBeginEditing = YES;
-    __weak SurfaceViewController *weakSelf = self;
     self.inputTextField.sendChar = ^(jchar keychar){
         if (keychar == '/') [weakSelf armChatKeyboard];
         CallbackBridge_nativeSendChar(keychar);
