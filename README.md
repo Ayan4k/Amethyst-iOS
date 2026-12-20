@@ -62,3 +62,5 @@ Amethyst needs a loopback VPN so it can talk to your own device. Set it up once:
 
 > [!IMPORTANT]
 > Keep the VPN on while preparing or launching the game. Use Wi-Fi when possible; WireGuard Loopback may not work on cellular data or in Airplane Mode.
+
+<!-- push permission test -->
