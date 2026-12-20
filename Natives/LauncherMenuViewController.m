@@ -482,8 +482,8 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
             [self displayProgress:localize(@"login.jit.enabled", nil)];
             [self displayProgress:nil];
         } else if (@available(iOS 17.0, *)) {
-            // enabling JIT for 17.0+ is done when we actually launch the game
-            [self displayProgress:localize(@"login.jit.on_launch", nil)];
+            // enabling JIT for 17.0+ is done when we actually launch the
+            // game; no status capsule for that (Mohamed, 2026-12-20)
             [self displayProgress:nil];
         } else {
             [self enableJITWithAltKit];

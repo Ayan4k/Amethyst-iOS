@@ -11,6 +11,7 @@
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
 #import "LauncherPreferencesViewController.h"
+#import "LauncherProfilesViewController.h"
 #import "LauncherWorldsHistory.h"
 #import "MinecraftResourceDownloadTask.h"
 #import "MinecraftResourceUtils.h"
@@ -302,22 +303,18 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     }
 }
 
-- (BOOL)isSettingsOpen {
-    // Settings and any sub-page pushed from it: the Play/profile
-    // capsules cover the last Settings rows, so they hide there
-    // (Mohamed, 2026-12-20) and return on every other destination.
-    for (UIViewController *viewController in self.viewControllers) {
-        if ([viewController isKindOfClass:LauncherPreferencesViewController.class]) {
-            return YES;
-        }
-    }
-    return NO;
+- (BOOL)isProfilesOpen {
+    // The whole Play bar -- profile capsule and Play capsule together --
+    // belongs to the Profiles section only (Mohamed, 2026-12-20). Every
+    // other destination hides it completely, Settings included, so it
+    // never covers content there.
+    return [self.topViewController isKindOfClass:LauncherProfilesViewController.class];
 }
 
 - (void)updatePlayBarVisibility {
     if (!self.playBar) return;
     // Downloads supplies its own Cancel All / Clear Finished items.
-    self.playBar.hidden = self.topViewController.toolbarItems.count > 0 || [self isSettingsOpen];
+    self.playBar.hidden = self.topViewController.toolbarItems.count > 0 || ![self isProfilesOpen];
     if (!self.playBar.hidden) {
         if (self.toolbarHidden) self.toolbarHidden = NO;
         if (self.view.subviews.lastObject != self.playBar) {
@@ -328,8 +325,8 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
 - (void)setViewControllers:(NSArray<UIViewController *> *)viewControllers animated:(BOOL)animated {
     [super setViewControllers:viewControllers animated:animated];
-    // The Play bar must never disappear when switching destinations,
-    // except in Settings, where it covers the last rows.
+    // The Play bar shows in the Profiles section only; visibility is
+    // recomputed on every destination switch.
     self.toolbarHidden = NO;
     [self updatePlayBarVisibility];
 }
