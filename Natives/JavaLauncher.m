@@ -522,6 +522,31 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
             setenv("MG_DIR_PATH", mgDir.UTF8String, 1);
         }
 
+        // Pre-1.6 versions load window icons from assets/icons and abort
+        // the whole launch when the files are missing (they are not part
+        // of the normal download). Seed tiny placeholders if absent; the
+        // icon is never visible on iOS.
+        {
+            static NSString *iconPNG = @"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+            NSData *iconData = [[NSData alloc] initWithBase64EncodedString:iconPNG options:0];
+            NSArray<NSString *> *iconDirs = @[
+                [NSString stringWithFormat:@"%s/instances/%@/%@/assets/icons",
+                    getenv("AME_HOME"), getPrefObject(@"general.game_directory"),
+                    [PLProfiles resolveKeyForCurrentProfile:@"gameDir"]],
+                [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/minecraft/assets/icons"],
+            ];
+            for (NSString *dir in iconDirs) {
+                [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+                for (NSString *name in @[@"icon_16x16.png", @"icon_32x32.png"]) {
+                    NSString *path = [dir stringByAppendingPathComponent:name];
+                    if (![fm fileExistsAtPath:path]) {
+                        [iconData writeToFile:path atomically:YES];
+                        NSLog(@"[JavaLauncher] seeded missing window icon %@", path);
+                    }
+                }
+            }
+        }
+
         // Setup gameDir
         gameDir = [NSString stringWithFormat:@"%s/instances/%@/%@",
             getenv("AME_HOME"), getPrefObject(@"general.game_directory"),

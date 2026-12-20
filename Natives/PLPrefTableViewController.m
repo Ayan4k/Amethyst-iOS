@@ -617,11 +617,13 @@
 
     NSArray *pickKeys = item[@"pickKeys"];
     NSArray *pickList = item[@"pickList"];
+    NSArray *pickImages = item[@"pickImages"];
     NSMutableArray<UIAction *> *menuItems = [[NSMutableArray alloc] init];
     for (int i = 0; i < pickList.count; i++) {
         [menuItems addObject:[UIAction
             actionWithTitle:pickList[i]
-            image:nil identifier:nil
+            image:(i < (int)pickImages.count ? [UIImage imageNamed:pickImages[i]] : nil)
+            identifier:nil
             handler:^(UIAction *action) {
                 cell.detailTextLabel.text = pickKeys[i];
                 self.setPreference([self prefSectionKeyForDisplaySection:indexPath.section], item[@"key"], pickKeys[i]);

@@ -62,6 +62,7 @@ static __weak SurfaceViewController *touchOwner;
 @property(nonatomic) CGSize lastSurfaceLayoutSize;
 
 @property(nonatomic) TrackedTextField *inputTextField;
+@property(nonatomic) CGFloat keyboardInsetHeight;
 @property(nonatomic) UIButton *touchEscapeButton;
 @property(nonatomic) UIButton *touchKeyboardButton;
 @property(nonatomic) NSMutableArray* swipeableButtons;
@@ -125,7 +126,11 @@ static __weak SurfaceViewController *touchOwner;
     self.rootView.frame = CGRectMake(0, 0, size.width + 30.0, size.height);
     self.rootView.bounds = CGRectMake(0, 0, size.width + 30.0, size.height);
     self.touchView.frame = CGRectMake(0, 0, size.width, size.height);
-    self.surfaceView.frame = CGRectMake(0, 0, size.width, size.height);
+    // While the keyboard is up the game surface is shorter (not moved):
+    // Minecraft is told the smaller height, so it draws chat, command
+    // suggestions and the hotbar above the keyboard + text box.
+    CGFloat surfaceHeight = MAX(size.height - self.keyboardInsetHeight, 120.0);
+    self.surfaceView.frame = CGRectMake(0, 0, size.width, surfaceHeight);
     self.ctrlView.frame = getSafeArea(CGRectMake(0, 0, size.width, size.height));
     [self.ctrlView.subviews makeObjectsPerformSelector:@selector(update)];
 }
@@ -448,6 +453,11 @@ static __weak SurfaceViewController *touchOwner;
     }
 
     [self.inputTextField installAboveKeyboardInView:self.view];
+    NSNotificationCenter *kbCenter = NSNotificationCenter.defaultCenter;
+    [kbCenter addObserver:self selector:@selector(gameKeyboardFrameChanged:)
+                     name:UIKeyboardWillChangeFrameNotification object:nil];
+    [kbCenter addObserver:self selector:@selector(gameKeyboardFrameChanged:)
+                     name:UIKeyboardWillHideNotification object:nil];
 
     [self performSelector:@selector(initCategory_LogView)];
 
@@ -462,6 +472,28 @@ static __weak SurfaceViewController *touchOwner;
     }
 
     [self launchMinecraftWhenLandscape];
+}
+
+- (void)gameKeyboardFrameChanged:(NSNotification *)note {
+    if (!self.view.window) return;
+    CGFloat inset = 0;
+    if (![note.name isEqual:UIKeyboardWillHideNotification]) {
+        CGRect end = [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+        CGRect local = [self.view convertRect:end fromCoordinateSpace:self.view.window.screen.coordinateSpace];
+        CGRect overlap = CGRectIntersection(self.view.bounds, local);
+        // Only a docked keyboard (touching the bottom edge) shrinks the
+        // game; a floating keyboard leaves it alone. +52 keeps the chat
+        // clear of the text box that sits above the keyboard.
+        if (!CGRectIsEmpty(overlap) &&
+            CGRectGetMaxY(overlap) >= CGRectGetMaxY(self.view.bounds) - 1.0) {
+            inset = CGRectGetHeight(overlap) + 52.0;
+        }
+    }
+    if (fabs(inset - self.keyboardInsetHeight) < 1.0) return;
+    self.keyboardInsetHeight = inset;
+    NSLog(@"[Surface] keyboard inset %.0f, resizing game surface", inset);
+    [self layoutGameSurfaceViews];
+    [self updateSavedResolution];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -670,7 +702,9 @@ static __weak SurfaceViewController *touchOwner;
         // frame from viewDidLoad after the bounds have rotated.
         [self layoutGameSurfaceViews];
         if (AMUsesVulkanSurfaceGeometry()) {
-            self.surfaceView.frame = self.surfaceView.superview.bounds;
+            CGRect hostBounds = self.surfaceView.superview.bounds;
+            hostBounds.size.height = MAX(hostBounds.size.height - self.keyboardInsetHeight, 120.0);
+            self.surfaceView.frame = hostBounds;
         }
     }
 

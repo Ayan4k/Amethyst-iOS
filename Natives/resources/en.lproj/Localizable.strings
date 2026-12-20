@@ -255,6 +255,11 @@
 "preference.title.appicon-midnight" = "Midnight";
 "preference.title.appicon-christmas" = "Christmas";
 "preference.title.appicon-development" = "Penciled Development";
+"preference.title.appicon-prism" = "Prism Launcher";
+"preference.title.appicon-prism-dark" = "Prism Launcher Dark";
+"preference.title.appicon-prism-clear-light" = "Prism Launcher Clear Light";
+"preference.title.appicon-prism-clear-dark" = "Prism Launcher Clear Dark";
+"preference.title.appicon-minecraft" = "Minecraft";
 "preference.title.theme_pack" = "Theme pack";
 "preference.detail.theme_pack" = "One tap sets the accent color and background together: Amethyst Purple, Midnight, or Christmas. A custom color or background image you picked yourself still wins.";
 "preference.title.theme_pack-none" = "None";

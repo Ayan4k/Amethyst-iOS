@@ -20,3 +20,8 @@ __pycache__/
 /Natives/Assets.xcassets/AppIcon-Amethyst.appiconset/*.png
 /Natives/Assets.xcassets/AppIcon-Midnight.appiconset/*.png
 /Natives/Assets.xcassets/AppIcon-Christmas.appiconset/*.png
+/Natives/Assets.xcassets/AppIcon-Prism.appiconset/*.png
+/Natives/Assets.xcassets/AppIcon-PrismDark.appiconset/*.png
+/Natives/Assets.xcassets/AppIcon-PrismClearLight.appiconset/*.png
+/Natives/Assets.xcassets/AppIcon-PrismClearDark.appiconset/*.png
+/Natives/Assets.xcassets/AppIcon-Minecraft.appiconset/*.png

@@ -44,6 +44,41 @@
 					<string>AppIcon-Christmas60x60</string>
 				</array>
 			</dict>
+			<key>AppIcon-Prism</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIcon-Prism60x60</string>
+				</array>
+			</dict>
+			<key>AppIcon-PrismDark</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIcon-PrismDark60x60</string>
+				</array>
+			</dict>
+			<key>AppIcon-PrismClearLight</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIcon-PrismClearLight60x60</string>
+				</array>
+			</dict>
+			<key>AppIcon-PrismClearDark</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIcon-PrismClearDark60x60</string>
+				</array>
+			</dict>
+			<key>AppIcon-Minecraft</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIcon-Minecraft60x60</string>
+				</array>
+			</dict>
 			<key>AppIcon-Development</key>
 			<dict>
 				<key>CFBundleIconFiles</key>
@@ -96,6 +131,46 @@
 				<array>
 					<string>AppIcon-Christmas60x60</string>
 					<string>AppIcon-Christmas76x76</string>
+				</array>
+			</dict>
+			<key>AppIcon-Prism</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIcon-Prism60x60</string>
+					<string>AppIcon-Prism76x76</string>
+				</array>
+			</dict>
+			<key>AppIcon-PrismDark</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIcon-PrismDark60x60</string>
+					<string>AppIcon-PrismDark76x76</string>
+				</array>
+			</dict>
+			<key>AppIcon-PrismClearLight</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIcon-PrismClearLight60x60</string>
+					<string>AppIcon-PrismClearLight76x76</string>
+				</array>
+			</dict>
+			<key>AppIcon-PrismClearDark</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIcon-PrismClearDark60x60</string>
+					<string>AppIcon-PrismClearDark76x76</string>
+				</array>
+			</dict>
+			<key>AppIcon-Minecraft</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIcon-Minecraft60x60</string>
+					<string>AppIcon-Minecraft76x76</string>
 				</array>
 			</dict>
 			<key>AppIcon-Development</key>
