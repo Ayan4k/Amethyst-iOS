@@ -63,6 +63,12 @@ static __weak SurfaceViewController *touchOwner;
 
 @property(nonatomic) TrackedTextField *inputTextField;
 @property(nonatomic) CGFloat keyboardInsetHeight;
+@property(nonatomic) CGFloat keyboardRawInsetHeight;
+@property(nonatomic) BOOL chatKeyboardArmed;
+@property(nonatomic) NSTimeInterval chatKeyboardArmTime;
+@property(nonatomic) BOOL textAreaKnown;
+@property(nonatomic) BOOL textAreaIsChat;
+@property(nonatomic) BOOL perfHUDLogged;
 @property(nonatomic) UIButton *touchEscapeButton;
 @property(nonatomic) UIButton *touchKeyboardButton;
 @property(nonatomic) NSMutableArray* swipeableButtons;
@@ -393,7 +399,9 @@ static __weak SurfaceViewController *touchOwner;
     self.inputTextField = [[TrackedTextField alloc] initWithFrame:CGRectZero];
     self.inputTextField.delegate = self;
     self.inputTextField.clearsOnBeginEditing = YES;
+    __weak SurfaceViewController *weakSelf = self;
     self.inputTextField.sendChar = ^(jchar keychar){
+        if (keychar == '/') [weakSelf armChatKeyboard];
         CallbackBridge_nativeSendChar(keychar);
     };
     self.inputTextField.sendCharMods = ^(jchar keychar, int mods){
@@ -478,6 +486,55 @@ static __weak SurfaceViewController *touchOwner;
     [self launchMinecraftWhenLandscape];
 }
 
+- (void)armChatKeyboard {
+    self.chatKeyboardArmed = YES;
+    self.chatKeyboardArmTime = NSDate.timeIntervalSinceReferenceDate;
+    [self applyKeyboardInsetAnimated:YES];
+}
+
+- (void)disarmChatKeyboard {
+    self.chatKeyboardArmed = NO;
+    [self applyKeyboardInsetAnimated:YES];
+}
+
+// The slide-up exists for chat only: its input sits at the bottom edge, so
+// sliding the full-size surface up puts chat/suggestions/hotbar above the
+// keyboard. Everywhere else (creative search at the top, signs, books) the
+// old behaviour stays: the keyboard covers the game and nothing moves.
+// How the launcher knows: SDL_SetTextInputArea reports where the focused
+// edit box is (bottom edge = chat), and the Chat touch button / slash arm
+// it for paths that never report an area (older versions, manual keyboard).
+- (BOOL)keyboardShouldSlideForChat {
+    if (self.textAreaKnown) return self.textAreaIsChat;
+    return self.chatKeyboardArmed &&
+        NSDate.timeIntervalSinceReferenceDate - self.chatKeyboardArmTime < 60.0;
+}
+
+- (void)applyKeyboardInsetAnimated:(BOOL)animated {
+    CGFloat inset = [self keyboardShouldSlideForChat] ? self.keyboardRawInsetHeight : 0;
+    if (fabs(inset - self.keyboardInsetHeight) < 1.0) return;
+    self.keyboardInsetHeight = inset;
+    NSLog(@"[Surface] keyboard inset %.0f (raw %.0f, chat=%d areaKnown=%d areaChat=%d armed=%d)",
+          inset, self.keyboardRawInsetHeight, [self keyboardShouldSlideForChat],
+          self.textAreaKnown, self.textAreaIsChat, self.chatKeyboardArmed);
+    // No resolution update: the game keeps its full window size, only
+    // the surface origin moves, so nothing re-renders squashed.
+    void (^apply)(void) = ^{
+        [self layoutGameSurfaceViews];
+        [self positionVirtualMouse];
+    };
+    if (animated) [UIView animateWithDuration:0.25 animations:apply];
+    else apply();
+}
+
+- (void)setTextAreaKnown:(BOOL)known isChat:(BOOL)isChat {
+    if (self.textAreaKnown == known && self.textAreaIsChat == isChat) return;
+    self.textAreaKnown = known;
+    self.textAreaIsChat = isChat;
+    NSLog(@"[Surface] text input area known=%d chat=%d", known, isChat);
+    [self applyKeyboardInsetAnimated:YES];
+}
+
 - (void)gameKeyboardFrameChanged:(NSNotification *)note {
     if (!self.view.window) return;
     CGFloat inset = 0;
@@ -485,7 +542,7 @@ static __weak SurfaceViewController *touchOwner;
         CGRect end = [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
         CGRect local = [self.view convertRect:end fromCoordinateSpace:self.view.window.screen.coordinateSpace];
         CGRect overlap = CGRectIntersection(self.view.bounds, local);
-        // Only a docked keyboard (touching the bottom edge) slides the
+        // Only a docked keyboard (touching the bottom edge) can slide the
         // game up; a floating keyboard leaves it alone. +52 keeps the
         // chat clear of the text box that sits above the keyboard.
         if (!CGRectIsEmpty(overlap) &&
@@ -493,16 +550,12 @@ static __weak SurfaceViewController *touchOwner;
             inset = CGRectGetHeight(overlap) + 52.0;
         }
     }
-    if (fabs(inset - self.keyboardInsetHeight) < 1.0) return;
-    self.keyboardInsetHeight = inset;
-    NSLog(@"[Surface] keyboard inset %.0f, sliding game surface up", inset);
-    // No resolution update: the game keeps its full window size, only
-    // the surface origin moves, so nothing re-renders squashed.
-    NSTimeInterval duration = [note.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
-    [UIView animateWithDuration:duration animations:^{
-        [self layoutGameSurfaceViews];
-        [self positionVirtualMouse];
-    }];
+    self.keyboardRawInsetHeight = inset;
+    if (inset <= 0) {
+        // Keyboard closed: everything returns, chat intent expires.
+        self.chatKeyboardArmed = NO;
+    }
+    [self applyKeyboardInsetAnimated:YES];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -628,6 +681,37 @@ static __weak SurfaceViewController *touchOwner;
     }
 }
 
+// developerHUDProperties was only set once in updatePreferenceChanges,
+// before the Metal layer had a device/drawable; on the friend's iPad it
+// never appeared while the toggle was on (no HUD line in the log at all).
+// Re-apply it whenever the surface geometry is (re)written, like the
+// Vulkan drawable path already does, and log the state once so a log
+// proves whether the HUD was requested and on what layer.
+- (void)applyPerformanceHUD {
+    if (!self.surfaceView) return;
+    BOOL enabled = getPrefBool(@"video.performance_hud");
+    if (@available(iOS 16, tvOS 16, *)) {
+        if ([self.surfaceView.layer isKindOfClass:CAMetalLayer.class]) {
+            CAMetalLayer *layer = (CAMetalLayer *)self.surfaceView.layer;
+            NSDictionary *want = enabled ? @{@"mode": @"default"} : nil;
+            if ((layer.developerHUDProperties != nil) != enabled)
+                layer.developerHUDProperties = want;
+            if (!self.perfHUDLogged) {
+                self.perfHUDLogged = YES;
+                NSLog(@"[Surface] performance HUD enabled=%d layer=%@ device=%@ drawable=%.0fx%.0f contentsScale=%.2f",
+                      enabled, NSStringFromClass(layer.class),
+                      layer.device ? layer.device.name : @"(nil)",
+                      layer.drawableSize.width, layer.drawableSize.height,
+                      layer.contentsScale);
+            }
+        } else if (!self.perfHUDLogged) {
+            self.perfHUDLogged = YES;
+            NSLog(@"[Surface] performance HUD enabled=%d but layer is %@, not CAMetalLayer",
+                  enabled, NSStringFromClass(self.surfaceView.layer.class));
+        }
+    }
+}
+
 - (void)updatePreferenceChanges {
     // Update UITextField auto correction
     if (getPrefBool(@"debug.debug_auto_correction")) {
@@ -676,12 +760,8 @@ static __weak SurfaceViewController *touchOwner;
     // Update resolution
     [self updateSavedResolution];
     // Update performance HUD visibility
-    if (@available(iOS 16, tvOS 16, *)) {
-        if ([self.surfaceView.layer isKindOfClass:CAMetalLayer.class]) {
-            BOOL perfHUDEnabled = getPrefBool(@"video.performance_hud");
-            ((CAMetalLayer *)self.surfaceView.layer).developerHUDProperties = perfHUDEnabled ? @{@"mode": @"default"} : nil;
-        }
-    }
+    self.perfHUDLogged = NO;
+    [self applyPerformanceHUD];
     // Update pointer lock state
     [self setNeedsUpdateOfPrefersPointerLocked];
 }
@@ -770,6 +850,7 @@ static __weak SurfaceViewController *touchOwner;
     }
 
     AmethystSDL3ApplyResolutionScale();
+    [self applyPerformanceHUD];
 
     // Tell Minecraft/MobileGL about the internal render resolution.
     CallbackBridge_nativeSendScreenSize(windowWidth, windowHeight);
@@ -978,11 +1059,29 @@ static __weak SurfaceViewController *touchOwner;
     return point;
 }
 
+// Absolute cursor positions go out as a fraction of the surface times the
+// game window size, never as points * screenScale * resolutionScale.
+// The bridge divides by windowWidth/windowHeight to recover the fraction,
+// so the old form only landed right while windowWidth exactly matched
+// bounds * screenScale * resolutionScale. On the friend's iPad dynamic
+// resolution kept shrinking resolutionScale (log: 90% -> 50%) while the
+// reported window size lagged, so the game cursor drifted toward the
+// top-left of the visual cursor (Singleplayer highlighted, arrow at the
+// bottom right). A fraction cannot drift that way.
+- (CGPoint)cursorPosForSurfacePoint:(CGPoint)point {
+    CGSize size = self.surfaceView.bounds.size;
+    if (size.width > 0 && size.height > 0 && windowWidth > 0 && windowHeight > 0) {
+        return CGPointMake(clamp(point.x / size.width, 0, 1) * windowWidth,
+                           clamp(point.y / size.height, 0, 1) * windowHeight);
+    }
+    CGFloat scale = self.screenScale * (resolutionScale > 0 ? resolutionScale : 1.0);
+    return CGPointMake(point.x * scale, point.y * scale);
+}
+
 - (void)sendTouchPoint:(CGPoint)location withEvent:(int)event
 {
     CGFloat screenScale = self.screenScale;
     if (!isGrabbing) {
-        screenScale *= resolutionScale;
         if (virtualMouseEnabled) {
             if (event == ACTION_MOVE) {
                 virtualMouseFrame.origin.x += (location.x - lastVirtualMousePoint.x) * self.mouseSpeed;
@@ -996,10 +1095,14 @@ static __weak SurfaceViewController *touchOwner;
             virtualMouseFrame.origin.y = clamp(virtualMouseFrame.origin.y, 0, self.surfaceView.frame.size.height);
             lastVirtualMousePoint = location;
             [self positionVirtualMouse];
-            CallbackBridge_nativeSendCursorPos(event, virtualMouseFrame.origin.x * screenScale, virtualMouseFrame.origin.y * screenScale);
+            CGPoint pos = [self cursorPosForSurfacePoint:virtualMouseFrame.origin];
+            CallbackBridge_nativeSendCursorPos(event, pos.x, pos.y);
             return;
         }
         lastVirtualMousePoint = location;
+        CGPoint pos = [self cursorPosForSurfacePoint:location];
+        CallbackBridge_nativeSendCursorPos(event, pos.x, pos.y);
+        return;
     }
     CallbackBridge_nativeSendCursorPos(event, location.x * screenScale, location.y * screenScale);
 }
@@ -1391,6 +1494,11 @@ static __weak SurfaceViewController *touchOwner;
                     break;
             }
         } else if (keycode > 0) {
+            if (held && (keycode == GLFW_KEY_T || keycode == GLFW_KEY_SLASH)) {
+                [self armChatKeyboard];
+            } else if (held && (keycode == GLFW_KEY_E || keycode == GLFW_KEY_ESCAPE)) {
+                [self disarmChatKeyboard];
+            }
             // there's no key id 0, but we accidentally used -1 as a special key id, so we had to do that
             // if (keycode == 0) { keycode = -1; }
             // at the moment, send unknown keycode does nothing, may even cause performance issue, so ignore it
@@ -1541,6 +1649,37 @@ JNIEXPORT void JNICALL Java_org_lwjgl_sdl_AmethystTouch_nativeKeyboard(JNIEnv *e
             [owner toggleTouchKeyboard];
         }
     });
+}
+
+JNIEXPORT void JNICALL Java_org_lwjgl_sdl_AmethystTouch_nativeTextAreaChat(JNIEnv *env, jclass cls, jboolean known, jboolean chat) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [touchOwner setTextAreaKnown:(BOOL)known isChat:(BOOL)chat];
+    });
+}
+
+// In-game copy/paste (chat Ctrl+C/Ctrl+V) goes through SDL's clipboard,
+// which never reached UIPasteboard here. Bridge it directly so text copied
+// in the game lands on the system pasteboard and paste reads it back.
+JNIEXPORT void JNICALL Java_org_lwjgl_sdl_AmethystTouch_nativeSetClipboard(JNIEnv *env, jclass cls, jstring text) {
+    NSString *value = nil;
+    if (text) {
+        const char *utf8 = (*env)->GetStringUTFChars(env, text, NULL);
+        if (utf8) {
+            value = [NSString stringWithUTF8String:utf8];
+            (*env)->ReleaseStringUTFChars(env, text, utf8);
+        }
+    }
+    void (^apply)(void) = ^{ UIPasteboard.generalPasteboard.string = value ?: @""; };
+    if (NSThread.isMainThread) apply();
+    else dispatch_sync(dispatch_get_main_queue(), apply);
+}
+
+JNIEXPORT jstring JNICALL Java_org_lwjgl_sdl_AmethystTouch_nativeGetClipboard(JNIEnv *env, jclass cls) {
+    __block NSString *value = nil;
+    void (^read)(void) = ^{ value = UIPasteboard.generalPasteboard.string; };
+    if (NSThread.isMainThread) read();
+    else dispatch_sync(dispatch_get_main_queue(), read);
+    return (*env)->NewStringUTF(env, (value ?: @"").UTF8String);
 }
 
 - (void)showTouchEscape:(BOOL)visible {

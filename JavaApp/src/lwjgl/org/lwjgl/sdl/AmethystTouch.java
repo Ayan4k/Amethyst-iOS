@@ -22,6 +22,30 @@ public final class AmethystTouch {
     private static native void nativeEnable(boolean enabled, boolean gui);
 
     private static native void nativeKeyboard(boolean visible);
+    private static native void nativeTextAreaChat(boolean known, boolean chat);
+    private static native void nativeSetClipboard(String text);
+    private static native String nativeGetClipboard();
+
+    // SDL_SetTextInputArea tells us where the focused edit box sits.
+    // Chat's box is at the bottom edge; creative search is at the top,
+    // signs/books in the middle. Only chat may slide the game surface
+    // up above the keyboard.
+    public static void textArea(int x, int y, int w, int h, int windowHeight) {
+        if (windowHeight <= 0 || h <= 0) return;
+        boolean chat = (y + h) >= windowHeight * 0.8;
+        try { nativeTextAreaChat(true, chat); } catch (Throwable ignored) {}
+    }
+    public static void textAreaCleared() {
+        try { nativeTextAreaChat(false, false); } catch (Throwable ignored) {}
+    }
+    public static boolean setClipboard(String text) {
+        try { nativeSetClipboard(text == null ? "" : text); return true; }
+        catch (Throwable t) { return false; }
+    }
+    public static String getClipboard() {
+        try { String s = nativeGetClipboard(); return s == null ? "" : s; }
+        catch (Throwable t) { return null; }
+    }
     private static volatile boolean textRequested;
 
     // Minecraft can focus an edit box before the render hook enters GUI mode.

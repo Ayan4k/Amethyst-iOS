@@ -88,10 +88,69 @@ extern bool isUseStackQueueCall;
     }
 }
 
+// Copy/paste (reported broken in chat): the field holds a sentinel space
+// at index 0 that the game never sees, so selection actions must skip it,
+// and cut/paste-over-selection must tell the game what disappeared or the
+// two texts drift apart. Pasted newlines become spaces (chat is one line)
+// and a huge paste is capped so it cannot freeze the game char by char.
+- (NSRange)gameSelectionRange {
+    UITextRange *sel = self.selectedTextRange;
+    if (!sel) return NSMakeRange(self.text.length, 0);
+    NSInteger start = [self offsetFromPosition:self.beginningOfDocument toPosition:sel.start];
+    NSInteger end = [self offsetFromPosition:self.beginningOfDocument toPosition:sel.end];
+    start = MAX(start, 1);
+    end = MAX(end, start);
+    return NSMakeRange(start, end - start);
+}
+
+- (void)copy:(id)sender {
+    NSRange range = [self gameSelectionRange];
+    if (range.length == 0) return;
+    UIPasteboard.generalPasteboard.string = [self.text substringWithRange:range];
+}
+
+- (void)cut:(id)sender {
+    NSRange range = [self gameSelectionRange];
+    if (range.length == 0) return;
+    [self copy:sender];
+    [self sendMultiBackspaces:(int)range.length];
+    self.text = [self.text stringByReplacingCharactersInRange:range withString:@""];
+    UITextPosition *pos = [self positionFromPosition:self.beginningOfDocument offset:range.location];
+    self.selectedTextRange = [self textRangeFromPosition:pos toPosition:pos];
+    self.lastTextPos = range.location;
+}
+
+- (void)selectAll:(id)sender {
+    UITextPosition *start = [self positionFromPosition:self.beginningOfDocument offset:MIN(1, (NSInteger)self.text.length)];
+    self.selectedTextRange = [self textRangeFromPosition:start toPosition:self.endOfDocument];
+    self.lastTextPos = self.text.length;
+}
+
+- (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
+    if (action == @selector(paste:))
+        return UIPasteboard.generalPasteboard.hasStrings;
+    if (action == @selector(copy:) || action == @selector(cut:))
+        return [self gameSelectionRange].length > 0;
+    return [super canPerformAction:action withSender:sender];
+}
+
 // workaround pasted text not being caught
 - (void)paste:(id)sender {
-    [super paste:sender];
-    [self sendText:UIPasteboard.generalPasteboard.string];
+    NSString *raw = UIPasteboard.generalPasteboard.string;
+    if (raw.length == 0) return;
+    NSString *text = [[raw componentsSeparatedByCharactersInSet:
+        NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "];
+    if (text.length > 512) text = [text substringToIndex:512];
+    NSRange range = [self gameSelectionRange];
+    if (range.length > 0) [self sendMultiBackspaces:(int)range.length];
+    // Insert through the field so what the player sees matches the game,
+    // then forward once: super paste: does not reach insertFilteredText:.
+    self.text = [self.text stringByReplacingCharactersInRange:range withString:text];
+    UITextPosition *pos = [self positionFromPosition:self.beginningOfDocument
+                                              offset:range.location + text.length];
+    self.selectedTextRange = [self textRangeFromPosition:pos toPosition:pos];
+    self.lastTextPos = range.location + text.length;
+    [self sendText:text];
 }
 
 - (void)sendText:(NSString *)text {

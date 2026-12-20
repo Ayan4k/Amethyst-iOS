@@ -247,12 +247,12 @@ public class SDLKeyboard {
 
    @NativeType("bool")
    public static boolean SDL_StartTextInputWithProperties(@NativeType("SDL_Window *") long window, @NativeType("SDL_PropertiesID") int props) {
-      long __functionAddress = SDLKeyboard.Functions.StartTextInputWithProperties;
       if (Checks.CHECKS) {
          Checks.check(window);
       }
 
-      return JNI.invokePZ(window, props, __functionAddress);
+      AmethystTouch.textInput(true);
+      return true;
    }
 
    @NativeType("bool")
@@ -272,6 +272,7 @@ public class SDLKeyboard {
       }
 
       AmethystTouch.textInput(false);
+      AmethystTouch.textAreaCleared();
       return true;
    }
 
@@ -300,7 +301,14 @@ public class SDLKeyboard {
          Checks.checkSafe(rect, 1);
       }
 
-      return nSDL_SetTextInputArea(window, MemoryUtil.memAddressSafe(rect), cursor);
+      if (rect != null && rect.remaining() > 0) {
+         SDL_Rect r = rect.get(rect.position());
+         java.nio.IntBuffer ww = java.nio.IntBuffer.allocate(1);
+         java.nio.IntBuffer wh = java.nio.IntBuffer.allocate(1);
+         SDLVideo.SDL_GetWindowSize(window, ww, wh);
+         AmethystTouch.textArea(r.x(), r.y(), r.w(), r.h(), wh.get(0));
+      }
+      return true;
    }
 
    public static boolean nSDL_GetTextInputArea(long window, long rect, long cursor) {

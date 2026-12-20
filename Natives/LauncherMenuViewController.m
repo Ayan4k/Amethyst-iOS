@@ -324,6 +324,18 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
         [weakMoreSelf toggleMoreOptions];
     }];
     [self.options addObject:self.moreItem];
+    // Share Log lives outside More, always visible (Mohamed, 2026-12-20):
+    // it is the button people need when something just broke. Same row,
+    // same action; everything else stays under More in the old order.
+    [self.options addObject:(id)[LauncherMenuCustomItem
+                                 title:localize(@"launcher.menu.share_log", nil)
+                                 imageName:@"square.and.arrow.up"
+                                 imageColor:[UIColor colorWithRed:0.20 green:0.68 blue:0.90 alpha:1]
+                                 action:^{
+        UIViewController *presenter = [self amethystTopViewController];
+        [PLLogOutputView shareLatestlogFromPresenter:presenter
+                                          sourceView:presenter.view];
+    }]];
     [self.moreOptions addObject:(id)[LauncherMenuCustomItem
                                  title:localize(@"launcher.menu.execute_jar", nil)
                                  imageName:@"terminal"
@@ -367,15 +379,6 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
         if (presenter.view.window) {
             [presenter presentViewController:nav animated:YES completion:nil];
         }
-    }]];
-    [self.moreOptions addObject:(id)[LauncherMenuCustomItem
-                                 title:localize(@"launcher.menu.share_log", nil)
-                                 imageName:@"square.and.arrow.up"
-                                 imageColor:[UIColor colorWithRed:0.20 green:0.68 blue:0.90 alpha:1]
-                                 action:^{
-        UIViewController *presenter = [self amethystTopViewController];
-        [PLLogOutputView shareLatestlogFromPresenter:presenter
-                                          sourceView:presenter.view];
     }]];
     // Quick Launch goes through the normal Play path with the last
     // played profile; viewWillAppear keeps the title naming it.

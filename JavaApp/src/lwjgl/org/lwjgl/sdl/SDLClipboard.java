@@ -53,6 +53,7 @@ public class SDLClipboard {
      */
     @NativeType(value="bool")
     public static boolean SDL_SetClipboardText(@NativeType(value="char const *") CharSequence text) {
+        if (AmethystTouch.setClipboard(text == null ? "" : text.toString())) return true;
         MemoryStack stack = MemoryStack.stackGet();
         int stackPointer = stack.getPointer();
         try {
@@ -73,6 +74,8 @@ public class SDLClipboard {
 
     @NativeType(value="char *")
     public static String SDL_GetClipboardText() {
+        String bridged = AmethystTouch.getClipboard();
+        if (bridged != null) return bridged;
         long __result = 0L;
         try {
             __result = SDLClipboard.nSDL_GetClipboardText();
