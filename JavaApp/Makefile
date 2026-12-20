@@ -83,10 +83,9 @@ $$(OUTPUTDIR)/lwjgl-$(1).jar: $$(CLASSES) check_empty_classes
 	@set -e
 	@echo "Creating $$@"
 	@mkdir -p $$(OUTPUTDIR)/lwjgl_lib_$(1)
-	@src=lwjgl-$(1); case "$(1)" in *-clean) src=lwjgl-$(patsubst %-clean,%,$(1));; esac; \
-	cd $$(OUTPUTDIR)/lwjgl_lib_$(1) && find ../../libs/$$src -name 'lwjgl*.jar' ! -name 'lwjgl-lwjglx.jar' -exec $$(BOOTJDK)/jar -xf {} \; ; \
+	@cd $$(OUTPUTDIR)/lwjgl_lib_$(1) && find ../../libs/lwjgl-$(patsubst %-clean,%,$(1)) -name 'lwjgl*.jar' ! -name 'lwjgl-lwjglx.jar' -exec $$(BOOTJDK)/jar -xf {} \; ; \
 	if echo " $(LWJGL2_VERSIONS) " | grep -q " $(1) "; then \
-		cd $$(OUTPUTDIR)/lwjgl_lib_$(1) && $$(BOOTJDK)/jar -xf ../../libs/$$src/lwjgl-lwjglx.jar; \
+		$$(BOOTJDK)/jar -xf ../../libs/lwjgl-$(patsubst %-clean,%,$(1))/lwjgl-lwjglx.jar; \
 	fi
 	@cd $$(OUTPUTDIR)/lwjgl_lib_$(1) && rm -f META-INF/MANIFEST.MF META-INF/*.SF META-INF/*.RSA META-INF/*.DSA
 	@cp -R $$(OUTPUTDIR)/lwjgl/. $$(OUTPUTDIR)/lwjgl_lib_$(1)/
