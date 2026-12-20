@@ -459,7 +459,133 @@ public final class Tools {
         }
         libStr.append(DIR_HOME_VERSION + "/" + info.id + "/" + info.id + ".jar");
 
+        String legacyResources = prepareLegacyLanguageResources(info);
+        if (legacyResources != null) {
+            libStr.append(":").append(legacyResources);
+        }
+
         return libStr.toString();
+    }
+
+    // Pre-1.6 versions load their language file as a classpath resource
+    // named /lang/<code>.lang with a mixed-case code (en_US), and
+    // LocaleLanguage does not null-check the stream: a missing file is
+    // a NullPointerException that kills the game right after the Mojang
+    // splash (Mohamed's 1.5.2 log on build #95). A profile shared with
+    // a modern version carries lang:en_us in options.txt, so the old
+    // game asks for /lang/en_us.lang, which does not exist in its jar.
+    // Extract the jar's lang/ files to a launcher-owned directory with
+    // lowercase copies alongside the originals and put that directory
+    // last on the classpath, so the jar still wins for exact-case
+    // names and only the case-mismatched lookup falls through to us.
+    // If options.txt names a language this version does not have at
+    // all, seed that name with the en_US content instead of crashing.
+    private static String prepareLegacyLanguageResources(JMinecraftVersionList.Version info) {
+        if (!"pre-1.6".equals(info.assets) && !"legacy".equals(info.assets)) {
+            return null;
+        }
+        try {
+            File jar = new File(DIR_HOME_VERSION + "/" + info.id + "/" + info.id + ".jar");
+            if (!jar.isFile()) {
+                return null;
+            }
+            File langDir = new File(DIR_GAME_NEW + "/legacy-resources/lang");
+            langDir.mkdirs();
+            int extracted = 0;
+            byte[] enUs = null;
+            java.util.zip.ZipFile zip = new java.util.zip.ZipFile(jar);
+            try {
+                java.util.Enumeration<? extends java.util.zip.ZipEntry> entries = zip.entries();
+                while (entries.hasMoreElements()) {
+                    java.util.zip.ZipEntry entry = entries.nextElement();
+                    String name = entry.getName();
+                    if (entry.isDirectory() || !name.startsWith("lang/")) {
+                        continue;
+                    }
+                    String fileName = name.substring("lang/".length());
+                    if (fileName.isEmpty() || fileName.contains("/")) {
+                        continue;
+                    }
+                    byte[] data = readAllBytes(zip.getInputStream(entry));
+                    writeAllBytes(new File(langDir, fileName), data);
+                    String lower = fileName.toLowerCase(java.util.Locale.ROOT);
+                    if (!lower.equals(fileName)) {
+                        writeAllBytes(new File(langDir, lower), data);
+                    }
+                    if (fileName.equalsIgnoreCase("en_US.lang")) {
+                        enUs = data;
+                    }
+                    extracted++;
+                }
+            } finally {
+                zip.close();
+            }
+            String lang = readOptionsLanguage();
+            boolean fallback = false;
+            if (lang != null && enUs != null && !new File(langDir, lang + ".lang").isFile()) {
+                writeAllBytes(new File(langDir, lang + ".lang"), enUs);
+                fallback = true;
+            }
+            log("[Amethyst] legacy language resources: extracted " + extracted
+                + " lang files from " + info.id + ".jar, options lang=" + lang
+                + (fallback ? ", seeded en_US fallback for it" : ""));
+            return DIR_GAME_NEW + "/legacy-resources";
+        } catch (Throwable t) {
+            log("[Amethyst] legacy language resources failed (continuing): " + t);
+            return null;
+        }
+    }
+
+    private static String readOptionsLanguage() {
+        File options = new File(DIR_GAME_PROFILE, "options.txt");
+        if (!options.isFile()) {
+            return null;
+        }
+        try {
+            java.io.BufferedReader reader = new java.io.BufferedReader(
+                new java.io.InputStreamReader(new FileInputStream(options), "UTF-8"));
+            try {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (line.startsWith("lang:")) {
+                        String lang = line.substring("lang:".length()).trim();
+                        // Only a plain language code may become a file name.
+                        if (lang.matches("[A-Za-z0-9_-]+")) {
+                            return lang;
+                        }
+                        return null;
+                    }
+                }
+            } finally {
+                reader.close();
+            }
+        } catch (Throwable t) {
+            log("[Amethyst] could not read options.txt language (continuing): " + t);
+        }
+        return null;
+    }
+
+    private static byte[] readAllBytes(InputStream in) throws IOException {
+        try {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                out.write(buffer, 0, read);
+            }
+            return out.toByteArray();
+        } finally {
+            in.close();
+        }
+    }
+
+    private static void writeAllBytes(File file, byte[] data) throws IOException {
+        OutputStream out = new BufferedOutputStream(new FileOutputStream(file));
+        try {
+            out.write(data);
+        } finally {
+            out.close();
+        }
     }
     
     public static void moveInside(String from, String to) {
