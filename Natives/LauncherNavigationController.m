@@ -10,6 +10,7 @@
 #import "LauncherMenuViewController.h"
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
+#import "LauncherPreferencesViewController.h"
 #import "LauncherWorldsHistory.h"
 #import "MinecraftResourceDownloadTask.h"
 #import "MinecraftResourceUtils.h"
@@ -301,10 +302,59 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     }
 }
 
+- (BOOL)isSettingsOpen {
+    // Settings and any sub-page pushed from it: the Play/profile
+    // capsules cover the last Settings rows, so they hide there
+    // (Mohamed, 2026-12-20) and return on every other destination.
+    for (UIViewController *viewController in self.viewControllers) {
+        if ([viewController isKindOfClass:LauncherPreferencesViewController.class]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+- (void)updatePlayBarVisibility {
+    if (!self.playBar) return;
+    // Downloads supplies its own Cancel All / Clear Finished items.
+    self.playBar.hidden = self.topViewController.toolbarItems.count > 0 || [self isSettingsOpen];
+    if (!self.playBar.hidden) {
+        if (self.toolbarHidden) self.toolbarHidden = NO;
+        if (self.view.subviews.lastObject != self.playBar) {
+            [self.view bringSubviewToFront:self.playBar];
+        }
+    }
+}
+
 - (void)setViewControllers:(NSArray<UIViewController *> *)viewControllers animated:(BOOL)animated {
     [super setViewControllers:viewControllers animated:animated];
-    // The Play bar must never disappear when switching destinations.
+    // The Play bar must never disappear when switching destinations,
+    // except in Settings, where it covers the last rows.
     self.toolbarHidden = NO;
+    [self updatePlayBarVisibility];
+}
+
+- (void)pushViewController:(UIViewController *)viewController animated:(BOOL)animated {
+    [super pushViewController:viewController animated:animated];
+    [self updatePlayBarVisibility];
+}
+
+- (UIViewController *)popViewControllerAnimated:(BOOL)animated {
+    UIViewController *popped = [super popViewControllerAnimated:animated];
+    [self updatePlayBarVisibility];
+    return popped;
+}
+
+- (NSArray<UIViewController *> *)popToViewController:(UIViewController *)viewController animated:(BOOL)animated {
+    NSArray<UIViewController *> *popped = [super popToViewController:viewController animated:animated];
+    [self updatePlayBarVisibility];
+    return popped;
+}
+
+- (NSArray<UIViewController *> *)popToRootViewControllerAnimated:(BOOL)animated {
+    NSArray<UIViewController *> *popped = [super popToRootViewControllerAnimated:animated];
+    [self updatePlayBarVisibility];
+    return popped;
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -1454,15 +1504,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     [sidebarViewController updateAccountInfo];
-    if (!self.playBar) return;
-    // Downloads supplies its own Cancel All / Clear Finished items.
-    self.playBar.hidden = self.topViewController.toolbarItems.count > 0;
-    if (!self.playBar.hidden) {
-        if (self.toolbarHidden) self.toolbarHidden = NO;
-        if (self.view.subviews.lastObject != self.playBar) {
-            [self.view bringSubviewToFront:self.playBar];
-        }
-    }
+    [self updatePlayBarVisibility];
 }
 
 @end
