@@ -39,10 +39,10 @@ static NSComparisonResult compareVersions(NSString *a, NSString *b) {
 // bundle also carries 3.3.3-clean: the same 3.3.3 jars and natives with no
 // lwjglx layer and no shim overlay. Routing is by the version the game
 // asks for: 3.2.x/3.3.x get 3.3.3-clean (its API still has both removed
-// methods), 3.4.x+ get Mojang's 3.4.3 Java side on the lwjgl34 natives
-// (26.4.1 declares 3.4.3-mojang; it used to run on the older 3.4.1 jars
-// because the manifest never listed 3.4.3, even though dep_lwjgl343
-// downloaded it every build), LWJGL 2 gets the shimmed build.
+// methods), 3.4.x+ get 3.4.1 on the lwjgl34 natives (26.4.1 declares
+// 3.4.3-mojang, but Mojang's 3.4.3 Java side calls native methods the
+// bundled natives lack, e.g. MemoryUtil.ngetPageSize, so it stays on the
+// 3.4.1 jars until the natives are updated), LWJGL 2 gets the shimmed build.
 // versionId is the inherited vanilla id when there is one; loader ids such as
 // fabric-loader-0.19.3-1.21.11 still parse because the last version token wins.
 static BOOL minecraftVersionUsesLWJGL3(NSString *versionId) {
