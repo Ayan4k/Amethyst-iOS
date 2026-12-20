@@ -259,8 +259,6 @@ jobs:
         run: |
           mv artifacts/org.angelauramc.amethyst-*-ios.ipa artifacts/org.angelauramc.amethyst-ios-6.1.ipa
           mv artifacts/org.angelauramc.amethyst-*-ios-trollstore.tipa artifacts/org.angelauramc.amethyst-ios-trollstore-6.1.tipa
-          mv artifacts/org.angelauramc.amethyst.slimmed-*-ios.ipa artifacts/org.angelauramc.amethyst-ios-6.1-update-only.ipa
-          mv artifacts/org.angelauramc.amethyst.slimmed-*-ios-trollstore.tipa artifacts/org.angelauramc.amethyst-ios-trollstore-6.1-update-only.tipa
 
       - name: Upload regular ipa
         uses: actions/upload-artifact@main
@@ -273,15 +271,3 @@ jobs:
         with:
           name: org.angelauramc.amethyst-ios-trollstore-6.1.tipa
           path: artifacts/org.angelauramc.amethyst-ios-trollstore-6.1.tipa
-
-      - name: Upload update-only ipa
-        uses: actions/upload-artifact@main
-        with:
-          name: org.angelauramc.amethyst-ios-6.1-update-only.ipa
-          path: artifacts/org.angelauramc.amethyst-ios-6.1-update-only.ipa
-
-      - name: Upload update-only tipa
-        uses: actions/upload-artifact@main
-        with:
-          name: org.angelauramc.amethyst-ios-trollstore-6.1-update-only.tipa
-          path: artifacts/org.angelauramc.amethyst-ios-trollstore-6.1-update-only.tipa
