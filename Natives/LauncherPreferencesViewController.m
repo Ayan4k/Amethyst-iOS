@@ -43,6 +43,9 @@
 
 - (void)viewDidLoad
 {
+    if (self.customizationOnly) {
+        self.title = localize(@"preference.section.customization", nil);
+    }
     self.getPreference = ^id(NSString *section, NSString *key){
         NSString *keyFull = [NSString stringWithFormat:@"%@.%@", section, key];
         return getPrefObject(keyFull);
@@ -781,6 +784,24 @@
         ]
     ];
 
+    // Customization lives in the sidebar, above Share Log, not as a
+    // section inside Settings (Mohamed, 2026-12-20). The appearance
+    // rows above stay defined once, at index 1; the sidebar instance
+    // shows only them, Settings shows everything else. Stored keys are
+    // untouched either way (the rows keep prefSection general).
+    if (self.customizationOnly) {
+        self.prefSectionsVisible = YES;
+        self.prefSections = @[@"customization"];
+        self.prefContents = @[self.prefContents[1]];
+    } else {
+        NSMutableArray<NSString *> *sections = self.prefSections.mutableCopy;
+        [sections removeObject:@"customization"];
+        self.prefSections = sections;
+        NSMutableArray *contents = self.prefContents.mutableCopy;
+        [contents removeObjectAtIndex:1];
+        self.prefContents = contents;
+    }
+
     [super viewDidLoad];
     if (self.navigationController == nil) {
         self.tableView.alpha = 0.9;
@@ -811,7 +832,7 @@
         return nil;
     }
     section = [self prefOriginalSectionForDisplaySection:section];
-    if (section == 0) { // Add to general section
+    if (section == 0 && !self.customizationOnly) { // Add to general section
         return [NSString stringWithFormat:@"Angel Aura Amethyst %@-%s (%s/%s)\n%@ on %@ (%s)\nPID: %d",
             NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"],
             CONFIG_TYPE, CONFIG_BRANCH, CONFIG_COMMIT,

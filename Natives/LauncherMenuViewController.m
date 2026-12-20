@@ -323,10 +323,20 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
                                  action:^{
         [weakMoreSelf toggleMoreOptions];
     }];
-    [self.options addObject:self.moreItem];
-    // Share Log lives outside More, always visible (Mohamed, 2026-12-20):
-    // it is the button people need when something just broke. Same row,
-    // same action; everything else stays under More in the old order.
+    // Sidebar order (Mohamed, 2026-12-20): Customization, then Share
+    // Log, then More. Customization is its own destination here, not a
+    // section inside Settings; Share Log stays outside More, always
+    // visible, because it is the button people need when something just
+    // broke. Everything else stays under More in the old order.
+    LauncherPreferencesViewController *customizationVC =
+        [LauncherPreferencesViewController new];
+    customizationVC.customizationOnly = YES;
+    LauncherMenuCustomItem *customizationItem = [LauncherMenuCustomItem new];
+    customizationItem.title = localize(@"preference.section.customization", nil);
+    customizationItem.imageName = @"paintbrush.pointed.fill";
+    customizationItem.imageColor = UIColor.systemPurpleColor;
+    customizationItem.vcArray = @[customizationVC];
+    [self.options addObject:customizationItem];
     [self.options addObject:(id)[LauncherMenuCustomItem
                                  title:localize(@"launcher.menu.share_log", nil)
                                  imageName:@"square.and.arrow.up"
@@ -336,6 +346,7 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
         [PLLogOutputView shareLatestlogFromPresenter:presenter
                                           sourceView:presenter.view];
     }]];
+    [self.options addObject:self.moreItem];
     [self.moreOptions addObject:(id)[LauncherMenuCustomItem
                                  title:localize(@"launcher.menu.execute_jar", nil)
                                  imageName:@"terminal"

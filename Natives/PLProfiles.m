@@ -623,6 +623,39 @@ static void PLProfileIconDrawPixelMap(NSArray<NSString *> *rows,
         @{@"id": @"apple", @"name": @"Apple"},
         @{@"id": @"enchanted_book", @"name": @"Enchanted Book"},
         @{@"id": @"ender_pearl", @"name": @"Ender Pearl"},
+        // Prism Launcher instance icons (Mohamed, 2026-12-20), shipped
+        // as PNGs in profile_icons/ and stored as builtin:prism_<name>,
+        // so existing builtin: values keep meaning what they meant.
+        @{@"id": @"prism_bee", @"name": @"Bee"},
+        @{@"id": @"prism_brick", @"name": @"Brick"},
+        @{@"id": @"prism_chicken", @"name": @"Chicken"},
+        @{@"id": @"prism_creeper", @"name": @"Creeper (Prism)"},
+        @{@"id": @"prism_diamond", @"name": @"Diamond"},
+        @{@"id": @"prism_dirt", @"name": @"Dirt (Prism)"},
+        @{@"id": @"prism_enderman", @"name": @"Enderman (Prism)"},
+        @{@"id": @"prism_enderpearl", @"name": @"Ender Pearl (Prism)"},
+        @{@"id": @"prism_fabricmc", @"name": @"Fabric"},
+        @{@"id": @"prism_flame", @"name": @"Flame"},
+        @{@"id": @"prism_fox", @"name": @"Fox"},
+        @{@"id": @"prism_ftb_logo", @"name": @"FTB"},
+        @{@"id": @"prism_gear", @"name": @"Gear"},
+        @{@"id": @"prism_gold", @"name": @"Gold"},
+        @{@"id": @"prism_grass", @"name": @"Grass"},
+        @{@"id": @"prism_herobrine", @"name": @"Herobrine"},
+        @{@"id": @"prism_iron", @"name": @"Iron"},
+        @{@"id": @"prism_magitech", @"name": @"Magitech"},
+        @{@"id": @"prism_meat", @"name": @"Meat"},
+        @{@"id": @"prism_modrinth", @"name": @"Modrinth"},
+        @{@"id": @"prism_neoforged", @"name": @"NeoForge"},
+        @{@"id": @"prism_netherstar", @"name": @"Nether Star"},
+        @{@"id": @"prism_planks", @"name": @"Planks"},
+        @{@"id": @"prism_prismlauncher", @"name": @"Prism Launcher"},
+        @{@"id": @"prism_quiltmc", @"name": @"Quilt"},
+        @{@"id": @"prism_skeleton", @"name": @"Skeleton (Prism)"},
+        @{@"id": @"prism_squarecreeper", @"name": @"Square Creeper"},
+        @{@"id": @"prism_steve", @"name": @"Steve (Prism)"},
+        @{@"id": @"prism_stone", @"name": @"Stone (Prism)"},
+        @{@"id": @"prism_tnt", @"name": @"TNT (Prism)"},
     ];
 }
 
@@ -634,6 +667,33 @@ static void PLProfileIconDrawPixelMap(NSArray<NSString *> *rows,
     NSString *cacheKey = [NSString stringWithFormat:@"%@-%.0fx%.0f", identifier, size.width, size.height];
     UIImage *cached = [cache objectForKey:cacheKey];
     if (cached) return cached;
+
+    if ([identifier hasPrefix:@"prism_"]) {
+        // Prism Launcher instance icons, rasterised from the upstream
+        // SVGs into profile_icons/ in the app bundle (resources are
+        // copied into the bundle root by the payload step).
+        NSString *path = [NSBundle.mainBundle pathForResource:identifier
+                                                       ofType:@"png"
+                                                  inDirectory:@"profile_icons"];
+        UIImage *prism = path ? [UIImage imageWithContentsOfFile:path] : nil;
+        if (!prism) return nil;
+        UIGraphicsImageRendererFormat *prismFormat = [UIGraphicsImageRendererFormat defaultFormat];
+        prismFormat.scale = 2.0;
+        prismFormat.opaque = NO;
+        UIGraphicsImageRenderer *prismRenderer =
+            [[UIGraphicsImageRenderer alloc] initWithSize:size format:prismFormat];
+        UIImage *image = [prismRenderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+            CGFloat scale = MIN(size.width / prism.size.width,
+                                size.height / prism.size.height);
+            CGSize drawSize = CGSizeMake(prism.size.width * scale,
+                                         prism.size.height * scale);
+            [prism drawInRect:CGRectMake((size.width - drawSize.width) / 2.0,
+                                         (size.height - drawSize.height) / 2.0,
+                                         drawSize.width, drawSize.height)];
+        }];
+        if (image) [cache setObject:image forKey:cacheKey];
+        return image;
+    }
 
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
     format.scale = 2.0;
