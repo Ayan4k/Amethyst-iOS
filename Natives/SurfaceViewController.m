@@ -129,6 +129,15 @@ static __weak SurfaceViewController *touchOwner;
 - (void)layoutGameSurfaceViews {
     CGSize size = self.view.bounds.size;
     if (size.width <= 0 || size.height <= 0) return;
+    // Setting frame while the swipe-menu scale transform is active
+    // corrupts bounds/center (frame is undefined under a transform).
+    // With the menu closed the game must be unscaled, so clear any
+    // leftover scale before framing; with the menu open, leave the
+    // transform and center to the gesture/animation code.
+    if (self.menuView.hidden &&
+        !CGAffineTransformIsIdentity(self.rootView.transform)) {
+        self.rootView.transform = CGAffineTransformIdentity;
+    }
     self.rootView.frame = CGRectMake(0, 0, size.width + 30.0, size.height);
     self.rootView.bounds = CGRectMake(0, 0, size.width + 30.0, size.height);
     self.touchView.frame = CGRectMake(0, 0, size.width, size.height);
@@ -557,8 +566,48 @@ static __weak SurfaceViewController *touchOwner;
     [self applyKeyboardInsetAnimated:YES];
 }
 
+// Returning from a modal (Settings, Custom Controls) must land on the
+// full-screen game. Test build 104 only animated the swipe-menu scale
+// back to 1 before presenting Settings, and the friend's iPad mini
+// still came back to the shrunk game with the menu beside it, so do
+// not trust that animation: if the menu scale or the menu itself is
+// still hanging around when this view (re)appears, reset both
+// synchronously and reframe. No-op at launch and whenever the menu is
+// already closed at full size; the swipe menu itself never triggers
+// appearance callbacks.
+- (void)restoreFullScreenGameSurfaceIfNeeded {
+    if (!self.rootView || !self.menuView) return;
+    BOOL scaled = fabs(self.rootView.transform.a - 1.0) > 0.01 ||
+                  fabs(self.rootView.transform.d - 1.0) > 0.01;
+    if (!scaled && self.menuView.hidden) return;
+    NSLog(@"[Surface] restoring full-screen game (scale=%.2f menuHidden=%d)",
+          self.rootView.transform.a, self.menuView.hidden);
+    [self.rootView.layer removeAllAnimations];
+    [self.menuView.layer removeAllAnimations];
+    self.rootView.transform = CGAffineTransformIdentity;
+    self.menuView.hidden = YES;
+    [self layoutGameSurfaceViews];
+    self.rootView.center = CGPointMake(self.rootView.bounds.size.width / 2,
+                                       self.rootView.bounds.size.height / 2);
+    if (self.surfaceView) {
+        [self updateSavedResolution];
+    }
+    [self setNeedsUpdateOfHomeIndicatorAutoHidden];
+    [self setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
+    [self setNeedsStatusBarAppearanceUpdate];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    // Start of the dismissal transition: restore now so the game is
+    // already full-size while Settings slides away, not after it.
+    [self restoreFullScreenGameSurfaceIfNeeded];
+}
+
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    // Catch anything that re-shrank the game during the transition.
+    [self restoreFullScreenGameSurfaceIfNeeded];
     // Game surface is on screen: the launcher's loading overlay (shown
     // by LauncherNavigationController) listens for this and fades out.
     [NSNotificationCenter.defaultCenter
@@ -893,8 +942,8 @@ static __weak SurfaceViewController *touchOwner;
 - (void)updateGrabState {
     // Update cursor position
     if (isGrabbing == JNI_TRUE) {
-        CGFloat screenScale = self.screenScale;
-        CallbackBridge_nativeSendCursorPos(ACTION_DOWN, lastVirtualMousePoint.x * screenScale, lastVirtualMousePoint.y * screenScale);
+        CGPoint pos = [self cursorPosForSurfacePoint:lastVirtualMousePoint];
+        CallbackBridge_nativeSendCursorPos(ACTION_DOWN, pos.x, pos.y);
         virtualMouseFrame.origin.x = self.view.frame.size.width / 2;
         virtualMouseFrame.origin.y = self.view.frame.size.height / 2;
         [self positionVirtualMouse];
@@ -1093,6 +1142,19 @@ static __weak SurfaceViewController *touchOwner;
     return CGPointMake(point.x * scale, point.y * scale);
 }
 
+// Hotbar hit-testing takes the same fraction-of-surface position as the
+// cursor (fraction * game window size), never points * screenScale. The
+// old form fed physical pixels into a bar sized with resolutionScale,
+// which on the friend's iPad (Vulkan window fixed at the profile
+// resolution while dynamic resolution shrank resolutionScale 90% -> 50%)
+// made the bar wider than the one on screen, so tapping the sword
+// selected a different slot. A fraction cannot drift that way.
+- (int)hotbarSlotForSurfacePoint:(CGPoint)point {
+    if (!self.enableHotbarGestures) return -1;
+    CGPoint pos = [self cursorPosForSurfacePoint:point];
+    return callback_SurfaceViewController_touchHotbar(pos.x, pos.y);
+}
+
 - (void)sendTouchPoint:(CGPoint)location withEvent:(int)event
 {
     CGFloat screenScale = self.screenScale;
@@ -1160,9 +1222,7 @@ static __weak SurfaceViewController *touchOwner;
         }
 
         if (touchEvent == self.hotbarTouch && self.slideableHotbar && ![self isTouchInactive:self.hotbarTouch]) {
-            CGFloat screenScale = [[UIScreen mainScreen] scale];
-            int slot = self.enableHotbarGestures ?
-            callback_SurfaceViewController_touchHotbar(locationInView.x * screenScale, locationInView.y * screenScale) : -1;
+            int slot = [self hotbarSlotForSurfacePoint:locationInView];
             if (slot != -1 && currentHotbarSlot != slot && (event == ACTION_DOWN || currentHotbarSlot != -1)) {
                 currentHotbarSlot = slot;
                 CallbackBridge_nativeSendKey(slot, 0, 1, 0);
@@ -1270,13 +1330,41 @@ static __weak SurfaceViewController *touchOwner;
         };
     }
 
+    // Physical wheel: send each axis on its own. The old MC-121772
+    // workaround sent (value, value) / (-value, -value), so a vertical
+    // notch arrived as both x and y; SDL-era Minecraft (26.2+) counts
+    // both and the hotbar skipped a slot. GCMouse values are also
+    // fractional and speed-scaled: a small scroll rounded to nothing
+    // downstream and a normal one could round to two slots. Accumulate
+    // the raw delta and emit whole notches only, carrying the remainder
+    // so small scrolls still add up. yAxis is positive scrolling up,
+    // which is a positive GLFW/SDL yoffset (previous hotbar slot), so
+    // no sign flip: iOS was reporting it reversed through the old code.
     mouse.mouseInput.scroll.xAxis.valueChangedHandler = ^(GCControllerAxisInput * _Nonnull axis, float value) {
-        // Workaround MC-121772 (macOS/iOS feature)
-        CallbackBridge_nativeSendScroll(value, value);
+        static float pendingX;
+        pendingX += value;
+        while (pendingX >= 0.5f) {
+            CallbackBridge_nativeSendScroll(1, 0);
+            pendingX -= 1;
+        }
+        while (pendingX <= -0.5f) {
+            CallbackBridge_nativeSendScroll(-1, 0);
+            pendingX += 1;
+        }
+        NSLog(@"[Input] mouse scroll x raw=%.3f pending=%.3f", value, pendingX);
     };
     mouse.mouseInput.scroll.yAxis.valueChangedHandler = ^(GCControllerAxisInput * _Nonnull axis, float value) {
-        // Workaround MC-121772 (macOS/iOS feature)
-        CallbackBridge_nativeSendScroll(-value, -value);
+        static float pendingY;
+        pendingY += value;
+        while (pendingY >= 0.5f) {
+            CallbackBridge_nativeSendScroll(0, 1);
+            pendingY -= 1;
+        }
+        while (pendingY <= -0.5f) {
+            CallbackBridge_nativeSendScroll(0, -1);
+            pendingY += 1;
+        }
+        NSLog(@"[Input] mouse scroll y raw=%.3f pending=%.3f", value, pendingY);
     };
 
     if (getPrefBool(@"control.hardware_hide")) {
@@ -1317,10 +1405,8 @@ static __weak SurfaceViewController *touchOwner;
     }
     
     if (sender.state == UIGestureRecognizerStateRecognized && isGrabbing) {
-        CGFloat screenScale = [[UIScreen mainScreen] scale];
         CGPoint point = [self gamePointFromRootPoint:[sender locationInView:self.rootView]];
-        int hotbarSlot = self.enableHotbarGestures ?
-            callback_SurfaceViewController_touchHotbar(point.x * screenScale, point.y * screenScale) : -1;
+        int hotbarSlot = [self hotbarSlotForSurfacePoint:point];
         if (hotbarSlot != -1 && currentHotbarSlot == hotbarSlot) {
             CallbackBridge_nativeSendKey(GLFW_KEY_F, 0, 1, 0);
             CallbackBridge_nativeSendKey(GLFW_KEY_F, 0, 0, 0);
@@ -1374,9 +1460,7 @@ static __weak SurfaceViewController *touchOwner;
     
     if (!self.slideableHotbar) {
         CGPoint location = [self gamePointFromRootPoint:[sender locationInView:self.rootView]];
-        CGFloat screenScale = UIScreen.mainScreen.scale;
-        currentHotbarSlot = self.enableHotbarGestures ?
-            callback_SurfaceViewController_touchHotbar(location.x * screenScale, location.y * screenScale) : -1;
+        currentHotbarSlot = [self hotbarSlotForSurfacePoint:location];
     }
     if (sender.state == UIGestureRecognizerStateBegan) {
         self.shouldTriggerClick = NO;
@@ -1806,9 +1890,7 @@ int touchesMovedCount;
             continue;
         }
         CGPoint locationInView = [self gamePointFromRootPoint:[touch locationInView:self.rootView]];
-        CGFloat screenScale = [[UIScreen mainScreen] scale];
-        currentHotbarSlot = self.enableHotbarGestures ?
-            callback_SurfaceViewController_touchHotbar(locationInView.x * screenScale, locationInView.y * screenScale) : -1;
+        currentHotbarSlot = [self hotbarSlotForSurfacePoint:locationInView];
         if ([self isTouchInactive:self.hotbarTouch] && currentHotbarSlot != -1) {
             self.hotbarTouch = touch;
         }

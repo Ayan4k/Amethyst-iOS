@@ -502,19 +502,25 @@ const int hotbarKeys[9] = {
     GLFW_KEY_7, GLFW_KEY_8, GLFW_KEY_9
 };
 int mcscale(CGFloat input) {
-    return (int)((guiScale * input)/resolutionScale);
+    return (int)(guiScale * input);
 }
+// x/y arrive as a fraction of the surface times the game window size,
+// the same units Minecraft draws its GUI in (see cursorPosForSurfacePoint
+// in SurfaceViewController). resolutionScale must not enter here: it
+// carries the dynamic-resolution scale, while the Vulkan window stays at
+// the profile resolution, so on iPad the bar came out wider than the one
+// on screen and taps landed on the wrong slot.
 int callback_SurfaceViewController_touchHotbar(CGFloat x, CGFloat y) {
-    if (isGrabbing == JNI_FALSE) {
+    if (isGrabbing == JNI_FALSE || windowWidth <= 0 || windowHeight <= 0 || guiScale <= 0) {
         return -1;
     }
 
     int barHeight = mcscale(20);
-    int barY = physicalHeight - barHeight;
+    int barY = windowHeight - barHeight;
     if (y < barY) return -1;
 
     int barWidth = mcscale(180);
-    int barX = (physicalWidth / 2) - (barWidth / 2);
+    int barX = (windowWidth / 2) - (barWidth / 2);
     if (x < barX || x >= barX + barWidth) return -1;
 
     return hotbarKeys[(int) MathUtils_map(x, barX, barX + barWidth, 0, 9)];
@@ -668,47 +674,78 @@ void CallbackBridge_nativeSendCursorPos(char event, CGFloat x, CGFloat y) {
     }
 }
 
-char getKeyModifiers(int key, int action) {
-    static char currMods;
-    char mod;
+// Tracked modifier state is authoritative. Callers used to pass UIKey
+// modifierFlags and, when nonzero, this state was never updated, so a
+// Shift release whose flags still carried Shift left the game thinking
+// Shift stayed held (stuck shift-click/sneak in 26.2+). Left and right
+// keys are tracked separately so releasing one does not clear the other.
+// For ordinary keys the caller's flags are still trusted and synced in,
+// which covers a modifier pressed before the game started listening.
+static int updateKeyModifiers(int key, int action, int passedMods) {
+    static int heldMods; // private bits: L/R shift, ctrl, alt, super
+    int bit = 0;
     switch (key) {
-        case GLFW_KEY_LEFT_SHIFT:
-            mod = GLFW_MOD_SHIFT;
-            break;
-        case GLFW_KEY_LEFT_CONTROL:
-            mod = GLFW_MOD_CONTROL;
-            break;
-        case GLFW_KEY_LEFT_ALT:
-            mod = GLFW_MOD_ALT;
-            break;
-        case GLFW_KEY_CAPS_LOCK:
-            mod = GLFW_MOD_CAPS_LOCK;
-            break;
-        case GLFW_KEY_NUM_LOCK:
-            mod = GLFW_MOD_NUM_LOCK;
-            break;
-        default:
-            return currMods;
+        case GLFW_KEY_LEFT_SHIFT:    bit = 1 << 0; break;
+        case GLFW_KEY_RIGHT_SHIFT:   bit = 1 << 1; break;
+        case GLFW_KEY_LEFT_CONTROL:  bit = 1 << 2; break;
+        case GLFW_KEY_RIGHT_CONTROL: bit = 1 << 3; break;
+        case GLFW_KEY_LEFT_ALT:      bit = 1 << 4; break;
+        case GLFW_KEY_RIGHT_ALT:     bit = 1 << 5; break;
+        case GLFW_KEY_LEFT_SUPER:    bit = 1 << 6; break;
+        case GLFW_KEY_RIGHT_SUPER:   bit = 1 << 7; break;
+        default: break;
     }
-    if (action) {
-        currMods |= mod;
-    } else {
-        currMods &= ~mod;
+    if (bit != 0) {
+        if (action) {
+            heldMods |= bit;
+        } else {
+            heldMods &= ~bit;
+        }
+    } else if (key != 0) {
+        // Ordinary key: sync shift/ctrl/alt from the caller's flags.
+        // A zero passedMods from on-screen controls must not clear a
+        // physically held modifier, so only sync when flags were given
+        // or on release of a key that was pressed with flags.
+        if (passedMods != 0) {
+            // Keep whichever side is already tracked; only add the left
+            // bit when neither side is known, and clear both sides when
+            // the flags say the modifier is not held.
+            if (passedMods & GLFW_MOD_SHIFT) {
+                if (!(heldMods & 0x03)) heldMods |= 1 << 0;
+            } else {
+                heldMods &= ~0x03;
+            }
+            if (passedMods & GLFW_MOD_CONTROL) {
+                if (!(heldMods & 0x0C)) heldMods |= 1 << 2;
+            } else {
+                heldMods &= ~0x0C;
+            }
+            if (passedMods & GLFW_MOD_ALT) {
+                if (!(heldMods & 0x30)) heldMods |= 1 << 4;
+            } else {
+                heldMods &= ~0x30;
+            }
+        }
     }
-    return currMods;
+    int mods = 0;
+    if (heldMods & 0x03) mods |= GLFW_MOD_SHIFT;
+    if (heldMods & 0x0C) mods |= GLFW_MOD_CONTROL;
+    if (heldMods & 0x30) mods |= GLFW_MOD_ALT;
+    if (heldMods & 0xC0) mods |= GLFW_MOD_SUPER;
+    // Lock keys come from the caller's flags; they are states, not holds.
+    mods |= passedMods & (GLFW_MOD_CAPS_LOCK | GLFW_MOD_NUM_LOCK);
+    return mods;
 }
 
 void CallbackBridge_nativeSendKey(int key, int scancode, int action, int mods) {
+    mods = updateKeyModifiers(key, action, mods);
     if (AmethystSDL3InputActive()) {
         // no return: the ctrl -> super duplication below still applies
-        AmethystSDL3ForwardInput(AM_SDL_INPUT_KEY, key, scancode, action, mods != 0 ? mods : getKeyModifiers(key, action), 0, 0);
+        AmethystSDL3ForwardInput(AM_SDL_INPUT_KEY, key, scancode, action, mods, 0, 0);
     }
     if (GLFW_invoke_Key && isInputReady) {
         if (keyDownBuffer == NULL) ensureGLFWBridge();
         if (keyDownBuffer != NULL) keyDownBuffer[MAX(0, key-31)]=(jbyte)action;
-        if (mods == 0) {
-            mods = getKeyModifiers(key, action);
-        }
 
         if (isUseStackQueueCall) {
             sendData(EVENT_TYPE_KEY, key, scancode, action, mods);
@@ -734,7 +771,7 @@ void CallbackBridge_nativeSendMouseButton(int button, int action, int mods) {
         if (button == -1) {
         } else if (GLFW_invoke_MouseButton) {
             if (mods == 0) {
-                mods = getKeyModifiers(0, action);
+                mods = updateKeyModifiers(0, action, 0);
             }
 
             if (isUseStackQueueCall) {

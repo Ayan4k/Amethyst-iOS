@@ -158,11 +158,25 @@ static CGPoint lastCenterPoint;
 
 - (void)actionOpenPreferences {
     // The swipe menu shrinks the game (rootView scaled to 0.7) to make
-    // room for itself. Restore full size before presenting Settings, the
-    // same way Custom Controls does: without this, dismissing Settings
-    // returned to the still-shrunk game with the menu hanging beside it
-    // (friend's iPad mini video), instead of the full-screen game.
-    [self animateMenuScale:1 duration:0.5];
+    // room for itself. Test build 104 animated the scale back to 1
+    // before presenting Settings, and the friend's iPad mini still
+    // returned to the shrunk game: an in-flight UIView animation racing
+    // the modal presentation (and any layout pass that rewrites
+    // rootView.frame while a transform is active) is not a guarantee.
+    // Restore synchronously, with no animation to interrupt, and let
+    // SurfaceViewController re-check on viewWillAppear/viewDidAppear
+    // when Settings is dismissed, however it is dismissed.
+    [self.rootView.layer removeAllAnimations];
+    [self.menuView.layer removeAllAnimations];
+    self.rootView.transform = CGAffineTransformIdentity;
+    self.rootView.center = CGPointMake(self.rootView.bounds.size.width / 2,
+                                       self.rootView.bounds.size.height / 2);
+    lastCenterPoint = self.rootView.center;
+    self.menuView.hidden = YES;
+    [self setNeedsUpdateOfHomeIndicatorAutoHidden];
+    [self setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
+    [self setNeedsStatusBarAppearanceUpdate];
+    NSLog(@"[Surface] restored full-screen game before Settings");
     LauncherPreferencesViewController *vc = [[LauncherPreferencesViewController alloc] init];
     [self presentViewController:vc animated:YES completion:nil];
 }

@@ -44,6 +44,8 @@ static BOOL sHighDensity;
 static BOOL sHUDAppliedWithDevice;
 static BOOL sHUDRetryScheduled;
 static int sHUDRetryCount;
+static BOOL sHUDApplyScheduled;
+static CGSize sHUDAppliedDrawableSize;
 
 void AMConfigureVulkanSurface(BOOL enabled) {
     atomic_store_explicit(&sAllowed, enabled, memory_order_release);
@@ -87,6 +89,7 @@ void AMUpdateVulkanSurfaceGeometry(UIView *host) {
         sDrawableView.layer.magnificationFilter = host.layer.magnificationFilter;
         sDrawableView.layer.minificationFilter = host.layer.minificationFilter;
         sHUDAppliedWithDevice = NO;
+        sHUDAppliedDrawableSize = CGSizeZero;
         sHUDRetryCount = 0;
         state.surfaceGeneration = ++sGeneration;
     }
@@ -98,23 +101,30 @@ void AMUpdateVulkanSurfaceGeometry(UIView *host) {
     if (view.contentScaleFactor != state.layerScale) view.contentScaleFactor = state.layerScale;
     if (layer.contentsScale != state.layerScale) layer.contentsScale = state.layerScale;
     if (!CGSizeEqualToSize(layer.drawableSize, drawable)) layer.drawableSize = drawable;
+    // Decide the HUD work here, but do it after the transaction
+    // commits (below). Test build 104 set developerHUDProperties to
+    // nil and back to the dictionary inside this CATransaction; the
+    // log proved the code ran with a device present, yet no HUD
+    // appeared on the friend's iPad mini. CoreAnimation can coalesce
+    // nil -> same dictionary within one transaction into no change at
+    // all, so the HUD is never (re)created. Apply it in separate
+    // runloop turns instead, and re-apply if the drawable size
+    // changes or the properties were cleared underneath us.
+    BOOL hudEnabled = NO;
+    BOOL hudNeedsApply = NO;
     if (@available(iOS 16.0, tvOS 16.0, *)) {
-        BOOL enabled = getPrefBool(@"video.performance_hud");
-        if (!enabled) {
+        hudEnabled = getPrefBool(@"video.performance_hud");
+        if (!hudEnabled) {
             if (layer.developerHUDProperties != nil)
                 layer.developerHUDProperties = nil;
             sHUDAppliedWithDevice = NO;
+            sHUDAppliedDrawableSize = CGSizeZero;
             sHUDRetryCount = 0;
-        } else if (layer.device && !sHUDAppliedWithDevice) {
-            // Force a fresh set now that MoltenVK has given the layer a
-            // device; a set from before that does not create the HUD.
-            layer.developerHUDProperties = nil;
-            layer.developerHUDProperties = @{@"mode": @"default"};
-            sHUDAppliedWithDevice = YES;
-            sHUDRetryCount = 0;
-            NSLog(@"[Vulkan] performance HUD applied device=%@ drawable=%.0fx%.0f",
-                  layer.device.name, drawable.width, drawable.height);
-        } else if (!layer.device) {
+        } else if (layer.device) {
+            hudNeedsApply = !sHUDAppliedWithDevice ||
+                !CGSizeEqualToSize(sHUDAppliedDrawableSize, drawable) ||
+                layer.developerHUDProperties == nil;
+        } else {
             if (layer.developerHUDProperties == nil)
                 layer.developerHUDProperties = @{@"mode": @"default"};
             // No layout pass is guaranteed after the swapchain assigns
@@ -132,6 +142,33 @@ void AMUpdateVulkanSurfaceGeometry(UIView *host) {
         }
     }
     [CATransaction commit];
+
+    if (@available(iOS 16.0, tvOS 16.0, *)) {
+        if (hudEnabled && hudNeedsApply && !sHUDApplyScheduled) {
+            sHUDApplyScheduled = YES;
+            CAMetalLayer *hudLayer = layer;
+            CGSize hudDrawable = drawable;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                // Clear first, in its own transaction, then set the
+                // properties on the next turn so the system sees a
+                // real change and creates the HUD on the presenting
+                // layer.
+                hudLayer.developerHUDProperties = nil;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    sHUDApplyScheduled = NO;
+                    if (!getPrefBool(@"video.performance_hud")) return;
+                    hudLayer.developerHUDProperties = @{@"mode": @"default"};
+                    sHUDAppliedWithDevice = hudLayer.device != nil;
+                    sHUDAppliedDrawableSize = hudDrawable;
+                    sHUDRetryCount = 0;
+                    NSLog(@"[Vulkan] performance HUD applied device=%@ drawable=%.0fx%.0f properties=%@",
+                          hudLayer.device ? hudLayer.device.name : @"(nil)",
+                          hudDrawable.width, hudDrawable.height,
+                          hudLayer.developerHUDProperties);
+                });
+            });
+        }
+    }
 
     windowWidth = state.pixelWidth;
     windowHeight = state.pixelHeight;
@@ -206,6 +243,7 @@ void AMClearVulkanWindow(uintptr_t window) {
         [sDrawableView removeFromSuperview];
         sDrawableView = nil;
         sHUDAppliedWithDevice = NO;
+        sHUDAppliedDrawableSize = CGSizeZero;
         sHUDRetryCount = 0;
         sHasGeometry = NO;
         os_unfair_lock_lock(&sSnapshotLock);
