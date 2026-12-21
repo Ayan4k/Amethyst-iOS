@@ -633,21 +633,26 @@ final class SDL3Bridge {
         if (scancode == 0) {
             return;
         }
-        syncKeyboardState(scancode, down, glfwMods);
+        int eventMods = syncKeyboardState(scancode, down, glfwMods);
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
             SDL_Event ev = SDL_Event.calloc(stack);
             ev.key().set(
                 down ? SDLEvents.SDL_EVENT_KEY_DOWN : SDLEvents.SDL_EVENT_KEY_UP,
                 0L, inputWindowId, 0, scancode, keycodeFor(glfwKey, scancode),
-                (short) sdlMods(glfwMods), (short) 0, down, repeat);
+                (short) eventMods, (short) 0, down, repeat);
             push(ev);
         }
     }
 
     private static ByteBuffer keyState;
 
-    private static void syncKeyboardState(int scancode, boolean down, int glfwMods) {
+    private static boolean held(int scancode) {
+        return keyState != null && scancode >= 0 && scancode < keyState.capacity()
+            && keyState.get(scancode) != 0;
+    }
+
+    private static int syncKeyboardState(int scancode, boolean down, int glfwMods) {
         try {
             if (keyState == null) {
                 keyState = SDLKeyboard.SDL_GetKeyboardState();
@@ -655,11 +660,31 @@ final class SDL3Bridge {
             if (keyState != null && scancode >= 0 && scancode < keyState.capacity()) {
                 keyState.put(scancode, (byte) (down ? 1 : 0));
             }
-            SDLKeyboard.SDL_SetModState((short) sdlMods(glfwMods));
+            // Derive held modifiers from the key state itself, not only
+            // from the event's mods: a Shift release can arrive with the
+            // shift bit still set in mods, and SDL_SetModState would keep
+            // Shift held for shift-click/sneak until the next key event.
+            // Lock keys still come from the event mods.
+            int mods = sdlMods(glfwMods) & (SDLKeycode.SDL_KMOD_CAPS | SDLKeycode.SDL_KMOD_NUM);
+            if (keyState != null) {
+                if (held(SDLScancode.SDL_SCANCODE_LSHIFT)) mods |= SDLKeycode.SDL_KMOD_LSHIFT;
+                if (held(SDLScancode.SDL_SCANCODE_RSHIFT)) mods |= SDLKeycode.SDL_KMOD_RSHIFT;
+                if (held(SDLScancode.SDL_SCANCODE_LCTRL)) mods |= SDLKeycode.SDL_KMOD_LCTRL;
+                if (held(SDLScancode.SDL_SCANCODE_RCTRL)) mods |= SDLKeycode.SDL_KMOD_RCTRL;
+                if (held(SDLScancode.SDL_SCANCODE_LALT)) mods |= SDLKeycode.SDL_KMOD_LALT;
+                if (held(SDLScancode.SDL_SCANCODE_RALT)) mods |= SDLKeycode.SDL_KMOD_RALT;
+                if (held(SDLScancode.SDL_SCANCODE_LGUI)) mods |= SDLKeycode.SDL_KMOD_LGUI;
+                if (held(SDLScancode.SDL_SCANCODE_RGUI)) mods |= SDLKeycode.SDL_KMOD_RGUI;
+            } else {
+                mods |= sdlMods(glfwMods);
+            }
+            SDLKeyboard.SDL_SetModState((short) mods);
+            return mods;
         } catch (Throwable t) {
             if (inputErrors++ < 5) {
                 warn("could not sync SDL keyboard state: " + t);
             }
+            return sdlMods(glfwMods);
         }
     }
 
