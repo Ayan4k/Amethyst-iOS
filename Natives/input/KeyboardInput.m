@@ -110,8 +110,20 @@ int keycodeTable[UIKeyboardHIDUsageKeyboardRightGUI+1];
         modifiers |= GLFW_MOD_CONTROL;
     }
 
-    // send the keycode
+    // UIKey.modifierFlags on a modifier key's own release can still carry
+    // that modifier, so the game was told Shift is held after it was let
+    // go (stuck shift-click / sneak until the next key event). Make the
+    // modifier key itself authoritative for its own bit.
     int keycode = keycodeTable[key.keyCode];
+    if (keycode == GLFW_KEY_LEFT_SHIFT || keycode == GLFW_KEY_RIGHT_SHIFT) {
+        modifiers = isDown ? (modifiers | GLFW_MOD_SHIFT) : (modifiers & ~GLFW_MOD_SHIFT);
+    } else if (keycode == GLFW_KEY_LEFT_CONTROL || keycode == GLFW_KEY_RIGHT_CONTROL) {
+        modifiers = isDown ? (modifiers | GLFW_MOD_CONTROL) : (modifiers & ~GLFW_MOD_CONTROL);
+    } else if (keycode == GLFW_KEY_LEFT_ALT || keycode == GLFW_KEY_RIGHT_ALT) {
+        modifiers = isDown ? (modifiers | GLFW_MOD_ALT) : (modifiers & ~GLFW_MOD_ALT);
+    }
+
+    // send the keycode
     if (textFieldActive && (keycode == GLFW_KEY_BACKSPACE || keycode == GLFW_KEY_ENTER)) {
         return YES;
     }
