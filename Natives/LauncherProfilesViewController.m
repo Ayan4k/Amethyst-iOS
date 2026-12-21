@@ -564,13 +564,66 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
     return cell;
 }
 
+// Row heights are measured from the actual title and detail text at
+// the width the labels really get (icon and accessory taken out).
+// Fixed heights clipped long profile names and the isolate-settings
+// explanation: the text wrapped past the row and overlapped the rows
+// around it, e.g. "Game directory" over "Isolate settings".
+- (CGFloat)rowHeightForTitle:(NSString *)title detail:(NSString *)detail
+    titleFont:(UIFont *)titleFont availableWidth:(CGFloat)availableWidth
+    minimum:(CGFloat)minimum {
+    if (![title isKindOfClass:NSString.class]) title = nil;
+    if (![detail isKindOfClass:NSString.class]) detail = nil;
+    CGFloat width = MAX(availableWidth, 120);
+    CGFloat height = 24; // top and bottom padding inside the row
+    if (title.length > 0) {
+        height += ceil([title boundingRectWithSize:CGSizeMake(width, CGFLOAT_MAX)
+            options:NSStringDrawingUsesLineFragmentOrigin
+            attributes:@{NSFontAttributeName: titleFont} context:nil].size.height);
+    }
+    if (detail.length > 0) {
+        UIFont *detailFont = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+        height += 2 + ceil([detail boundingRectWithSize:CGSizeMake(width, CGFLOAT_MAX)
+            options:NSStringDrawingUsesLineFragmentOrigin
+            attributes:@{NSFontAttributeName: detailFont} context:nil].size.height);
+    }
+    return MAX(minimum, ceil(height));
+}
+
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (indexPath.section == kRecentlyPlayed) return 80;
-    if (indexPath.section == kInstances) return indexPath.row == 0 ? 60 : 92;
+    CGFloat tableWidth = tableView.bounds.size.width > 0
+        ? tableView.bounds.size.width : self.view.bounds.size.width;
+    UIFont *bodyFont = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    if (indexPath.section == kRecentlyPlayed) {
+        NSString *name = PLProfiles.current.recentlyPlayedProfileName;
+        NSDictionary *profile = PLProfiles.current.profiles[name];
+        return [self rowHeightForTitle:profile[@"name"] ?: name
+            detail:[self detailTextForProfile:profile includeSize:NO]
+            titleFont:[UIFont preferredFontForTextStyle:UIFontTextStyleHeadline]
+            // inset-grouped margins, 56pt icon, Selected button
+            availableWidth:tableWidth - 32 - 68 - 124 minimum:80];
+    }
+    if (indexPath.section == kInstances) {
+        if (indexPath.row == 0) {
+            return [self rowHeightForTitle:localize(@"preference.title.game_directory", nil)
+                detail:getenv("DEMO_LOCK") ? @".demo" : getPrefObject(@"general.game_directory")
+                titleFont:bodyFont
+                // margins, folder icon, disclosure chevron
+                availableWidth:tableWidth - 32 - 40 - 28 minimum:60];
+        }
+        return [self rowHeightForTitle:localize(@"profile.title.separate_preference", nil)
+            detail:localize(@"profile.detail.separate_preference", nil)
+            titleFont:bodyFont
+            // margins, folder icon, switch
+            availableWidth:tableWidth - 32 - 40 - 64 minimum:92];
+    }
     NSString *name = self.displayedProfileNames[indexPath.row];
     NSDictionary *profile = PLProfiles.current.profiles[name];
-    NSString *detail = [self detailTextForProfile:profile includeSize:YES];
-    return [detail containsString:@"\n"] ? 88 : 68;
+    return [self rowHeightForTitle:profile[@"name"] ?: name
+        detail:[self detailTextForProfile:profile includeSize:YES]
+        titleFont:bodyFont
+        // margins, 40pt icon, star/world/chevron accessory
+        availableWidth:tableWidth - 32 - 52 - 92 minimum:68];
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -593,13 +646,28 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
 
 #pragma mark Delete, favorite and cache cleanup
 
+// Confirmation cards are anchored to the centre of this screen and
+// presented on the next runloop turn. Anchoring to the swipe action's
+// source view put the card off the right edge of the screen: that
+// view slides away as the swipe closes, taking the anchor with it,
+// so "Are you sure?" ended up behind/beside the Profiles screen.
+- (void)presentConfirmation:(UIAlertController *)alert {
+    alert.popoverPresentationController.sourceView = self.view;
+    CGRect bounds = self.view.bounds;
+    alert.popoverPresentationController.sourceRect =
+        CGRectMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds), 1, 1);
+    alert.popoverPresentationController.permittedArrowDirections = 0;
+    __weak LauncherProfilesViewController *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [weakSelf presentViewController:alert animated:YES completion:nil];
+    });
+}
+
 - (void)confirmDeleteProfileNamed:(NSString *)name sourceView:(UIView *)sourceView {
     NSString *title = localize(@"preference.title.confirm", nil);
     // reusing the delete runtime message
     NSString *message = [NSString stringWithFormat:localize(@"preference.title.confirm.delete_runtime", nil), name];
     UIAlertController *confirmAlert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleActionSheet];
-    confirmAlert.popoverPresentationController.sourceView = sourceView ?: self.view;
-    confirmAlert.popoverPresentationController.sourceRect = sourceView ? sourceView.bounds : self.view.bounds;
     __weak LauncherProfilesViewController *weakSelf = self;
     UIAlertAction *ok = [UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
         [PLProfiles.current.profiles removeObjectForKey:name];
@@ -615,7 +683,7 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
     UIAlertAction *cancel = [UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:nil];
     [confirmAlert addAction:cancel];
     [confirmAlert addAction:ok];
-    [self presentViewController:confirmAlert animated:YES completion:nil];
+    [self presentConfirmation:confirmAlert];
 }
 
 // Only the whitelist of cache/temp folders inside the profile folder is
@@ -645,9 +713,6 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
             UIAlertController *confirmAlert = [UIAlertController
                 alertControllerWithTitle:localize(@"Clean cache", nil) message:message
                 preferredStyle:UIAlertControllerStyleActionSheet];
-            confirmAlert.popoverPresentationController.sourceView = sourceView ?: strongSelf.view;
-            confirmAlert.popoverPresentationController.sourceRect =
-                sourceView ? sourceView.bounds : strongSelf.view.bounds;
             [confirmAlert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
                 style:UIAlertActionStyleCancel handler:nil]];
             [confirmAlert addAction:[UIAlertAction
@@ -670,7 +735,7 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
                         });
                     });
                 }]];
-            [strongSelf presentViewController:confirmAlert animated:YES completion:nil];
+            [strongSelf presentConfirmation:confirmAlert];
         });
     });
 }
