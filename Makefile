@@ -36,6 +36,19 @@ ZSTD_JNI_LIB ?= libzstd-jni_dh-1.6.0-1.dylib
 DH_SQLITE_LIB ?= libsqlitejdbc.dylib
 DH_LZ4_LIB ?= liblz4-java.dylib
 
+# Simple Voice Chat native libraries (opus4j/rnnoise4j/speex4j/lame4j). The mod
+# extracts mac-aarch64 copies into tmp and System.loads them; the mac Opus copy
+# crashes in the encoder on mic audio and the others can fail signature checks.
+# dep_voicechat builds iOS arm64 copies from the pinned upstream commits (the
+# versions Simple Voice Chat 2.6.x bundles) into Frameworks, and the patchjna
+# agent redirects each LibraryLoader's System.load to them. Binaries are built
+# at build time, never committed, like the DH/JNA deps above.
+OPUS4J_COMMIT ?= 362db14553d39c4dc080e4edd50630b17dbf9682
+RNNOISE4J_COMMIT ?= 5f2097d504fc67f31d0d8900e9df0a5bdf4ec9ae
+SPEEX4J_COMMIT ?= 9428cb14b8ec373fcd36f5b5792899611042ece9
+LAME4J_COMMIT ?= b09599989878cbc7349075eca0b3aa4f105e5957
+VOICECHAT_LIBS := libopus4j.dylib librnnoise4j.dylib libspeex4j.dylib liblame4j.dylib
+
 # LWJGL jars the fork ships for 3.4.3. Mojang publishes the same version the game asks for; the iOS
 # natives stay the ones under Frameworks/lwjgl34, so only the Java side is swapped.
 LWJGL343_VERSION ?= 3.4.3-mojang
@@ -532,6 +545,60 @@ dep_dh_real:
 	rm -rf $(WORKINGDIR)/dh
 	echo '[Amethyst v$(VERSION)] dep_dh - end'
 
+dep_voicechat:
+	@if python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(addprefix $(WORKINGDIR)/,$(VOICECHAT_LIBS)); then echo '[Amethyst] dep_voicechat cached, skipping'; else $(MAKE) dep_voicechat_real || { echo '[Amethyst] dep_voicechat FAILED'; exit 1; }; fi
+
+dep_voicechat_real:
+	echo '[Amethyst v$(VERSION)] dep_voicechat - start'
+	mkdir -p $(WORKINGDIR)/voicechat
+	for spec in "opus4j $(OPUS4J_COMMIT)" "rnnoise4j $(RNNOISE4J_COMMIT)" "speex4j $(SPEEX4J_COMMIT)" "lame4j $(LAME4J_COMMIT)"; do \
+		set -- $$spec; name=$$1; commit=$$2; \
+		src=$(WORKINGDIR)/voicechat/$$name; \
+		if [ ! -d "$$src/.git" ]; then \
+			mkdir -p "$$src" && cd "$$src" && git init -q && \
+			git remote add origin https://github.com/henkelmax/$$name.git && \
+			git fetch -q --depth 1 origin $$commit && git checkout -q FETCH_HEAD || exit 1; \
+		fi; \
+		if [ "$$name" = "lame4j" ]; then \
+			# upstream fetches minimp3 from master; pin it to the commit lame4j records \
+			sed -i.bak 's/GIT_TAG master/GIT_TAG afb604c06bc8beb145fecd42c0ceb5bda8795144/' $$src/native/CMakeLists.txt || exit 1; \
+		fi; \
+		if [ "$$name" = "rnnoise4j" ]; then \
+			# upstream copies rnnoise_data_little.h out of the model archive, \
+			# which only contains rnnoise_data.h; the build dies on the copy \
+			sed -i.bak 's/rnnoise_data_little\.h/rnnoise_data.h/' $$src/native/CMakeLists.txt || exit 1; \
+		fi; \
+		mkdir -p $$src/build-ios; \
+		if [ "$$name" = "rnnoise4j" ]; then \
+			# the model archive download truncates easily and cmake's \
+			# file(DOWNLOAD) has no retry; fetch it resumably first, cmake \
+			# then sees the hash-matching file and skips its own download \
+			curl -fL --retry 5 --retry-all-errors -C - -o $$src/build-ios/rnnoise_data.tar.gz \
+				https://media.xiph.org/rnnoise/models/rnnoise_data-0b50c45.tar.gz || exit 1; \
+		fi; \
+		cd $$src/build-ios && cmake \
+			-DCMAKE_BUILD_TYPE=Release \
+			-DCMAKE_CROSSCOMPILING=true \
+			-DCMAKE_SYSTEM_NAME=Darwin \
+			-DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+			-DCMAKE_OSX_SYSROOT="$(SDKPATH)" \
+			-DCMAKE_OSX_ARCHITECTURES=arm64 \
+			-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+			-DCMAKE_C_FLAGS="-arch arm64" \
+			-DBUILD_SHARED_LIBS=OFF \
+			-DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+			-DOPUS_BUILD_SHARED_LIBRARY=OFF \
+			-DOPUS_BUILD_TESTING=OFF \
+			-DOPUS_BUILD_PROGRAMS=OFF \
+			../native || exit 1; \
+		cmake --build $$src/build-ios --config Release -j$(JOBS) || exit 1; \
+		cp $$src/build-ios/lib$$name.dylib $(WORKINGDIR)/lib$$name.dylib || exit 1; \
+		install_name_tool -id "@rpath/lib$$name.dylib" $(WORKINGDIR)/lib$$name.dylib || exit 1; \
+		ldid -S $(WORKINGDIR)/lib$$name.dylib || exit 1; \
+		test -s $(WORKINGDIR)/lib$$name.dylib || exit 1; \
+	done
+	echo '[Amethyst v$(VERSION)] dep_voicechat - end'
+
 stikjit: native
 ifeq ($(BUILTIN_STIKJIT),1)
 	bash $(SOURCEDIR)/scripts/build-stikjit-helper.sh build $(SOURCEDIR) $(WORKINGDIR) "$(SDKPATH)" $(CMAKE_BUILD_TYPE)
@@ -580,7 +647,7 @@ dep_zink_harmonise:
 # after dep_mobilegl (Intel #9, macOS 27 #33). Serialize this target's
 # prerequisites; each dep still parallelizes internally with -j$(JOBS).
 .NOTPARALLEL: payload
-payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan dep_jna dep_dh dep_metallum dep_zink_harmonise java jre assets stikjit
+payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan dep_jna dep_dh dep_voicechat dep_metallum dep_zink_harmonise java jre assets stikjit
 	echo '[Amethyst v$(VERSION)] payload - start'
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs)
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs_caciocavallo)
