@@ -115,10 +115,12 @@ void AMUpdateVulkanSurfaceGeometry(UIView *host) {
     if (@available(iOS 16.0, tvOS 16.0, *)) {
         hudEnabled = getPrefBool(@"video.performance_hud");
         if (!hudEnabled) {
-            // MetalHudEnabled in Info.plist enables the HUD app-wide;
-            // only an explicit disabled mode keeps it off this layer.
+            // Explicit disabled mode plus MTL_HUD_ENABLED=0 keeps
+            // the HUD off this layer even if it was enabled app-wide
+            // earlier in this process.
             if (![layer.developerHUDProperties[@"mode"] isEqualToString:@"disabled"])
-                layer.developerHUDProperties = @{@"mode": @"disabled"};
+                layer.developerHUDProperties = @{@"mode": @"disabled",
+                                                 @"MTL_HUD_ENABLED": @"0"};
             sHUDAppliedWithDevice = NO;
             sHUDAppliedDrawableSize = CGSizeZero;
             sHUDRetryCount = 0;
@@ -128,7 +130,8 @@ void AMUpdateVulkanSurfaceGeometry(UIView *host) {
                 ![layer.developerHUDProperties[@"mode"] isEqualToString:@"main"];
         } else {
             if (![layer.developerHUDProperties[@"mode"] isEqualToString:@"main"])
-                layer.developerHUDProperties = @{@"mode": @"main"};
+                layer.developerHUDProperties = @{@"mode": @"main",
+                                                 @"MTL_HUD_ENABLED": @"1"};
             // No layout pass is guaranteed after the swapchain assigns
             // the device, so keep retrying for a few seconds.
             if (!sHUDRetryScheduled && sHUDRetryCount < 20) {
@@ -158,12 +161,21 @@ void AMUpdateVulkanSurfaceGeometry(UIView *host) {
                 hudLayer.developerHUDProperties = nil;
                 dispatch_async(dispatch_get_main_queue(), ^{
                     sHUDApplyScheduled = NO;
-                    if (!getPrefBool(@"video.performance_hud")) return;
+                    if (!getPrefBool(@"video.performance_hud")) {
+                        // Toggled off between the clear above and this
+                        // turn: leaving the properties nil would let
+                        // an app-wide enablement show the HUD again,
+                        // so say disabled explicitly.
+                        hudLayer.developerHUDProperties = @{@"mode": @"disabled",
+                                                            @"MTL_HUD_ENABLED": @"0"};
+                        return;
+                    }
                     // "main": this drawable layer is the one
                     // MoltenVK presents on, so its present interval
                     // must drive the HUD metrics even if another
                     // Metal layer was created first.
-                    hudLayer.developerHUDProperties = @{@"mode": @"main"};
+                    hudLayer.developerHUDProperties = @{@"mode": @"main",
+                                                        @"MTL_HUD_ENABLED": @"1"};
                     sHUDAppliedWithDevice = hudLayer.device != nil;
                     sHUDAppliedDrawableSize = hudDrawable;
                     sHUDRetryCount = 0;

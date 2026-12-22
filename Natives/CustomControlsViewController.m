@@ -231,13 +231,13 @@
         self.selectedPoint = CGRectMake(point.x, point.y, 1.0, 1.0);
     } else {
         UIMenuItem *actionEdit = [[UIMenuItem alloc] initWithTitle:localize(@"Edit", nil) action:@selector(actionMenuBtnEdit)];
-        UIMenuItem *actionCopy = [[UIMenuItem alloc] initWithTitle:localize(@"Copy", nil) action:@selector(actionMenuBtnCopy)];
+        UIMenuItem *actionDuplicate = [[UIMenuItem alloc] initWithTitle:localize(@"Duplicate", nil) action:@selector(actionMenuBtnDuplicate)];
         UIMenuItem *actionDelete = [[UIMenuItem alloc] initWithTitle:localize(@"Remove", nil) action:@selector(actionMenuBtnDelete)];
         if ([sender.view isKindOfClass:[ControlDrawer class]]) {
             UIMenuItem *actionAddSubButton = [[UIMenuItem alloc] initWithTitle:localize(@"custom_controls.button_menu.add_subbutton", nil) action:@selector(actionMenuAddSubButton)];
-            [menuController setMenuItems:@[actionEdit, /* actionCopy, */ actionDelete, actionAddSubButton]];
+            [menuController setMenuItems:@[actionEdit, actionDuplicate, actionDelete, actionAddSubButton]];
         } else {
-            [menuController setMenuItems:@[actionEdit, /* actionCopy, */ actionDelete]];
+            [menuController setMenuItems:@[actionEdit, actionDuplicate, actionDelete]];
         }
         self.selectedPoint = sender.view.bounds;
     }
@@ -443,8 +443,90 @@
         initWithTarget:self action:@selector(onTouch:)]];
 }
 
-- (void)actionMenuBtnCopy {
-    // copy
+// Deep-copy a button's saved data. The layout is JSON, so a JSON round
+// trip copies every nested dictionary/array (keycodes, drawer sub-buttons)
+// instead of sharing them with the original button.
+- (NSMutableDictionary *)deepCopyControlData:(NSDictionary *)data {
+    NSData *json = [NSJSONSerialization dataWithJSONObject:data options:0 error:nil];
+    if (json == nil) return data.mutableCopy;
+    id copy = [NSJSONSerialization JSONObjectWithData:json
+        options:NSJSONReadingMutableContainers error:nil];
+    return [copy isKindOfClass:NSMutableDictionary.class] ? copy : data.mutableCopy;
+}
+
+- (void)addEditorGesturesToButton:(ControlButton *)button {
+    [button addGestureRecognizer:[[UITapGestureRecognizer alloc]
+        initWithTarget:self action:@selector(showControlPopover:)]];
+    [button addGestureRecognizer:[[UIPanGestureRecognizer alloc]
+        initWithTarget:self action:@selector(onTouch:)]];
+}
+
+- (void)actionMenuBtnDuplicate {
+    ControlButton *source = (ControlButton *)self.currentGesture.view;
+    if (![source isKindOfClass:ControlButton.class]) return;
+
+    ControlButton *button;
+    if ([source isKindOfClass:ControlDrawer.class]) {
+        NSMutableDictionary *data = [self deepCopyControlData:((ControlDrawer *)source).drawerData];
+        if (![data[@"buttonProperties"] isKindOfClass:NSMutableArray.class]) {
+            data[@"buttonProperties"] = [[NSMutableArray alloc] init];
+        }
+        ControlDrawer *drawer = [ControlDrawer buttonWithData:data];
+        drawer.areButtonsVisible = YES;
+        for (NSMutableDictionary *subProperties in data[@"buttonProperties"]) {
+            ControlSubButton *subButton = [ControlSubButton buttonWithProperties:subProperties];
+            [drawer addButton:subButton];
+            [self addEditorGesturesToButton:subButton];
+        }
+        button = drawer;
+        [self doAddButton:button atIndex:@([self.ctrlView.layoutDictionary[@"mDrawerDataList"] count])];
+    } else if ([source isKindOfClass:ControlSubButton.class]) {
+        ControlDrawer *parent = ((ControlSubButton *)source).parentDrawer;
+        if (parent == nil) return;
+        button = [ControlSubButton buttonWithProperties:[self deepCopyControlData:source.properties]];
+        ((ControlSubButton *)button).parentDrawer = parent;
+        [self doAddButton:button atIndex:@(parent.buttons.count)];
+        [parent syncButtons];
+    } else if ([source isKindOfClass:ControlJoystick.class]) {
+        button = [ControlJoystick buttonWithProperties:[self deepCopyControlData:source.properties]];
+        [self doAddButton:button atIndex:@([self.ctrlView.layoutDictionary[@"mJoystickDataList"] count])];
+    } else {
+        button = [ControlButton buttonWithProperties:[self deepCopyControlData:source.properties]];
+        [self doAddButton:button atIndex:@([self.ctrlView.layoutDictionary[@"mControlDataList"] count])];
+    }
+    self.undoManager.actionName = localize(@"Duplicate", nil);
+
+    // Offset the copy from the original so it is visible, staying on screen.
+    // A sub-button in a non-FREE drawer is positioned by the drawer instead.
+    BOOL drawerPositionsButton = [button isKindOfClass:ControlSubButton.class] &&
+        ![((ControlSubButton *)button).parentDrawer.drawerData[@"orientation"] isEqualToString:@"FREE"];
+    if (!drawerPositionsButton) {
+        CGFloat maxX = MAX(0, self.ctrlView.bounds.size.width - source.frame.size.width);
+        CGFloat maxY = MAX(0, self.ctrlView.bounds.size.height - source.frame.size.height);
+        CGFloat x = source.frame.origin.x + 20.0;
+        CGFloat y = source.frame.origin.y + 20.0;
+        if (x > maxX) x = source.frame.origin.x - 20.0;
+        if (y > maxY) y = source.frame.origin.y - 20.0;
+        [button snapAndAlignX:clamp(x, 0, maxX) Y:clamp(y, 0, maxY)];
+    }
+    [button update];
+    if ([button isKindOfClass:ControlDrawer.class] &&
+        [((ControlDrawer *)button).drawerData[@"orientation"] isEqualToString:@"FREE"]) {
+        // FREE sub-buttons keep their own positions, so move them with the drawer.
+        CGFloat dx = button.frame.origin.x - source.frame.origin.x;
+        CGFloat dy = button.frame.origin.y - source.frame.origin.y;
+        for (ControlSubButton *subButton in ((ControlDrawer *)button).buttons) {
+            CGFloat maxX = MAX(0, self.ctrlView.bounds.size.width - subButton.frame.size.width);
+            CGFloat maxY = MAX(0, self.ctrlView.bounds.size.height - subButton.frame.size.height);
+            [subButton snapAndAlignX:clamp(subButton.frame.origin.x + dx, 0, maxX)
+                                   Y:clamp(subButton.frame.origin.y + dy, 0, maxY)];
+            [subButton update];
+        }
+    }
+    [self addEditorGesturesToButton:button];
+
+    self.selectedPoint = button.bounds;
+    [self setButtonMenuVisibleForView:button];
 }
 
 - (void)actionMenuBtnDelete {

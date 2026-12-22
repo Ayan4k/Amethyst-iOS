@@ -33,6 +33,7 @@
 #include "utils.h"
 
 #include <dlfcn.h>
+#include <stdlib.h>
 
 int memorystatus_control(uint32_t command, int32_t pid, uint32_t flags, void *buffer, size_t buffersize);
 #define MEMORYSTATUS_CMD_SET_JETSAM_TASK_LIMIT        6
@@ -41,6 +42,54 @@ static const int AMShortcutCancel = -100;
 static int currentHotbarSlot = -1;
 static GameSurfaceView* pojavWindow;
 static __weak SurfaceViewController *touchOwner;
+
+// Test build 107 enabled the Metal HUD app-wide (MetalHudEnabled in
+// Info.plist plus MetalHUDForceEnabled=1 written unconditionally), and
+// only set mode=disabled on the surface and Vulkan drawable layers.
+// Mohamed then could not turn the HUD off: any other CAMetalLayer in
+// the app (the SDL window's layer, the host surface layer on the
+// Vulkan path, menu layers) kept showing it, and the force-enabled
+// default persisted across launches. The setting is now the only
+// switch: the app-wide defaults follow it, and turning it off walks
+// every window's layer tree and disables the HUD on every Metal
+// layer, not just the two we knew about.
+static void AMHudSyncDefaults(BOOL enabled) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if (enabled) {
+        [defaults setObject:@1 forKey:@"MetalHUDForceEnabled"];
+        [defaults setObject:@1 forKey:@"MetalForceHudEnabled"];
+    } else {
+        // Also clears the stale =1 Test build 107 wrote, so the next
+        // launch starts with the HUD off everywhere, menus included.
+        [defaults removeObjectForKey:@"MetalHUDForceEnabled"];
+        [defaults removeObjectForKey:@"MetalForceHudEnabled"];
+    }
+    setenv("MTL_HUD_ENABLED", enabled ? "1" : "0", 1);
+}
+
+static void AMHudDisableLayerTree(CALayer *layer) {
+    if (@available(iOS 16, tvOS 16, *)) {
+        if ([layer isKindOfClass:CAMetalLayer.class]) {
+            CAMetalLayer *metalLayer = (CAMetalLayer *)layer;
+            if (![metalLayer.developerHUDProperties[@"mode"] isEqualToString:@"disabled"]) {
+                metalLayer.developerHUDProperties = @{@"mode": @"disabled",
+                                                     @"MTL_HUD_ENABLED": @"0"};
+            }
+        }
+    }
+    for (CALayer *sublayer in layer.sublayers) {
+        AMHudDisableLayerTree(sublayer);
+    }
+}
+
+static void AMHudDisableAllMetalLayers(void) {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            AMHudDisableLayerTree(window.layer);
+        }
+    }
+}
 
 @interface SurfaceViewController ()<UITextFieldDelegate, UIGestureRecognizerDelegate> {
     AMContacts contacts;
@@ -287,21 +336,23 @@ static __weak SurfaceViewController *touchOwner;
         name:UIApplicationWillResignActiveNotification object:nil];
     isControlModifiable = NO;
     self.isMacCatalystApp = NSProcessInfo.processInfo.isMacCatalystApp;
-    // Load MetalHUD library. developerHUDProperties only shows/hides
-    // the HUD; it does not enable it. Apple documents enabling via
-    // the MetalHudEnabled Info.plist key (added) or the
-    // MetalHUDForceEnabled user default, and on iOS the Developer
-    // settings route only covers Xcode/TestFlight installs. A
-    // sideloaded/LiveContainer install has neither, so the layer
-    // properties were set (and logged) yet nothing ever appeared on
-    // the friend's iPad mini. Set the defaults here too, before any
-    // game Metal layer exists, and load the HUD library properly.
-    [NSUserDefaults.standardUserDefaults setObject:@1 forKey:@"MetalHUDForceEnabled"];
-    [NSUserDefaults.standardUserDefaults setObject:@1 forKey:@"MetalForceHudEnabled"];
-    void *hudLib = dlopen("/usr/lib/libMTLHud.dylib", RTLD_NOW | RTLD_GLOBAL);
-    NSLog(@"[Surface] Metal HUD library %s, Info.plist MetalHudEnabled=%@",
-          hudLib ? "loaded" : dlerror(),
-          [NSBundle.mainBundle objectForInfoDictionaryKey:@"MetalHudEnabled"]);
+    // developerHUDProperties only shows/hides the HUD; it does not
+    // enable it. Apple documents enabling via the MetalHudEnabled
+    // Info.plist key or the MetalHUDForceEnabled user default, and on
+    // iOS the Developer settings route only covers Xcode/TestFlight
+    // installs, so on the friend's iPad mini the properties were set
+    // yet nothing appeared. Test build 107 therefore enabled it
+    // app-wide unconditionally, which made it impossible to turn
+    // off. Now the app-wide enablement follows the setting: on means
+    // the defaults are set before any game Metal layer exists and
+    // the HUD library is loaded; off means the defaults are cleared
+    // (including the stale =1 107 wrote) and the library is not
+    // loaded at all.
+    BOOL hudEnabled = getPrefBool(@"video.performance_hud");
+    AMHudSyncDefaults(hudEnabled);
+    void *hudLib = hudEnabled ? dlopen("/usr/lib/libMTLHud.dylib", RTLD_NOW | RTLD_GLOBAL) : NULL;
+    NSLog(@"[Surface] Metal HUD enabled=%d library %s",
+          hudEnabled, hudEnabled ? (hudLib ? "loaded" : dlerror()) : "not loaded");
 
     self.lightHaptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:(UIImpactFeedbackStyleLight)];
     self.mediumHaptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:(UIImpactFeedbackStyleMedium)];
@@ -761,7 +812,31 @@ static __weak SurfaceViewController *touchOwner;
 - (void)applyPerformanceHUD {
     if (!self.surfaceView) return;
     BOOL enabled = getPrefBool(@"video.performance_hud");
+    // Keep the app-wide enablement in step with the setting, so a
+    // toggle in the in-game settings panel also decides the next
+    // launch, and load the HUD library if it was just turned on.
+    AMHudSyncDefaults(enabled);
+    if (enabled) {
+        dlopen("/usr/lib/libMTLHud.dylib", RTLD_NOW | RTLD_GLOBAL);
+    }
     if (@available(iOS 16, tvOS 16, *)) {
+        if (!enabled) {
+            // Off means off everywhere: every CAMetalLayer in every
+            // window gets mode=disabled, including the SDL window's
+            // layer and the host surface layer that the Vulkan path
+            // below used to skip. The Vulkan drawable is covered by
+            // the walk when it is in the hierarchy, and by
+            // AMUpdateVulkanSurfaceGeometry when it is not yet.
+            if (AMUsesVulkanSurfaceGeometry()) {
+                AMUpdateVulkanSurfaceGeometry(self.surfaceView);
+            }
+            AMHudDisableAllMetalLayers();
+            if (!self.perfHUDLogged) {
+                self.perfHUDLogged = YES;
+                NSLog(@"[Surface] performance HUD disabled on all Metal layers");
+            }
+            return;
+        }
         // On the Vulkan path the presenting CAMetalLayer is the drawable
         // subview VulkanSurface owns, not this view's layer: with the
         // Zink renderer selected the host layer is a plain CALayer (the
@@ -779,13 +854,14 @@ static __weak SurfaceViewController *touchOwner;
         }
         if ([self.surfaceView.layer isKindOfClass:CAMetalLayer.class]) {
             CAMetalLayer *layer = (CAMetalLayer *)self.surfaceView.layer;
-            // With MetalHudEnabled in Info.plist the HUD is enabled
-            // app-wide, so "off" must say disabled explicitly:
-            // clearing the dictionary would let it show. "main"
-            // designates this as the presenting layer whose present
-            // interval drives the metrics when several Metal layers
-            // exist.
-            NSDictionary *want = @{@"mode": enabled ? @"main" : @"disabled"};
+            // "main" designates this as the presenting layer whose
+            // present interval drives the metrics when several Metal
+            // layers exist. MTL_HUD_ENABLED in the dictionary asks
+            // for the overlay on this layer even if the app was
+            // launched with the setting off and it was just toggled
+            // on in game.
+            NSDictionary *want = @{@"mode": @"main",
+                                   @"MTL_HUD_ENABLED": @"1"};
             if (![layer.developerHUDProperties[@"mode"] isEqualToString:want[@"mode"]])
                 layer.developerHUDProperties = want;
             if (!self.perfHUDLogged) {
