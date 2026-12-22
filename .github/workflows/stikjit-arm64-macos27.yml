@@ -99,6 +99,10 @@ jobs:
             Natives/build/libMobileGL.dylib
             Natives/build/libmcmetal.dylib
             Natives/build/libame_vulkan.dylib
+            Natives/build/libopus4j.dylib
+            Natives/build/librnnoise4j.dylib
+            Natives/build/libspeex4j.dylib
+            Natives/build/liblame4j.dylib
           key: deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'Natives/patch_mobilegl.py', 'Natives/ame_overrides.cmake', 'Natives/external/mcmetal/*.c', 'Natives/external/mcmetal/*.h', 'Natives/external/mcmetal/*.m', 'Natives/ctxbridges/vk_loader_shim.c', 'scripts/build-stikjit-helper.sh', 'scripts/build-ondevice-pairing.sh', '.gitmodules', '.submodule-revisions.txt') }}
 
       - name: Pick the installed Xcode
