@@ -69,12 +69,56 @@ public class PatchJNAAgent implements ClassFileTransformer {
                 System.out.println("PatchJNAAgent: failed to patch " + className + ", leaving it unmodified");
                 t.printStackTrace();
             }
+        } else if (className.startsWith("de/maxhenkel/") && className.endsWith("/LibraryLoader")) {
+            // Simple Voice Chat native libraries (opus4j, rnnoise4j, speex4j,
+            // lame4j) each shade native-utils' LibraryLoader under their own
+            // package. Redirect its System.load to the bundled iOS copy; see
+            // VoiceNativeRemap. Audio only, so this is renderer independent
+            // and runs on every loader and version.
+            try {
+                byte[] patched = VoiceNativeRedirect.redirect(className, classfileBuffer);
+                if (patched != null) {
+                    transformeredByteCode = patched;
+                }
+            } catch (Throwable t) {
+                System.out.println("PatchJNAAgent: failed to patch " + className + ", leaving it unmodified");
+                t.printStackTrace();
+            }
         }
         return transformeredByteCode;
     }
 
     public static void premain(String args, Instrumentation instrumentation) {
         System.out.println("PatchJNAAgent: premain called");
+        // VoiceNativeRemap is called from transformed game classes, whose
+        // classloaders (Knot, ModLauncher, LaunchWrapper, Pojav) do not all
+        // delegate to the system classloader the agent jar sits on. Putting
+        // the jar on the bootstrap search path makes the helper resolvable
+        // from every loader. PatchJNAAgent itself is already defined by the
+        // system loader at this point and keeps resolving its resources
+        // through it.
+        try {
+            // Define the agent's own helper classes through the system loader
+            // first. After the append, delegation would define them through
+            // bootstrap instead, and package-private/nestmate access from
+            // PatchJNAAgent (system loader) would fail with
+            // IllegalAccessError. VoiceNativeRemap is deliberately not
+            // preloaded: it must come from bootstrap so transformed game
+            // classes in any loader can resolve it.
+            ClassLoader own = PatchJNAAgent.class.getClassLoader();
+            Class.forName("net.kdt.patchjna.PatchJNAAgent$Synchronizer", false, own);
+            Class.forName("net.kdt.patchjna.PatchJNAAgent$CocoaStubber", false, own);
+            Class.forName("net.kdt.patchjna.VoiceNativeRedirect", false, own);
+            java.security.CodeSource source = PatchJNAAgent.class.getProtectionDomain().getCodeSource();
+            if (source != null && source.getLocation() != null) {
+                instrumentation.appendToBootstrapClassLoaderSearch(
+                    new java.util.jar.JarFile(new File(source.getLocation().toURI())));
+                System.out.println("PatchJNAAgent: agent jar appended to bootstrap classloader");
+            }
+        } catch (Throwable t) {
+            System.out.println("PatchJNAAgent: could not append agent jar to bootstrap classloader");
+            t.printStackTrace();
+        }
         instrumentation.addTransformer(new PatchJNAAgent());
     }
 
