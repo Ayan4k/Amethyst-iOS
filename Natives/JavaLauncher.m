@@ -736,6 +736,20 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
     }
     // lz4-java only asks System.loadLibrary("lz4-java"), and Frameworks is already on java.library.path
 
+    // Simple Voice Chat's opus4j/rnnoise4j/speex4j/lame4j extract mac-aarch64
+    // natives into tmp and System.load them from there; the mac Opus copy
+    // crashes inside the encoder on mic audio and the others can be rejected
+    // for their signature. The app ships iOS arm64 builds of all four in
+    // Frameworks and the patchjna agent rewrites each LibraryLoader's
+    // System.load to open the bundled copy (VoiceNativeRemap). Point it at
+    // Frameworks explicitly; it falls back to java.library.path, which
+    // already contains Frameworks, and to the mod's own library if a bundled
+    // copy is missing. Audio only, so this applies to every renderer.
+    if (!headlessJar && [fm fileExistsAtPath:[frameworksPath stringByAppendingPathComponent:@"libopus4j.dylib"]]) {
+        margv[++margc] = [NSString stringWithFormat:@"-Damethyst.voicechat.libs=%@", frameworksPath].UTF8String;
+        NSLog(@"[JavaLauncher] voicechat natives load from Frameworks");
+    }
+
     if (!headlessJar) {
     // video.resolution (percent) for the SDL path, java shrinks the pixel size it reports to minecraft
     margv[++margc] = [NSString stringWithFormat:@"-Damethyst.resolutionScale=%.3f", getPrefFloat(@"video.resolution") / 100.0].UTF8String;

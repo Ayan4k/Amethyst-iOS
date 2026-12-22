@@ -23,5 +23,9 @@ enum {
 };
 bool AmethystSDL3InputActive(void);
 void AmethystSDL3ForwardInput(int kind, int a, int b, int c, int d, float f1, float f2);
+// Whole-string text insert (paste): SDL3Bridge.onText pushes a single
+// SDL_EVENT_TEXT_INPUT instead of one event per character.
+@class NSString;
+void AmethystSDL3ForwardText(NSString *text);
 
 #endif

@@ -115,18 +115,20 @@ void AMUpdateVulkanSurfaceGeometry(UIView *host) {
     if (@available(iOS 16.0, tvOS 16.0, *)) {
         hudEnabled = getPrefBool(@"video.performance_hud");
         if (!hudEnabled) {
-            if (layer.developerHUDProperties != nil)
-                layer.developerHUDProperties = nil;
+            // MetalHudEnabled in Info.plist enables the HUD app-wide;
+            // only an explicit disabled mode keeps it off this layer.
+            if (![layer.developerHUDProperties[@"mode"] isEqualToString:@"disabled"])
+                layer.developerHUDProperties = @{@"mode": @"disabled"};
             sHUDAppliedWithDevice = NO;
             sHUDAppliedDrawableSize = CGSizeZero;
             sHUDRetryCount = 0;
         } else if (layer.device) {
             hudNeedsApply = !sHUDAppliedWithDevice ||
                 !CGSizeEqualToSize(sHUDAppliedDrawableSize, drawable) ||
-                layer.developerHUDProperties == nil;
+                ![layer.developerHUDProperties[@"mode"] isEqualToString:@"main"];
         } else {
-            if (layer.developerHUDProperties == nil)
-                layer.developerHUDProperties = @{@"mode": @"default"};
+            if (![layer.developerHUDProperties[@"mode"] isEqualToString:@"main"])
+                layer.developerHUDProperties = @{@"mode": @"main"};
             // No layout pass is guaranteed after the swapchain assigns
             // the device, so keep retrying for a few seconds.
             if (!sHUDRetryScheduled && sHUDRetryCount < 20) {
@@ -157,7 +159,11 @@ void AMUpdateVulkanSurfaceGeometry(UIView *host) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     sHUDApplyScheduled = NO;
                     if (!getPrefBool(@"video.performance_hud")) return;
-                    hudLayer.developerHUDProperties = @{@"mode": @"default"};
+                    // "main": this drawable layer is the one
+                    // MoltenVK presents on, so its present interval
+                    // must drive the HUD metrics even if another
+                    // Metal layer was created first.
+                    hudLayer.developerHUDProperties = @{@"mode": @"main"};
                     sHUDAppliedWithDevice = hudLayer.device != nil;
                     sHUDAppliedDrawableSize = hudDrawable;
                     sHUDRetryCount = 0;

@@ -134,7 +134,7 @@ static __weak SurfaceViewController *touchOwner;
     // With the menu closed the game must be unscaled, so clear any
     // leftover scale before framing; with the menu open, leave the
     // transform and center to the gesture/animation code.
-    if (self.menuView.hidden &&
+    if (self.menuView.hidden && self.settingsPanelController == nil &&
         !CGAffineTransformIsIdentity(self.rootView.transform)) {
         self.rootView.transform = CGAffineTransformIdentity;
     }
@@ -287,8 +287,21 @@ static __weak SurfaceViewController *touchOwner;
         name:UIApplicationWillResignActiveNotification object:nil];
     isControlModifiable = NO;
     self.isMacCatalystApp = NSProcessInfo.processInfo.isMacCatalystApp;
-    // Load MetalHUD library
-    dlopen("/usr/lib/libMTLHud.dylib", 0);
+    // Load MetalHUD library. developerHUDProperties only shows/hides
+    // the HUD; it does not enable it. Apple documents enabling via
+    // the MetalHudEnabled Info.plist key (added) or the
+    // MetalHUDForceEnabled user default, and on iOS the Developer
+    // settings route only covers Xcode/TestFlight installs. A
+    // sideloaded/LiveContainer install has neither, so the layer
+    // properties were set (and logged) yet nothing ever appeared on
+    // the friend's iPad mini. Set the defaults here too, before any
+    // game Metal layer exists, and load the HUD library properly.
+    [NSUserDefaults.standardUserDefaults setObject:@1 forKey:@"MetalHUDForceEnabled"];
+    [NSUserDefaults.standardUserDefaults setObject:@1 forKey:@"MetalForceHudEnabled"];
+    void *hudLib = dlopen("/usr/lib/libMTLHud.dylib", RTLD_NOW | RTLD_GLOBAL);
+    NSLog(@"[Surface] Metal HUD library %s, Info.plist MetalHudEnabled=%@",
+          hudLib ? "loaded" : dlerror(),
+          [NSBundle.mainBundle objectForInfoDictionaryKey:@"MetalHudEnabled"]);
 
     self.lightHaptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:(UIImpactFeedbackStyleLight)];
     self.mediumHaptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:(UIImpactFeedbackStyleMedium)];
@@ -414,6 +427,9 @@ static __weak SurfaceViewController *touchOwner;
     };
     self.inputTextField.sendCharMods = ^(jchar keychar, int mods){
         CallbackBridge_nativeSendCharMods(keychar, mods);
+    };
+    self.inputTextField.sendWholeText = ^(NSString *text){
+        CallbackBridge_nativeSendText(text);
     };
     self.inputTextField.sendKey = ^(int key, int scancode, int action, int mods) {
         CallbackBridge_nativeSendKey(key, scancode, action, mods);
@@ -577,6 +593,13 @@ static __weak SurfaceViewController *touchOwner;
 // appearance callbacks.
 - (void)restoreFullScreenGameSurfaceIfNeeded {
     if (!self.rootView || !self.menuView) return;
+    // Settings now opens as a panel in the side-menu area with the
+    // game intentionally shrunk beside it. Alerts/pickers presented
+    // from that panel still trigger appearance callbacks here, and
+    // they must not unshrink the game or hide the menu under the
+    // panel. Closing the panel returns to the menu; closing the
+    // menu returns to full-screen.
+    if (self.settingsPanelController != nil) return;
     BOOL scaled = fabs(self.rootView.transform.a - 1.0) > 0.01 ||
                   fabs(self.rootView.transform.d - 1.0) > 0.01;
     if (!scaled && self.menuView.hidden) return;
@@ -756,8 +779,14 @@ static __weak SurfaceViewController *touchOwner;
         }
         if ([self.surfaceView.layer isKindOfClass:CAMetalLayer.class]) {
             CAMetalLayer *layer = (CAMetalLayer *)self.surfaceView.layer;
-            NSDictionary *want = enabled ? @{@"mode": @"default"} : nil;
-            if ((layer.developerHUDProperties != nil) != enabled)
+            // With MetalHudEnabled in Info.plist the HUD is enabled
+            // app-wide, so "off" must say disabled explicitly:
+            // clearing the dictionary would let it show. "main"
+            // designates this as the presenting layer whose present
+            // interval drives the metrics when several Metal layers
+            // exist.
+            NSDictionary *want = @{@"mode": enabled ? @"main" : @"disabled"};
+            if (![layer.developerHUDProperties[@"mode"] isEqualToString:want[@"mode"]])
                 layer.developerHUDProperties = want;
             if (!self.perfHUDLogged) {
                 self.perfHUDLogged = YES;

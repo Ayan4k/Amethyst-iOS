@@ -40,6 +40,12 @@ CGPoint lastVirtualMousePoint;
 @property(nonatomic) NSArray *menuArray;
 @property(nonatomic) UITableView *menuView;
 @property(nonatomic) UIScreenEdgePanGestureRecognizer* edgeGesture;
+// In-game Settings panel embedded in the side-menu area (child VC),
+// nil while closed. Declared here so SurfaceViewController.m can
+// avoid restoring full-screen while the panel is open.
+@property(nonatomic) UIViewController *settingsPanelController;
+@property(nonatomic) UIView *settingsPanelView;
+- (void)updatePreferenceChanges;
 
 @end
 

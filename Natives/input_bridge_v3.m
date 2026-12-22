@@ -612,6 +612,29 @@ BOOL CallbackBridge_nativeSendCharMods(jchar codepoint, int mods) {
     }
     return NO;
 }
+BOOL CallbackBridge_nativeSendText(NSString *text) {
+    if (text.length == 0) return NO;
+    if (AmethystSDL3InputActive()) {
+        // One SDL_EVENT_TEXT_INPUT carrying the whole string.
+        AmethystSDL3ForwardText(text);
+        return YES;
+    }
+    // GLFW path: the event queue holds 8000 entries and drains every poll,
+    // so feed it in slices the queue can absorb between frames is not
+    // possible from here (this runs synchronously); chars past the queue
+    // are dropped by sendData as before. Normal pastes fit easily.
+    BOOL sent = NO;
+    for (NSUInteger i = 0; i < text.length; i++) {
+        unichar theChar = [text characterAtIndex:i];
+        if (isUseStackQueueCall) {
+            sent = CallbackBridge_nativeSendCharMods(theChar, 0) || sent;
+        } else {
+            sent = CallbackBridge_nativeSendChar(theChar) || sent;
+        }
+    }
+    return sent;
+}
+
 /*
 JNIEXPORT void JNICALL Java_org_lwjgl_glfw_CallbackBridge_nativeSendCursorEnter(JNIEnv* env, jclass clazz, jint entered) {
     if (GLFW_invoke_CursorEnter && isInputReady) {

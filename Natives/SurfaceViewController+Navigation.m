@@ -58,7 +58,10 @@ static CGPoint lastCenterPoint;
         self.menuView.transform = CGAffineTransformScale(CGAffineTransformIdentity, (1.1-scale)*2.5, (1.1-scale)*2.5);
         self.menuView.frame = CGRectMake(self.rootView.frame.size.width, self.rootView.frame.origin.y, self.menuView.frame.size.width, self.menuView.contentSize.height);
     } completion:^(BOOL finished) {
-        self.menuView.hidden = scale == 1.0;
+        // While the Settings panel occupies the side-menu area, the
+        // menu table itself stays hidden behind it; closing the
+        // panel brings the menu back (see actionCloseSettingsPanel).
+        self.menuView.hidden = scale == 1.0 || self.settingsPanelController != nil;
         [self setNeedsUpdateOfHomeIndicatorAutoHidden];
         [self setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
         [self setNeedsStatusBarAppearanceUpdate];
@@ -66,6 +69,12 @@ static CGPoint lastCenterPoint;
 }
 
 - (void)handleRightEdge:(UIPanGestureRecognizer *)sender {
+    // The Settings panel owns the side area while it is open; the
+    // edge swipe must not rescale the game or close the menu under
+    // it. The panel's Back button returns to the menu first.
+    if (self.settingsPanelController != nil) {
+        return;
+    }
     if (lastCenterPoint.y == 0) {
         lastCenterPoint.x = self.rootView.center.x;
         lastCenterPoint.y = 1;
@@ -156,29 +165,123 @@ static CGPoint lastCenterPoint;
     [self presentViewController:vc animated:NO completion:nil];
 }
 
+// In-game Settings lives in the side-menu area instead of a centred
+// sheet: the game stays shrunk beside it and the menu stays where it
+// was, so Back returns to the menu and only closing the menu itself
+// returns the game to full-screen. The preferences controller is
+// embedded as a child without a navigation controller, exactly as
+// the old modal presentation had it, so its in-game behaviour
+// (disabled not-in-game rows, inline details, search header) is
+// unchanged.
+- (CGFloat)settingsPanelWidthForSize:(CGSize)size {
+    // The menu column alone (30% of the width) is too narrow for
+    // Settings rows on iPhone, so widen the panel a little; the
+    // game shrinks by the same amount instead of being covered.
+    // On iPad this is only slightly wider than the menu column.
+    if (size.width < size.height) {
+        // Portrait (rare in game): a readable panel matters more
+        // than keeping the whole shrunk game visible beside it.
+        return MIN(340.0, size.width - 50.0);
+    }
+    CGFloat width = MIN(360.0, size.width * 0.42);
+    return MAX(width, size.width * 0.3);
+}
+
+- (CGRect)settingsPanelFrameForSize:(CGSize)size {
+    CGFloat width = [self settingsPanelWidthForSize:size];
+    return CGRectMake(size.width - width, 0, width, size.height);
+}
+
+- (void)layoutSettingsPanel {
+    if (self.settingsPanelView == nil) return;
+    self.settingsPanelView.frame = [self settingsPanelFrameForSize:self.view.bounds.size];
+}
+
 - (void)actionOpenPreferences {
-    // The swipe menu shrinks the game (rootView scaled to 0.7) to make
-    // room for itself. Test build 104 animated the scale back to 1
-    // before presenting Settings, and the friend's iPad mini still
-    // returned to the shrunk game: an in-flight UIView animation racing
-    // the modal presentation (and any layout pass that rewrites
-    // rootView.frame while a transform is active) is not a guarantee.
-    // Restore synchronously, with no animation to interrupt, and let
-    // SurfaceViewController re-check on viewWillAppear/viewDidAppear
-    // when Settings is dismissed, however it is dismissed.
-    [self.rootView.layer removeAllAnimations];
-    [self.menuView.layer removeAllAnimations];
-    self.rootView.transform = CGAffineTransformIdentity;
-    self.rootView.center = CGPointMake(self.rootView.bounds.size.width / 2,
-                                       self.rootView.bounds.size.height / 2);
-    lastCenterPoint = self.rootView.center;
-    self.menuView.hidden = YES;
-    [self setNeedsUpdateOfHomeIndicatorAutoHidden];
-    [self setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
-    [self setNeedsStatusBarAppearanceUpdate];
-    NSLog(@"[Surface] restored full-screen game before Settings");
+    if (self.settingsPanelController != nil) return;
+
     LauncherPreferencesViewController *vc = [[LauncherPreferencesViewController alloc] init];
-    [self presentViewController:vc animated:YES completion:nil];
+    self.settingsPanelController = vc;
+
+    UIView *panel = [[UIView alloc] initWithFrame:[self settingsPanelFrameForSize:self.view.bounds.size]];
+    panel.backgroundColor = UIColor.systemBackgroundColor;
+    panel.layer.cornerRadius = 12;
+    panel.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMinXMaxYCorner;
+    panel.clipsToBounds = YES;
+    panel.autoresizingMask = UIViewAutoresizingFlexibleHeight | UIViewAutoresizingFlexibleLeftMargin;
+    self.settingsPanelView = panel;
+
+    // Header with a clear way back to the side menu.
+    CGFloat headerHeight = 52 + self.view.safeAreaInsets.top;
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, panel.bounds.size.width, headerHeight)];
+    header.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    header.backgroundColor = UIColor.systemBackgroundColor;
+    UIButton *backButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [backButton setImage:[UIImage systemImageNamed:@"chevron.left"] forState:UIControlStateNormal];
+    [backButton setTitle:@" Back" forState:UIControlStateNormal];
+    backButton.titleLabel.font = [UIFont systemFontOfSize:17];
+    backButton.frame = CGRectMake(8, headerHeight - 46, 90, 40);
+    backButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    [backButton addTarget:self action:@selector(actionCloseSettingsPanel) forControlEvents:UIControlEventTouchUpInside];
+    [header addSubview:backButton];
+    UILabel *titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(100, headerHeight - 46, panel.bounds.size.width - 108, 40)];
+    titleLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    titleLabel.text = localize(@"Settings", nil);
+    titleLabel.font = [UIFont boldSystemFontOfSize:17];
+    titleLabel.textAlignment = NSTextAlignmentCenter;
+    [header addSubview:titleLabel];
+    [panel addSubview:header];
+
+    [self addChildViewController:vc];
+    vc.view.frame = CGRectMake(0, headerHeight, panel.bounds.size.width, panel.bounds.size.height - headerHeight);
+    vc.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [panel addSubview:vc.view];
+    [self.view addSubview:panel];
+    [vc didMoveToParentViewController:self];
+
+    // Slide the panel in over the menu column and shrink the game
+    // just enough to make room for the wider panel. The menu table
+    // hides behind the panel; it comes back on Back.
+    self.menuView.hidden = YES;
+    CGFloat panelWidth = panel.bounds.size.width;
+    CGFloat scale = 1.0 - panelWidth / self.view.bounds.size.width;
+    scale = MAX(0.55, MIN(0.7, scale));
+    panel.transform = CGAffineTransformMakeTranslation(panelWidth, 0);
+    [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        panel.transform = CGAffineTransformIdentity;
+    } completion:nil];
+    if (fabs(self.rootView.transform.a - scale) > 0.01) {
+        [self animateMenuScale:scale duration:0.3];
+    }
+    NSLog(@"[Surface] opened Settings panel in side menu (width=%.0f scale=%.2f)", panelWidth, scale);
+}
+
+- (void)actionCloseSettingsPanel {
+    UIViewController *vc = self.settingsPanelController;
+    if (vc == nil) return;
+    self.settingsPanelController = nil;
+    UIView *panel = self.settingsPanelView;
+    self.settingsPanelView = nil;
+
+    [vc willMoveToParentViewController:nil];
+    [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
+        panel.transform = CGAffineTransformMakeTranslation(panel.bounds.size.width, 0);
+    } completion:^(BOOL finished) {
+        [vc.view removeFromSuperview];
+        [vc removeFromParentViewController];
+        [panel removeFromSuperview];
+    }];
+
+    // Back to the side menu exactly as it was: game shrunk to the
+    // menu scale, menu visible. Closing the menu (edge swipe) is
+    // what returns the game to full-screen.
+    self.menuView.hidden = NO;
+    [self animateMenuScale:0.7 duration:0.3];
+    // The old modal path applied preference changes from
+    // viewWillDisappear via the presenting controller; the panel is
+    // a child, so apply them explicitly here.
+    [self updatePreferenceChanges];
+    NSLog(@"[Surface] closed Settings panel, back to side menu");
 }
 
 - (void)actionOpenNavigationMenu {
@@ -251,6 +354,10 @@ static CGPoint lastCenterPoint;
 
     self.menuView.frame = CGRectMake(self.rootView.frame.size.width, self.rootView.frame.origin.y,
         frame.size.width*0.3 - 30.0*0.7, self.menuView.contentSize.height);
+
+    if (self.settingsPanelView != nil) {
+        self.settingsPanelView.frame = [self settingsPanelFrameForSize:frame.size];
+    }
 }
 
 @end

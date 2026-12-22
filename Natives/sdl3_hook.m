@@ -1019,6 +1019,7 @@ Java_org_lwjgl_sdl_SDL3Bridge_nativeCreateWindowWithProperties(
 static JavaVM *sSDLInputVM = NULL;
 static jclass sSDLInputClass = NULL;
 static jmethodID sSDLInputMethod = NULL;
+static jmethodID sSDLTextMethod = NULL;
 static volatile bool sSDLInputActive = false;
 
 static void AMDisableSDLNativeKeyboard(void) {
@@ -1069,6 +1070,35 @@ void AmethystSDL3ForwardInput(int kind, int a, int b, int c, int d, float f1, fl
     }
 }
 
+void AmethystSDL3ForwardText(NSString *text) {
+    if (!sSDLInputActive || sSDLInputVM == NULL || sSDLTextMethod == NULL || text.length == 0) return;
+
+    JNIEnv *env = NULL;
+    jint status = (*sSDLInputVM)->GetEnv(sSDLInputVM, (void **)&env, JNI_VERSION_1_6);
+    if (status == JNI_EDETACHED) {
+        if ((*sSDLInputVM)->AttachCurrentThreadAsDaemon(sSDLInputVM, (JNIEnv **)&env, NULL) != JNI_OK) return;
+    } else if (status != JNI_OK || env == NULL) {
+        return;
+    }
+
+    NSUInteger length = text.length;
+    jchar *chars = malloc(length * sizeof(jchar));
+    if (chars == NULL) return;
+    [text getCharacters:chars range:NSMakeRange(0, length)];
+    jstring jtext = (*env)->NewString(env, chars, (jsize)length);
+    free(chars);
+    if (jtext == NULL) {
+        if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+        return;
+    }
+    (*env)->CallStaticVoidMethod(env, sSDLInputClass, sSDLTextMethod, jtext);
+    (*env)->DeleteLocalRef(env, jtext);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionDescribe(env);
+        (*env)->ExceptionClear(env);
+    }
+}
+
 // Use a static callback on iOS so registering a hint needs no executable Java trampoline.
 static void AMMouseTouchHint(void *context, const char *name, const char *oldValue, const char *value) {
     AmethystSDL3ForwardInput(AM_SDL_INPUT_TOUCH_HINT, !oldValue && value && strcmp(value, "0") == 0, 0, 0, 0, 0, 0);
@@ -1086,6 +1116,12 @@ Java_org_lwjgl_sdl_SDL3Bridge_nativeRegisterInput(JNIEnv *env, jclass clazz) {
         sSDLInputClass = (*env)->NewGlobalRef(env, clazz);
     }
     sSDLInputMethod = (*env)->GetStaticMethodID(env, clazz, "onInput", "(IIIIIFF)V");
+    sSDLTextMethod = (*env)->GetStaticMethodID(env, clazz, "onText", "(Ljava/lang/String;)V");
+    if (sSDLTextMethod == NULL) {
+        // Older SDL3Bridge without onText: paste falls back to per-char.
+        (*env)->ExceptionClear(env);
+        NSLog(@"[SDL3] SDL3Bridge.onText not found, whole-text paste disabled");
+    }
     if (sSDLInputMethod == NULL) {
         (*env)->ExceptionDescribe(env);
         (*env)->ExceptionClear(env);

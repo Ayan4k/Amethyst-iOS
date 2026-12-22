@@ -6,6 +6,8 @@
 	<string></string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<key>MetalHudEnabled</key>
+	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>

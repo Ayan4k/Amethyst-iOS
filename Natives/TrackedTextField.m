@@ -140,7 +140,15 @@ extern bool isUseStackQueueCall;
     if (raw.length == 0) return;
     NSString *text = [[raw componentsSeparatedByCharactersInSet:
         NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "];
-    if (text.length > 512) text = [text substringToIndex:512];
+    // Command blocks accept 32500 chars; the paste now travels as one text
+    // event, so a long command no longer needs the old 512 cap. Keep a sane
+    // ceiling so a runaway clipboard cannot wedge the field, and never split
+    // a surrogate pair at the cut.
+    if (text.length > 32768) {
+        text = [text substringToIndex:32768];
+        unichar last = [text characterAtIndex:text.length - 1];
+        if (last >= 0xD800 && last <= 0xDBFF) text = [text substringToIndex:text.length - 1];
+    }
     NSRange range = [self gameSelectionRange];
     if (range.length > 0) [self sendMultiBackspaces:(int)range.length];
     // Insert through the field so what the player sees matches the game,
@@ -154,6 +162,16 @@ extern bool isUseStackQueueCall;
 }
 
 - (void)sendText:(NSString *)text {
+    // Multi-char inserts (paste, autocomplete, marked text) go as ONE text
+    // event. Sending them char by char queued hundreds of SDL text events
+    // whose UTF-8 buffers live in a small ring in SDL3Bridge; the ring
+    // wrapped and freed buffers the game had not read yet, so a long paste
+    // arrived as its tail repeated and garbled. Single chars keep the old
+    // per-char path so normal typing is unchanged.
+    if (text.length > 1 && self.sendWholeText != nil) {
+        self.sendWholeText(text);
+        return;
+    }
     for (int i = 0; i < text.length; i++) {
         // Directly convert unichar to jchar since both are in UTF-16 encoding.
         unichar theChar = [text characterAtIndex:i];
