@@ -215,7 +215,11 @@ final class SDL3Bridge {
     private static final int[] polled = new int[0x1400];
     private static long lastSummary = System.nanoTime();
     private static int lastPolledTotal;
-    private static final ByteBuffer[] textRing = new ByteBuffer[64];
+    // Buffers stay alive until the ring wraps. 64 was far too small: a paste
+    // sent char by char freed buffers whose SDL events were still queued,
+    // so the game read recycled memory (tail repeated, garbled). Pastes now
+    // arrive as one onText event; the larger ring covers fast typing bursts.
+    private static final ByteBuffer[] textRing = new ByteBuffer[512];
     private static int textRingPos;
 
     static {
@@ -704,6 +708,28 @@ final class SDL3Bridge {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             SDL_Event ev = SDL_Event.calloc(stack);
             ev.text().type(SDLEvents.SDL_EVENT_TEXT_INPUT).windowID(inputWindowId).text(text);
+            push(ev);
+        }
+    }
+
+    // Whole-string insert from the iOS textbox (paste / autocomplete).
+    // One SDL_EVENT_TEXT_INPUT for the entire string: the game inserts it
+    // atomically, exactly like a desktop paste, and the single UTF-8 buffer
+    // cannot be recycled out from under a queued event.
+    public static void onText(String text) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        ByteBuffer buffer = MemoryUtil.memUTF8(text);
+        ByteBuffer old = textRing[textRingPos];
+        textRing[textRingPos] = buffer;
+        textRingPos = (textRingPos + 1) % textRing.length;
+        if (old != null) {
+            MemoryUtil.memFree(old);
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            SDL_Event ev = SDL_Event.calloc(stack);
+            ev.text().type(SDLEvents.SDL_EVENT_TEXT_INPUT).windowID(inputWindowId).text(buffer);
             push(ev);
         }
     }
