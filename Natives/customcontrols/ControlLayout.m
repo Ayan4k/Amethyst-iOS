@@ -48,7 +48,7 @@
         action == @selector(actionMenuAddButton:) ||
         action == @selector(actionMenuAddDrawer:) ||
         action == @selector(actionMenuAddSubButton:) ||
-        action == @selector(actionMenuBtnCopy:) ||
+        action == @selector(actionMenuBtnDuplicate) ||
         action == @selector(actionMenuBtnDelete:) ||
         action == @selector(actionMenuBtnEdit:) ||
         action == @selector(actionMenuBtnSafeArea:);
