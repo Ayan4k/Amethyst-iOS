@@ -2,6 +2,7 @@
 
 #import "authenticator/BaseAuthenticator.h"
 #import "installer/modpack/ModpackAPI.h"
+#import "installer/modpack/ModrinthAPI.h"
 #import "AFNetworking.h"
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
@@ -318,6 +319,36 @@
         [api downloader:self submitDownloadTasksFromPackage:packagePath toPath:path];
     }];
     [task resume];
+}
+
+- (void)installLocalModpackAtPath:(NSString *)packagePath {
+    if (self.cancelled) return;
+    [self prepareForDownload];
+
+    // Folder name from the file name, numbered when it is taken so an
+    // import never merges into another pack's game directory.
+    NSString *base = packagePath.lastPathComponent.stringByDeletingPathExtension.lowercaseString;
+    base = [base stringByReplacingOccurrencesOfString:@" " withString:@"_"];
+    if (!base.length) base = @"modpack";
+    NSString *customDir = [NSString stringWithFormat:@"%s/custom_gamedir", getenv("GAME_DIR")];
+    NSString *name = base;
+    for (NSUInteger suffix = 2;
+         [NSFileManager.defaultManager fileExistsAtPath:[customDir stringByAppendingPathComponent:name]];
+         suffix++) {
+        name = [NSString stringWithFormat:@"%@-%lu", base, (unsigned long)suffix];
+    }
+    NSString *path = [customDir stringByAppendingPathComponent:name];
+    // The installer deletes the package it was given; hand it a copy so
+    // the picked file survives for a retry from the Downloads list.
+    NSString *copyPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"%@-%@.mrpack", name, NSUUID.UUID.UUIDString]];
+    NSError *copyError;
+    if (![NSFileManager.defaultManager copyItemAtPath:packagePath toPath:copyPath error:&copyError]) {
+        [self finishDownloadWithErrorString:[NSString stringWithFormat:
+            @"Could not read the modpack file: %@", copyError.localizedDescription]];
+        return;
+    }
+    [[ModrinthAPI new] downloader:self submitDownloadTasksFromPackage:copyPath toPath:path];
 }
 
 #pragma mark - Utilities

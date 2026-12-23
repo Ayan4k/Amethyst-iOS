@@ -1,3 +1,4 @@
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "LauncherMenuViewController.h"
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
@@ -25,7 +26,7 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
     kProfiles
 };
 
-@interface LauncherProfilesViewController () <UITableViewDragDelegate, UITableViewDropDelegate, UISearchBarDelegate>
+@interface LauncherProfilesViewController () <UITableViewDragDelegate, UITableViewDropDelegate, UISearchBarDelegate, UIDocumentPickerDelegate>
 
 @property(nonatomic) UIBarButtonItem *createButtonItem;
 @property(nonatomic) UISearchBar *searchBar;
@@ -81,6 +82,11 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
             actionWithTitle:@"Modpack" image:nil
             identifier:@"modpack" handler:^(UIAction *action) {
                 [self actionCreateModpackProfile];
+            }],
+        [UIAction
+            actionWithTitle:@"Import .mrpack" image:[UIImage systemImageNamed:@"square.and.arrow.down.on.square"]
+            identifier:@"import_mrpack" handler:^(UIAction *action) {
+                [self actionImportMrpack];
             }],
         [UIAction
             actionWithTitle:localize(@"backup.profile.import_action", nil)
@@ -218,6 +224,30 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
 - (void)actionCreateModpackProfile {
     ModpackInstallViewController *vc = [ModpackInstallViewController new];
     [self presentNavigatedViewController:vc];
+}
+
+- (void)actionImportMrpack {
+    // .mrpack has no registered UTI, so accept data and let the
+    // installer validate modrinth.index.json inside the zip.
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+        initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = NO;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller
+    didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *url = urls.firstObject;
+    if (!url) return;
+    // Same entry point as an online modpack install: the navigation
+    // controller queues it as a modpack download job with progress,
+    // cancel and retry, and creates the profile from the pack index.
+    [NSNotificationCenter.defaultCenter postNotificationName:@"InstallLocalModpack"
+        object:nil userInfo:@{
+            @"path": url.path,
+            @"title": url.lastPathComponent.stringByDeletingPathExtension
+        }];
 }
 
 - (void)actionEditProfile:(NSDictionary *)profile {

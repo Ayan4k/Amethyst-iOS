@@ -282,6 +282,10 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         selector:@selector(receiveNotification:) 
         name:@"InstallModpack"
         object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self
+        selector:@selector(receiveNotification:)
+        name:@"InstallLocalModpack"
+        object:nil];
 
     if ([BaseAuthenticator.current isKindOfClass:MicrosoftAuthenticator.class]) {
         // Perform token refreshment on startup
@@ -1390,6 +1394,18 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 }
 
 - (void)receiveNotification:(NSNotification *)notification {
+    if ([notification.name isEqualToString:@"InstallLocalModpack"]) {
+        NSString *packagePath = notification.userInfo[@"path"];
+        NSString *title = notification.userInfo[@"title"];
+        __weak LauncherNavigationController *weakSelf = self;
+        [self enqueueResourceDownloadWithTitle:title.length ? title : localize(@"downloads.kind.modpack", nil)
+            subtitle:localize(@"downloads.kind.modpack", nil) kind:@"modpack"
+            retry:^{ [weakSelf receiveNotification:notification]; }
+            begin:^(MinecraftResourceDownloadTask *task) {
+                [task installLocalModpackAtPath:packagePath];
+            }];
+        return;
+    }
     if (![notification.name isEqualToString:@"InstallModpack"]) {
         return;
     }

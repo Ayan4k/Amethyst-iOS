@@ -22,5 +22,9 @@
 
 - (void)downloadVersion:(NSDictionary *)version;
 - (void)downloadModpackFromAPI:(ModpackAPI *)api detail:(NSDictionary *)modDetail atIndex:(NSUInteger)selectedVersion;
+// Install a local .mrpack file the user picked. The package itself is
+// already on device; its files[] entries still download through this
+// task, so progress, SHA checks and cancel behave like the online flow.
+- (void)installLocalModpackAtPath:(NSString *)packagePath;
 
 @end
