@@ -141,32 +141,20 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
             } else {
                 note("app reported no reachable direct candidate")
             }
-            // A plain socket to the Wi-Fi address reaches the RSD
-            // service but its peer check resets tunnel creation
-            // (Test build 114, code 54). StikJIT's Configuration only
-            // takes deviceAddress, so route it through the mapped
-            // loopback proxy: StikJIT connects to 127.0.0.1:49152 and
-            // the proxy forwards through the ldprobe socket shape.
-            // The proxy stays up for the whole operation (prepare and
-            // enable share it) and stops on every return path.
-            var proxy: MappedLoopbackProxy?
-            var directEndpoint: String?
-            if let direct {
-                let candidate = MappedLoopbackProxy(
-                    targetAddress: direct.address,
-                    targetInterface: direct.interface, log: note)
-                if let startError = candidate.start() {
-                    note("proxy could not start: \(startError); trying direct without it")
-                    directEndpoint = direct.address
-                } else {
-                    proxy = candidate
-                    directEndpoint = "127.0.0.1"
-                }
-                note("trying direct via \(direct.interface) (\(direct.address):49152 through mapped proxy, RSD auto-discovery on), no VPN")
-            } else {
-                note("no Wi-Fi/hotspot interface, using loopback VPN")
-            }
-            defer { proxy?.stop() }
+            // Test build 115 proved the RSD service itself listens on
+            // 127.0.0.1:49152: the mapped proxy could not bind that
+            // port (errno 48, address in use), and LDProbe connected
+            // to it with a plain socket. So try StikJIT straight at
+            // deviceAddress 127.0.0.1 with no proxy and no VPN, and
+            // see whether the service accepts tunnel creation from a
+            // plain loopback peer or resets it like the Wi-Fi address
+            // (Test build 114, code 54). The proxy class stays below,
+            // unused, in case a proxy on another port is needed once
+            // StikJIT's port can be configured.
+            let directEndpoint = "127.0.0.1"
+            note("trying direct loopback 127.0.0.1:49152 plain, no proxy, no VPN" +
+                 (direct.map { " (Wi-Fi/hotspot candidate \($0.interface)=\($0.address) not used)" }
+                  ?? " (no Wi-Fi/hotspot candidate)"))
             // Bind the loopback responder synchronously before touching
             // 10.7.0.1.  The host stopped its own responder to free the
             // port; if another app still holds it, fail clearly instead
@@ -175,26 +163,22 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
             // VPN fallback.
             let bindError = AmethystStartHelperLoopbackResponder()
             if bindError != 0 {
-                note("loopback responder bind failed (\(bindError))" +
-                     (direct == nil ? "" : "; direct attempt continues, VPN fallback unavailable"))
-            }
-            if bindError != 0 && direct == nil {
-                throw failure("Another loopback app is using port 51820. Close SideStore, SideInstaller, or any other loopback app, then try again.")
+                note("loopback responder bind failed (\(bindError)); direct loopback attempt continues, VPN fallback unavailable")
             }
             if operation == "prepare" {
-                if let direct {
-                    currentTransport = "direct"
+                do {
+                    currentTransport = "direct loopback"
                     lastStageName = nil
                     let attemptStart = Date()
                     switch StikJIT.prepareDevice(pairingFile: pairingURL, paths: paths,
-                        configuration: .init(deviceAddress: directEndpoint ?? direct.address), progress: report) {
+                        configuration: .init(deviceAddress: directEndpoint), progress: report) {
                     case .ready:
-                        note("direct prepare succeeded via \(direct.interface) in \(elapsed(since: attemptStart))")
+                        note("direct loopback prepare succeeded in \(elapsed(since: attemptStart))")
                         return response(true, "The device is ready.")
                     case .unreachable(let reason), .preparationFailed(let reason):
                         directFailure = failureDetail(
-                            transport: "Direct via \(direct.interface)",
-                            endpoint: "\(direct.address):49152 through mapped proxy, RSD auto-discovery on",
+                            transport: "Direct loopback",
+                            endpoint: "127.0.0.1:49152 plain, no proxy, RSD auto-discovery on",
                             attemptStart: attemptStart, reason: reason)
                         note("\(directFailure!), falling back to loopback VPN")
                     }
@@ -234,20 +218,20 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
             // already be attached.
             var configuration = StikJIT.Configuration.default
             var directReady = false
-            if let direct {
-                currentTransport = "direct"
+            do {
+                currentTransport = "direct loopback"
                 lastStageName = nil
                 let attemptStart = Date()
                 switch StikJIT.prepareDevice(pairingFile: pairingURL, paths: paths,
-                    configuration: .init(deviceAddress: directEndpoint ?? direct.address), progress: report) {
+                    configuration: .init(deviceAddress: directEndpoint), progress: report) {
                 case .ready:
                     directReady = true
-                    configuration = .init(deviceAddress: directEndpoint ?? direct.address)
-                    note("direct ready via \(direct.interface) in \(elapsed(since: attemptStart)), enabling JIT directly")
+                    configuration = .init(deviceAddress: directEndpoint)
+                    note("direct loopback ready in \(elapsed(since: attemptStart)), enabling JIT over loopback")
                 case .unreachable(let reason), .preparationFailed(let reason):
                     directFailure = failureDetail(
-                        transport: "Direct via \(direct.interface)",
-                        endpoint: "\(direct.address):49152 through mapped proxy, RSD auto-discovery on",
+                        transport: "Direct loopback",
+                        endpoint: "127.0.0.1:49152 plain, no proxy, RSD auto-discovery on",
                         attemptStart: attemptStart, reason: reason)
                     note("\(directFailure!), falling back to loopback VPN")
                 }
@@ -257,7 +241,7 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
                     "Another loopback app is using port 51820. Close SideStore, SideInstaller, or any other loopback app, then try again."]
                     .compactMap { $0 }.joined(separator: "\n"))
             }
-            currentTransport = directReady ? "direct" : "loopback VPN"
+            currentTransport = directReady ? "direct loopback" : "loopback VPN"
             lastStageName = nil
             let enableStart = Date()
             note("enabling JIT over \(currentTransport)")
