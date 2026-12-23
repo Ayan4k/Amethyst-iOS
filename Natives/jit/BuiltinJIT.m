@@ -1,4 +1,5 @@
 #import "BuiltinJIT.h"
+#import "DirectConnection.h"
 #import "LoopbackVPN.h"
 #import "LauncherPreferences.h"
 #import "utils.h"
@@ -117,8 +118,11 @@ static NSError *JITNotReadyError(void) {
 
 // The helper/framework reports loopback failures in protocol terms, e.g.
 // "The device is not ready for JIT: Timed out connecting to 10.7.0.1:49152".
-// The fix the user can act on is simply turning the VPN on, so say that and
-// keep the technical detail in the log only.
+// The fix the user can act on is simply turning the VPN on, so say that
+// first — but keep the technical detail in the message too. The helper
+// now reports the direct attempt's failure ahead of the VPN fallback's,
+// and replacing the whole message with the generic line is exactly how
+// the direct reason used to disappear.
 static NSError *JITUserFacingError(NSString *message) {
     NSString *lower = message.lowercaseString ?: @"";
     BOOL loopbackFailure = [lower containsString:@"10.7.0.1"] ||
@@ -130,7 +134,8 @@ static NSError *JITUserFacingError(NSString *message) {
         [lower containsString:@"failed to connect"];
     if (loopbackFailure) {
         NSLog(@"[Connection] device connection failed: %@", message);
-        return JITError(localize(@"Could not connect to this device. Join Wi-Fi or open Personal Hotspot, or turn on LocalDevVPN / WireGuard Loopback, then try again.", nil));
+        NSString *advice = localize(@"Could not connect to this device. Join Wi-Fi or open Personal Hotspot, or turn on LocalDevVPN / WireGuard Loopback, then try again.", nil);
+        return JITError([NSString stringWithFormat:@"%@\n\n%@", advice, message ?: @""]);
     }
     return JITError(message);
 }
@@ -267,6 +272,22 @@ static NSError *JITUserFacingError(NSString *message) {
     NSMutableDictionary *request = [@{@"operation": operation, @"targetPID": @(getpid()),
         @"forceScript": @(getPrefBool(@"jit.force_script"))} mutableCopy];
     if (pairing) request[@"pairingData"] = pairing;
+    // Tell the helper what the app's own lockdownd probe found. The
+    // helper still discovers and targets its own candidate; this is
+    // only so a helper that sees a different address (or none) than
+    // the app shows up in the log instead of failing silently.
+    DirectConnection *direct = DirectConnection.shared;
+    if (direct.status == DirectConnectionStatusReachable && direct.interfaceName && direct.address) {
+        request[@"directInterface"] = direct.interfaceName;
+        request[@"directAddress"] = direct.address;
+        NSLog(@"[Connection] app direct candidate %@ (%@), asking helper to try direct first",
+              direct.interfaceName, direct.address);
+    } else {
+        NSLog(@"[Connection] app direct status %ld%@",
+              (long)direct.status,
+              direct.lastErrorDescription ?
+                  [NSString stringWithFormat:@": %@", direct.lastErrorDescription] : @"");
+    }
     BOOL enabling = [operation isEqualToString:@"enable"];
     if (enabling) {
         NSData *script = [NSData dataWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"UniversalJIT26" withExtension:@"js"]];
@@ -314,6 +335,19 @@ static NSError *JITUserFacingError(NSString *message) {
                 return;
             }
             weakSelf.txmPresent = [response[@"txmPresent"] isKindOfClass:NSNumber.class] ? response[@"txmPresent"] : nil;
+            // The helper's NSLog lives in its own process and never
+            // reaches this log; it returns its connection steps in
+            // the response so the direct attempt is visible here.
+            if ([response[@"connectionLog"] isKindOfClass:NSArray.class]) {
+                for (id line in response[@"connectionLog"]) {
+                    if ([line isKindOfClass:NSString.class]) {
+                        NSLog(@"[Connection] helper %@", line);
+                    }
+                }
+            }
+            if ([response[@"directFailure"] isKindOfClass:NSString.class]) {
+                NSLog(@"[Connection] direct attempt failed: %@", response[@"directFailure"]);
+            }
             NSError *result = [response[@"success"] boolValue] ? nil : JITUserFacingError(response[@"message"] ?: localize(@"jit.error.response", nil));
             if (!result && weakSelf.enabling && !weakSelf.deliveredReady && !isJITEnabled(NO)) {
                 result = JITNotReadyError();
