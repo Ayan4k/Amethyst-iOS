@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Network
 import StikJIT
 
 // The WireGuard loopback responder runs in this helper process, not in
@@ -159,25 +160,75 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
             let proxyPort: UInt16 = 49153
             var proxy: MappedLoopbackProxy?
             var directConfiguration: StikJIT.Configuration?
-            if let direct {
-                let candidate = MappedLoopbackProxy(
-                    targetAddress: direct.address, targetInterface: direct.interface,
-                    listenPort: proxyPort, targetPort: 49152, log: note)
-                if let reason = candidate.start() {
-                    directFailure = "Direct via mapped proxy unavailable: \(reason)"
-                    note("\(directFailure!), falling back to loopback VPN")
-                } else {
-                    proxy = candidate
-                    directConfiguration = .init(deviceAddress: "127.0.0.1",
-                        rsdPort: proxyPort, automaticallyDiscoverRSDPort: false)
-                    note("trying direct via mapped proxy 127.0.0.1:\(proxyPort) -> " +
-                         "\(direct.interface)=\(direct.address):49152, no VPN")
-                }
-            } else {
-                directFailure = "Direct via mapped proxy unavailable: no Wi-Fi or Personal Hotspot interface"
-                note("\(directFailure!), falling back to loopback VPN")
-            }
             defer { proxy?.stop() }
+            // Test build 117: proxy on 49153 forwarding mapped to
+            // en0:49152, discovery off. The service accepted the
+            // connection, took the 188-byte RPPairing hello, and
+            // closed without a reply (early eof at checkingDDI).
+            // Two suspects, both settled by logging here:
+            // 1. Port: 49152 is only the fallback. The VPN path runs
+            //    Bonjour discovery (_remotepairing._tcp) and connects
+            //    to the advertised port, which may not be 49152.
+            //    Resolve it the same way and log it; the proxy then
+            //    targets the real port.
+            // 2. Destination shape: ::ffff:<en0 IP> with no source
+            //    bind is a connection from the device's own address
+            //    to itself. LDProbe's other verified lockdownd shape
+            //    is ::ffff:0.0.0.0 with the source bound to
+            //    ::ffff:<en0 IP>. Try that first, then the 117 shape
+            //    on the discovered port.
+            func attemptDirect() -> Bool {
+                guard let direct else {
+                    directFailure = "Direct via mapped proxy unavailable: no Wi-Fi or Personal Hotspot interface"
+                    note("\(directFailure!), falling back to loopback VPN")
+                    return false
+                }
+                let discovered = RemotePairingPortDiscovery.resolve(
+                    timeout: 3, log: note)
+                let targetPort = discovered ?? 49152
+                note("remote pairing port discovery: " +
+                     (discovered.map { "advertised \($0)" } ?? "nothing advertised, using fallback 49152"))
+                var failures: [String] = []
+                for mode in [MappedLoopbackProxy.DestinationMode.zeroAddressWithSourceBind,
+                             .interfaceAddress] {
+                    let candidate = MappedLoopbackProxy(
+                        targetAddress: direct.address, targetInterface: direct.interface,
+                        listenPort: proxyPort, targetPort: targetPort,
+                        mode: mode, log: note)
+                    if let reason = candidate.start() {
+                        failures.append("Direct via mapped proxy [\(mode.label)] unavailable: \(reason)")
+                        note("\(failures.last!), falling back to loopback VPN")
+                        continue
+                    }
+                    let configuration = StikJIT.Configuration(
+                        deviceAddress: "127.0.0.1", rsdPort: proxyPort,
+                        automaticallyDiscoverRSDPort: false)
+                    note("trying direct via mapped proxy 127.0.0.1:\(proxyPort) -> " +
+                         "\(direct.interface)=\(direct.address):\(targetPort) [\(mode.label)], no VPN")
+                    currentTransport = "direct mapped proxy"
+                    lastStageName = nil
+                    let attemptStart = Date()
+                    switch StikJIT.prepareDevice(pairingFile: pairingURL, paths: paths,
+                        configuration: configuration, progress: report) {
+                    case .ready:
+                        proxy = candidate
+                        directConfiguration = configuration
+                        note("direct mapped proxy prepare succeeded in \(elapsed(since: attemptStart)) [\(mode.label)]")
+                        return true
+                    case .unreachable(let reason), .preparationFailed(let reason):
+                        let detail = failureDetail(
+                            transport: "Direct mapped proxy",
+                            endpoint: "127.0.0.1:\(proxyPort) -> \(direct.interface)=\(direct.address):\(targetPort) via mapped lo0 [\(mode.label)]",
+                            attemptStart: attemptStart, reason: reason)
+                        failures.append(detail)
+                        note("\(detail), trying next direct shape")
+                        candidate.stop()
+                    }
+                }
+                directFailure = failures.joined(separator: "\n")
+                note("all direct shapes failed, falling back to loopback VPN")
+                return false
+            }
             // Bind the loopback responder synchronously before touching
             // 10.7.0.1.  The host stopped its own responder to free the
             // port; if another app still holds it, fail clearly instead
@@ -189,22 +240,8 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
                 note("loopback responder bind failed (\(bindError)); direct attempt continues, VPN fallback unavailable")
             }
             if operation == "prepare" {
-                if let directConfiguration {
-                    currentTransport = "direct mapped proxy"
-                    lastStageName = nil
-                    let attemptStart = Date()
-                    switch StikJIT.prepareDevice(pairingFile: pairingURL, paths: paths,
-                        configuration: directConfiguration, progress: report) {
-                    case .ready:
-                        note("direct mapped proxy prepare succeeded in \(elapsed(since: attemptStart))")
-                        return response(true, "The device is ready.")
-                    case .unreachable(let reason), .preparationFailed(let reason):
-                        directFailure = failureDetail(
-                            transport: "Direct mapped proxy",
-                            endpoint: "127.0.0.1:\(proxyPort) -> \(direct?.interface ?? "?")=\(direct?.address ?? "?"):49152 via mapped lo0, RSD discovery off",
-                            attemptStart: attemptStart, reason: reason)
-                        note("\(directFailure!), falling back to loopback VPN")
-                    }
+                if attemptDirect() {
+                    return response(true, "The device is ready.")
                 }
                 if bindError != 0 {
                     throw failure([directFailure,
@@ -240,24 +277,10 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
             // there is no retry on the other — the debugger may
             // already be attached.
             var configuration = StikJIT.Configuration.default
-            var directReady = false
-            if let directConfiguration {
-                currentTransport = "direct mapped proxy"
-                lastStageName = nil
-                let attemptStart = Date()
-                switch StikJIT.prepareDevice(pairingFile: pairingURL, paths: paths,
-                    configuration: directConfiguration, progress: report) {
-                case .ready:
-                    directReady = true
-                    configuration = directConfiguration
-                    note("direct mapped proxy ready in \(elapsed(since: attemptStart)), enabling JIT over mapped proxy")
-                case .unreachable(let reason), .preparationFailed(let reason):
-                    directFailure = failureDetail(
-                        transport: "Direct mapped proxy",
-                        endpoint: "127.0.0.1:\(proxyPort) -> \(direct?.interface ?? "?")=\(direct?.address ?? "?"):49152 via mapped lo0, RSD discovery off",
-                        attemptStart: attemptStart, reason: reason)
-                    note("\(directFailure!), falling back to loopback VPN")
-                }
+            let directReady = attemptDirect()
+            if directReady, let directConfiguration {
+                configuration = directConfiguration
+                note("enabling JIT over mapped proxy")
             }
             if !directReady && bindError != 0 {
                 throw failure([directFailure,
@@ -336,6 +359,25 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
 // device. (49152 itself cannot be the listen port: the RSD service
 // already holds it, Test build 115 bind errno 48.)
 final class MappedLoopbackProxy {
+    // How the mapped connection addresses the service. Test build 117
+    // used .interfaceAddress (destination ::ffff:<en0 IP>, no source
+    // bind — the shape that passed lockdownd QueryType in LDProbe) and
+    // remotepairingdeviced closed the RPPairing handshake with early
+    // eof after 188 bytes and no reply. .zeroAddressWithSourceBind is
+    // LDProbe's other verified shape: destination ::ffff:0.0.0.0 with
+    // the source explicitly bound to ::ffff:<en0 IP>, so the service
+    // does not see a connection from its own address to itself.
+    enum DestinationMode {
+        case interfaceAddress
+        case zeroAddressWithSourceBind
+        var label: String {
+            switch self {
+            case .interfaceAddress: return "dest=en0IP no-src"
+            case .zeroAddressWithSourceBind: return "dest=0.0.0.0 src=en0IP"
+            }
+        }
+    }
+    private let mode: DestinationMode
     private let targetAddress: String
     private let targetInterface: String
     private let listenPort: UInt16
@@ -349,7 +391,9 @@ final class MappedLoopbackProxy {
 
     init(targetAddress: String, targetInterface: String,
          listenPort: UInt16, targetPort: UInt16,
+         mode: DestinationMode = .interfaceAddress,
          log: @escaping (String) -> Void) {
+        self.mode = mode
         self.targetAddress = targetAddress
         self.targetInterface = targetInterface
         self.listenPort = listenPort
@@ -385,7 +429,7 @@ final class MappedLoopbackProxy {
         }
         listenFD = fd
         running = true
-        log("proxy listening on 127.0.0.1:\(listenPort), forwarding via mapped lo0 socket to \(targetInterface) \(targetAddress):\(targetPort)")
+        log("proxy listening on 127.0.0.1:\(listenPort), forwarding via mapped lo0 socket to \(targetInterface) \(targetAddress):\(targetPort) [\(mode.label)]")
         Thread.detachNewThread { [weak self] in self?.acceptLoop() }
         return nil
     }
@@ -430,6 +474,8 @@ final class MappedLoopbackProxy {
     private func connectMapped() -> (fd: Int32, error: String?) {
         let fd = socket(AF_INET6, SOCK_STREAM, 0)
         guard fd >= 0 else { return (-1, "socket errno=\(errno)") }
+        var noSigPipe: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
         var off: Int32 = 0
         setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &off, socklen_t(MemoryLayout<Int32>.size))
         var lo0 = if_nametoindex("lo0")
@@ -441,18 +487,45 @@ final class MappedLoopbackProxy {
             close(fd)
             return (-1, "bad target address \(targetAddress)")
         }
+        if mode == .zeroAddressWithSourceBind {
+            var source = sockaddr_in6()
+            source.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+            source.sin6_family = sa_family_t(AF_INET6)
+            source.sin6_addr.__u6_addr.__u6_addr8.10 = 0xff
+            source.sin6_addr.__u6_addr.__u6_addr8.11 = 0xff
+            withUnsafeBytes(of: ipv4) { bytes in
+                withUnsafeMutableBytes(of: &source.sin6_addr) { raw in
+                    raw.baseAddress!.advanced(by: 12).copyMemory(
+                        from: bytes.baseAddress!, byteCount: 4)
+                }
+            }
+            let bound = withUnsafePointer(to: &source) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in6>.size))
+                }
+            }
+            guard bound == 0 else {
+                let reason = "mapped source bind \(targetAddress) errno=\(errno)"
+                close(fd)
+                return (-1, reason)
+            }
+        }
         var dest = sockaddr_in6()
         dest.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
         dest.sin6_family = sa_family_t(AF_INET6)
         dest.sin6_port = targetPort.bigEndian
         dest.sin6_addr.__u6_addr.__u6_addr8.10 = 0xff
         dest.sin6_addr.__u6_addr.__u6_addr8.11 = 0xff
-        withUnsafeBytes(of: ipv4) { bytes in
-            withUnsafeMutableBytes(of: &dest.sin6_addr) { raw in
-                raw.baseAddress!.advanced(by: 12).copyMemory(
-                    from: bytes.baseAddress!, byteCount: 4)
+        if mode == .interfaceAddress {
+            withUnsafeBytes(of: ipv4) { bytes in
+                withUnsafeMutableBytes(of: &dest.sin6_addr) { raw in
+                    raw.baseAddress!.advanced(by: 12).copyMemory(
+                        from: bytes.baseAddress!, byteCount: 4)
+                }
             }
         }
+        // .zeroAddressWithSourceBind leaves the destination as
+        // ::ffff:0.0.0.0, LDProbe's other verified lockdownd shape.
         var timeout = timeval(tv_sec: 5, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         let connected = withUnsafePointer(to: &dest) {
@@ -464,6 +537,22 @@ final class MappedLoopbackProxy {
             let reason = "mapped connect to \(targetAddress):\(targetPort) errno=\(errno)"
             close(fd)
             return (-1, reason)
+        }
+        // Log the local endpoint the kernel chose: whether the source
+        // really is the interface address (as in LDProbe) or loopback
+        // decides what peer the service sees.
+        var local = sockaddr_in6()
+        var localLength = socklen_t(MemoryLayout<sockaddr_in6>.size)
+        if withUnsafeMutablePointer(to: &local, {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getsockname(fd, $0, &localLength)
+            }
+        }) == 0 {
+            var text = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+            var addr = local.sin6_addr
+            if inet_ntop(AF_INET6, &addr, &text, socklen_t(text.count)) != nil {
+                log("proxy mapped socket local=[\(String(cString: text))]:\(UInt16(bigEndian: local.sin6_port)) [\(mode.label)]")
+            }
         }
         // Forwarding is long-lived; the connect timeout must not kill it.
         var none = timeval(tv_sec: 0, tv_usec: 0)
@@ -545,5 +634,109 @@ final class MappedLoopbackProxy {
         close(upstream)
         let seconds = String(format: "%.2fs", Date().timeIntervalSince(started))
         log("proxy connection \(number) closed after \(seconds), \(toUpstream) bytes to device, \(toClient) bytes back")
+    }
+}
+
+
+// MARK: - Remote pairing port discovery
+//
+// Same Bonjour browse StikJIT's RemotePairingPortResolver runs on the
+// VPN path (service _remotepairing._tcp, loopback interface preferred),
+// duplicated here because that class is internal to StikJIT and the
+// direct attempt needs the advertised port as its proxy target while
+// StikJIT itself is pointed at the proxy with discovery off. Every
+// candidate is logged so the log settles whether the real port is
+// 49152 or something else.
+final class RemotePairingPortDiscovery {
+    private let queue = DispatchQueue(label: "org.angelauramc.amethyst.remote-pairing-discovery")
+    private let completion = DispatchSemaphore(value: 0)
+    private let log: (String) -> Void
+    private var browser: NWBrowser?
+    private var connection: NWConnection?
+    private var selectedService: NWEndpoint?
+    private var selectedLoopback = false
+    private var resolvedPort: UInt16?
+    private var finished = false
+
+    private init(log: @escaping (String) -> Void) { self.log = log }
+
+    static func resolve(timeout: TimeInterval,
+                        log: @escaping (String) -> Void) -> UInt16? {
+        let worker = RemotePairingPortDiscovery(log: log)
+        worker.queue.async { worker.start() }
+        _ = worker.completion.wait(timeout: .now() + max(timeout, 0.1))
+        return worker.queue.sync {
+            worker.finish()
+            return worker.resolvedPort
+        }
+    }
+
+    private func start() {
+        guard !finished else { return }
+        let parameters = NWParameters.tcp
+        parameters.includePeerToPeer = true
+        let browser = NWBrowser(
+            for: .bonjour(type: "_remotepairing._tcp", domain: "local."),
+            using: parameters)
+        self.browser = browser
+        browser.browseResultsChangedHandler = { [weak self] results, _ in
+            guard let self, !self.finished else { return }
+            let candidates = results.compactMap { result -> (endpoint: NWEndpoint, isLoopback: Bool, interfaces: String)? in
+                guard case .service = result.endpoint else { return nil }
+                return (result.endpoint,
+                        result.interfaces.contains { $0.name.hasPrefix("lo") },
+                        result.interfaces.map(\.name).joined(separator: ","))
+            }
+            for candidate in candidates {
+                self.log("discovery candidate \\(candidate.endpoint) interfaces=[\\(candidate.interfaces)] loopback=\\(candidate.isLoopback)")
+            }
+            guard let selected = candidates.first(where: { $0.isLoopback }) ?? candidates.first,
+                  self.selectedService == nil || (!self.selectedLoopback && selected.isLoopback) else { return }
+            self.selectedService = selected.endpoint
+            self.selectedLoopback = selected.isLoopback
+            self.connection?.cancel()
+            let connection = NWConnection(to: selected.endpoint, using: parameters)
+            self.connection = connection
+            connection.pathUpdateHandler = { [weak self, weak connection] path in
+                guard let self, let connection, self.connection === connection, !self.finished else { return }
+                if path.status == .satisfied { self.recordPort(from: connection) }
+            }
+            connection.stateUpdateHandler = { [weak self, weak connection] state in
+                guard let self, let connection, self.connection === connection, !self.finished else { return }
+                switch state {
+                case .ready, .waiting:
+                    self.recordPort(from: connection)
+                case .failed(let error):
+                    self.log("discovery connection failed: \\(error)")
+                    self.finish()
+                default:
+                    break
+                }
+            }
+            connection.start(queue: self.queue)
+        }
+        browser.stateUpdateHandler = { [weak self] state in
+            if case .failed(let error) = state {
+                self?.log("discovery browser failed: \\(error)")
+                self?.finish()
+            }
+        }
+        browser.start(queue: queue)
+    }
+
+    private func recordPort(from connection: NWConnection) {
+        guard case .hostPort(let host, let port) = connection.currentPath?.remoteEndpoint,
+              port.rawValue != 0 else { return }
+        log("discovery resolved remote endpoint \\(host):\\(port.rawValue)")
+        resolvedPort = port.rawValue
+        finish()
+    }
+
+    private func finish() {
+        guard !finished else { return }
+        finished = true
+        browser?.cancel()
+        connection?.cancel()
+        completion.signal()
     }
 }
