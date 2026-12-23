@@ -134,25 +134,59 @@ static unsigned long long MRUnsigned(id value) {
     }
 
     NSData *indexData = [archive extractDataFromFile:@"modrinth.index.json" error:&error];
-    NSDictionary* indexDict = [NSJSONSerialization JSONObjectWithData:indexData options:kNilOptions error:&error];
-    if (error) {
-        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:localize(@"content.modpack.error_index", nil), error.localizedDescription]];
+    NSDictionary* indexDict = indexData ?
+        [NSJSONSerialization JSONObjectWithData:indexData options:kNilOptions error:&error] : nil;
+    if (![indexDict isKindOfClass:NSDictionary.class]) {
+        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:localize(@"content.modpack.error_index", nil),
+            error.localizedDescription ?: @"modrinth.index.json is missing or not a JSON object"]];
+        return;
+    }
+    // A local .mrpack is untrusted input: validate the shape the rest of
+    // this method relies on before downloading or writing anything.
+    NSString *packName = indexDict[@"name"];
+    NSArray *indexFiles = indexDict[@"files"];
+    NSDictionary *dependencies = indexDict[@"dependencies"];
+    if (![packName isKindOfClass:NSString.class] || !packName.length ||
+        ![indexFiles isKindOfClass:NSArray.class] ||
+        ![dependencies isKindOfClass:NSDictionary.class] ||
+        ![dependencies[@"minecraft"] isKindOfClass:NSString.class]) {
+        [downloader finishDownloadWithErrorString:
+            @"This file is not a valid Modrinth modpack: modrinth.index.json is missing its name, files or Minecraft version."];
+        return;
+    }
+    NSDictionary<NSString *, NSString *> *depInfo = [ModpackUtils infoForDependencies:dependencies];
+    if (!depInfo[@"id"]) {
+        NSMutableArray *loaders = [dependencies.allKeys mutableCopy];
+        [loaders removeObject:@"minecraft"];
+        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:
+            @"This modpack needs a loader Amethyst does not install from modpacks yet: %@",
+            loaders.count ? [loaders componentsJoinedByString:@", "] : @"unknown"]];
         return;
     }
 
     PLProfiles *profiles = PLProfiles.current;
 
-    downloader.progress.totalUnitCount = [indexDict[@"files"] count];
-    for (NSDictionary *indexFile in indexDict[@"files"]) {
-/*
-        if ([indexFile[@"downloads"] count] > 1) {
-            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Unhandled multiple files download %@", indexFile[@"downloads"]]];
+    downloader.progress.totalUnitCount = indexFiles.count;
+    for (NSDictionary *indexFile in indexFiles) {
+        if (![indexFile isKindOfClass:NSDictionary.class]) continue;
+        // Server-only files never belong in a client profile.
+        NSString *clientEnv = [indexFile[@"env"] isKindOfClass:NSDictionary.class] ?
+            indexFile[@"env"][@"client"] : nil;
+        if ([clientEnv isEqualToString:@"unsupported"]) {
+            downloader.progress.completedUnitCount++;
+            continue;
+        }
+        NSString *relativePath = indexFile[@"path"];
+        NSString *path = [ModpackUtils safePathForRelativePath:relativePath withinDirectory:destPath];
+        NSArray *downloads = indexFile[@"downloads"];
+        NSString *url = [downloads isKindOfClass:NSArray.class] ? downloads.firstObject : nil;
+        if (!path || ![url isKindOfClass:NSString.class] || !url.length) {
+            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:
+                @"This modpack has an invalid file entry: %@", relativePath ?: @"(no path)"]];
             return;
         }
-*/
-        NSString *url = [indexFile[@"downloads"] firstObject];
-        NSString *sha = indexFile[@"hashes"][@"sha1"];
-        NSString *path = [destPath stringByAppendingPathComponent:indexFile[@"path"]];
+        NSString *sha = [indexFile[@"hashes"] isKindOfClass:NSDictionary.class] ?
+            indexFile[@"hashes"][@"sha1"] : nil;
         NSUInteger size = MRUnsigned(indexFile[@"fileSize"]);
         NSURLSessionDownloadTask *task = [downloader createDownloadTask:url size:size sha:sha altName:nil toPath:path];
         if (task) {
@@ -181,7 +215,6 @@ static unsigned long long MRUnsigned(id value) {
     [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
 
     // Download dependency client json (if available)
-    NSDictionary<NSString *, NSString *> *depInfo = [ModpackUtils infoForDependencies:indexDict[@"dependencies"]];
     if (depInfo[@"json"]) {
         NSString *jsonPath = [NSString stringWithFormat:@"%1$s/versions/%2$@/%2$@.json", getenv("GAME_DIR"), depInfo[@"id"]];
         NSURLSessionDownloadTask *task = [downloader createDownloadTask:depInfo[@"json"] size:0 sha:nil altName:nil toPath:jsonPath];
@@ -189,17 +222,28 @@ static unsigned long long MRUnsigned(id value) {
     }
     // TODO: automation for Forge
 
-    // Create profile
-    NSString *tmpIconPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"icon.png"];
-    profiles.profiles[indexDict[@"name"]] = @{
+    // Create profile. Never overwrite an existing profile that happens
+    // to share the pack's name; number the new one instead.
+    NSString *profileName = packName;
+    for (NSUInteger suffix = 2; profiles.profiles[profileName]; suffix++) {
+        profileName = [NSString stringWithFormat:@"%@ %lu", packName, (unsigned long)suffix];
+    }
+    NSMutableDictionary *profile = @{
         @"gameDir": [NSString stringWithFormat:@"./custom_gamedir/%@", destPath.lastPathComponent],
-        @"name": indexDict[@"name"],
-        @"lastVersionId": depInfo[@"id"],
-        @"icon": [NSString stringWithFormat:@"data:image/png;base64,%@",
-            [[NSData dataWithContentsOfFile:tmpIconPath]
-            base64EncodedStringWithOptions:0]]
+        @"name": profileName,
+        @"lastVersionId": depInfo[@"id"]
     }.mutableCopy;
-    profiles.selectedProfileName = indexDict[@"name"];
+    // The online flow drops the pack icon in tmp; a local .mrpack has
+    // none, so only attach an icon when that file really exists.
+    NSData *iconData = [NSData dataWithContentsOfFile:
+        [NSTemporaryDirectory() stringByAppendingPathComponent:@"icon.png"]];
+    if (iconData.length) {
+        profile[@"icon"] = [NSString stringWithFormat:@"data:image/png;base64,%@",
+            [iconData base64EncodedStringWithOptions:0]];
+    }
+    profiles.profiles[profileName] = profile;
+    profiles.selectedProfileName = profileName;
+    NSLog(@"[ModpackDL] Installed %@ as profile %@ (%@)", packName, profileName, depInfo[@"id"]);
 }
 
 @end
