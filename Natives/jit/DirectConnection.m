@@ -176,14 +176,58 @@ NSNotificationName const DirectConnectionStatusDidChangeNotification = @"DirectC
         failure = [NSString stringWithFormat:@"send errno=%d", errno];
         goto done;
     }
-    char buffer[1024] = {0};
-    ssize_t received = recv(fd, buffer, sizeof(buffer) - 1, 0);
-    if (received <= 0) {
-        failure = [NSString stringWithFormat:@"recv errno=%d", errno];
+    // The reply is framed the same way: a 4-byte big-endian length, then
+    // the plist body. Read until the whole frame has arrived, like
+    // LDProbe's recvResponse does. A single recv is not enough: it may
+    // return only the length prefix or part of the body. Searching the
+    // raw buffer with strstr is also wrong, because the length prefix
+    // starts with NUL bytes and strstr stops at the first one, so the
+    // type string in the body is never seen.
+    NSMutableData *response = [NSMutableData data];
+    NSUInteger targetLength = 0;
+    while (targetLength == 0 || response.length < targetLength) {
+        char chunk[2048];
+        ssize_t received = recv(fd, chunk, sizeof(chunk), 0);
+        if (received < 0) {
+            if (errno == EINTR) continue;
+            failure = [NSString stringWithFormat:
+                @"recv errno=%d after %lu bytes", errno, (unsigned long)response.length];
+            goto done;
+        }
+        if (received == 0) break;
+        [response appendBytes:chunk length:(NSUInteger)received];
+        if (targetLength == 0 && response.length >= sizeof(uint32_t)) {
+            uint32_t bodyLength = 0;
+            [response getBytes:&bodyLength length:sizeof(bodyLength)];
+            bodyLength = ntohl(bodyLength);
+            // Same cap LDProbe uses; a QueryType reply is a few hundred bytes.
+            targetLength = MIN((NSUInteger)65536, sizeof(uint32_t) + (NSUInteger)bodyLength);
+        }
+        if (response.length >= 65536) break;
+    }
+    if (response.length <= sizeof(uint32_t)) {
+        failure = [NSString stringWithFormat:
+            @"lockdownd reply too short: %lu bytes", (unsigned long)response.length];
         goto done;
     }
-    ok = strstr(buffer, "com.apple.mobile.lockdown") != NULL;
-    if (!ok) failure = @"lockdownd answered without its type";
+    NSData *body = [response subdataWithRange:
+        NSMakeRange(sizeof(uint32_t), response.length - sizeof(uint32_t))];
+    ok = [body rangeOfData:[@"com.apple.mobile.lockdown" dataUsingEncoding:NSUTF8StringEncoding]
+                   options:0 range:NSMakeRange(0, body.length)].location != NSNotFound;
+    if (!ok) {
+        // Keep the evidence in the log: how much arrived and what the
+        // start of the body actually says, with non-printables dotted.
+        NSUInteger previewLength = MIN(body.length, (NSUInteger)120);
+        const unsigned char *bytes = body.bytes;
+        NSMutableString *preview = [NSMutableString stringWithCapacity:previewLength];
+        for (NSUInteger i = 0; i < previewLength; i++) {
+            unsigned char c = bytes[i];
+            [preview appendFormat:@"%c", (c >= 0x20 && c < 0x7f) ? c : '.'];
+        }
+        failure = [NSString stringWithFormat:
+            @"lockdownd answered without its type: %lu bytes, body starts: %@",
+            (unsigned long)response.length, preview];
+    }
 done:
     close(fd);
     if (!ok && error) *error = failure;
