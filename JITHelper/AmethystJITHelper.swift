@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import StikJIT
 
@@ -68,19 +69,47 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
             let pairingURL = manager.temporaryDirectory.appendingPathComponent("amethyst-jit-pairing-\(UUID().uuidString).plist")
             defer { try? manager.removeItem(at: pairingURL) }
             try pairing.write(to: pairingURL, options: [.atomic, .completeFileProtection])
+            // Transport: try the direct connection first (Wi-Fi en0 or
+            // Personal Hotspot bridge address, no VPN — the ldprobe
+            // route, zhosix/ldprobe AGPL-3.0), and fall back to the
+            // loopback VPN at 10.7.0.1 when direct does not answer.
+            // Pairing and JIT enablement themselves are unchanged.
+            let direct = directCandidate()
+            if let direct {
+                NSLog("[Connection] trying direct via %@ (%@), no VPN", direct.interface, direct.address)
+            } else {
+                NSLog("[Connection] no Wi-Fi/hotspot interface, using loopback VPN")
+            }
             // Bind the loopback responder synchronously before touching
             // 10.7.0.1.  The host stopped its own responder to free the
             // port; if another app still holds it, fail clearly instead
-            // of timing out inside the tunnel.
+            // of timing out inside the tunnel. A direct attempt does
+            // not need the responder, so a conflict only blocks the
+            // VPN fallback.
             let bindError = AmethystStartHelperLoopbackResponder()
-            if bindError != 0 {
+            if bindError != 0 && direct == nil {
                 throw failure("Another loopback app is using port 51820. Close SideStore, SideInstaller, or any other loopback app, then try again.")
             }
             if operation == "prepare" {
+                if let direct {
+                    switch StikJIT.prepareDevice(pairingFile: pairingURL, paths: paths,
+                        configuration: .init(deviceAddress: direct.address), progress: report) {
+                    case .ready:
+                        NSLog("[Connection] direct prepare succeeded via %@", direct.interface)
+                        return response(true, "The device is ready.")
+                    case .unreachable(let reason), .preparationFailed(let reason):
+                        NSLog("[Connection] direct prepare failed (%@), falling back to loopback VPN", reason)
+                    }
+                }
+                if bindError != 0 {
+                    throw failure("Another loopback app is using port 51820. Close SideStore, SideInstaller, or any other loopback app, then try again.")
+                }
                 switch StikJIT.prepareDevice(pairingFile: pairingURL, paths: paths, progress: report) {
                 case .ready:
+                    NSLog("[Connection] loopback VPN prepare succeeded")
                     return response(true, "The device is ready.")
                 case .unreachable(let reason), .preparationFailed(let reason):
+                    NSLog("[Connection] loopback VPN prepare failed: %@", reason)
                     return response(false, reason)
                 }
             }
@@ -88,10 +117,33 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
                   let script = request["scriptBase64"] as? String, !script.isEmpty else {
                 throw failure("The target process or Universal JIT script is missing.")
             }
+            // Enable: pick the transport by preparing first. Direct
+            // ready means enable over direct; anything else falls back
+            // to the loopback VPN. Once enable starts on a transport
+            // there is no retry on the other — the debugger may
+            // already be attached.
+            var configuration = StikJIT.Configuration.default
+            var directReady = false
+            if let direct {
+                switch StikJIT.prepareDevice(pairingFile: pairingURL, paths: paths,
+                    configuration: .init(deviceAddress: direct.address), progress: report) {
+                case .ready:
+                    directReady = true
+                    configuration = .init(deviceAddress: direct.address)
+                    NSLog("[Connection] direct ready via %@, enabling JIT directly", direct.interface)
+                case .unreachable(let reason), .preparationFailed(let reason):
+                    NSLog("[Connection] direct not ready (%@), falling back to loopback VPN", reason)
+                }
+            }
+            if !directReady && bindError != 0 {
+                throw failure("Another loopback app is using port 51820. Close SideStore, SideInstaller, or any other loopback app, then try again.")
+            }
             try StikJIT.enableJIT(targetPID: pid, pairingFile: pairingURL, ddiPaths: paths,
+                configuration: configuration,
                 script: .customBase64(script), forceScript: request["forceScript"] as? Bool ?? false,
                 preparationProgress: report,
                 progress: { NSLog("[AmethystStikJIT] %@", $0) })
+            NSLog("[Connection] JIT enable finished over %@", directReady ? "direct" : "loopback VPN")
             // On TXM devices this returns only after the host's script detaches.
             return response(true, "JIT session completed.")
         } catch {
@@ -101,5 +153,35 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
 
     private static func failure(_ message: String) -> NSError {
         NSError(domain: "AmethystJITHelper", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+
+    // The device's own address on a local interface StikJIT can target
+    // directly instead of the tunnel's 10.7.0.1: Wi-Fi (en0) first,
+    // then the Personal Hotspot bridge (bridge100). Cellular pdp_ip*
+    // is point-to-point and never loops back locally, so it is not a
+    // candidate; that case stays on the loopback VPN.
+    private static func directCandidate() -> (interface: String, address: String)? {
+        var interfaces: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&interfaces) == 0, let first = interfaces else { return nil }
+        defer { freeifaddrs(interfaces) }
+        var wifi: (String, String)?
+        var hotspot: (String, String)?
+        var cursor: UnsafeMutablePointer<ifaddrs>? = first
+        while let entry = cursor {
+            defer { cursor = entry.pointee.ifa_next }
+            guard let addr = entry.pointee.ifa_addr, addr.pointee.sa_family == sa_family_t(AF_INET) else { continue }
+            let flags = entry.pointee.ifa_flags
+            guard flags & UInt32(IFF_UP) != 0, flags & UInt32(IFF_RUNNING) != 0,
+                  flags & UInt32(IFF_LOOPBACK) == 0, flags & UInt32(IFF_POINTOPOINT) == 0 else { continue }
+            let name = String(cString: entry.pointee.ifa_name)
+            guard name == "en0" || name.hasPrefix("bridge") else { continue }
+            var sin = sockaddr_in()
+            memcpy(&sin, addr, min(Int(addr.pointee.sa_len), MemoryLayout<sockaddr_in>.size))
+            var text = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+            guard inet_ntop(AF_INET, &sin.sin_addr, &text, socklen_t(text.count)) != nil else { continue }
+            if name == "en0" { wifi = (name, String(cString: text)) }
+            else if hotspot == nil { hotspot = (name, String(cString: text)) }
+        }
+        return wifi ?? hotspot
     }
 }
