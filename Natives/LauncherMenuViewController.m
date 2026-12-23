@@ -534,7 +534,7 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
 // that prepares a new release, or that release will announce itself as an
 // update to its own users. Keep this in step with CFBundleShortVersionString
 // in Natives/Info.plist and VERSION in the Makefile.
-#define AMETHYST_CURRENT_RELEASE @"6.6"
+#define AMETHYST_CURRENT_RELEASE @"6.7"
 
 static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
     NSArray<NSString *> *aParts = [a componentsSeparatedByString:@"."];
