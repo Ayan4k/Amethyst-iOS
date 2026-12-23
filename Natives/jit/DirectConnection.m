@@ -119,6 +119,8 @@ NSNotificationName const DirectConnectionStatusDidChangeNotification = @"DirectC
     }
     BOOL ok = NO;
     NSString *failure = nil;
+    NSMutableData *response = nil;
+    NSData *body = nil;
     int off = 0;
     setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof(off));
     unsigned int lo0 = if_nametoindex("lo0");
@@ -183,7 +185,7 @@ NSNotificationName const DirectConnectionStatusDidChangeNotification = @"DirectC
     // raw buffer with strstr is also wrong, because the length prefix
     // starts with NUL bytes and strstr stops at the first one, so the
     // type string in the body is never seen.
-    NSMutableData *response = [NSMutableData data];
+    response = [NSMutableData data];
     NSUInteger targetLength = 0;
     while (targetLength == 0 || response.length < targetLength) {
         char chunk[2048];
@@ -210,7 +212,7 @@ NSNotificationName const DirectConnectionStatusDidChangeNotification = @"DirectC
             @"lockdownd reply too short: %lu bytes", (unsigned long)response.length];
         goto done;
     }
-    NSData *body = [response subdataWithRange:
+    body = [response subdataWithRange:
         NSMakeRange(sizeof(uint32_t), response.length - sizeof(uint32_t))];
     ok = [body rangeOfData:[@"com.apple.mobile.lockdown" dataUsingEncoding:NSUTF8StringEncoding]
                    options:0 range:NSMakeRange(0, body.length)].location != NSNotFound;
