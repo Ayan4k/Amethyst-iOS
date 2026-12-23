@@ -52,9 +52,12 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
         func elapsed(since date: Date) -> String {
             String(format: "%.2fs", Date().timeIntervalSince(date))
         }
+        let diagnosticsLock = NSLock()
         func note(_ message: String) {
             let line = "[+\(elapsed(since: started))] \(message)"
-            if diagnostics.count < 100 { diagnostics.append(line) }
+            diagnosticsLock.lock()
+            if diagnostics.count < 200 { diagnostics.append(line) }
+            diagnosticsLock.unlock()
             NSLog("[Connection] %@", line)
         }
         func response(_ success: Bool, _ message: String) -> [String: Any] {
@@ -138,14 +141,32 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
             } else {
                 note("app reported no reachable direct candidate")
             }
+            // A plain socket to the Wi-Fi address reaches the RSD
+            // service but its peer check resets tunnel creation
+            // (Test build 114, code 54). StikJIT's Configuration only
+            // takes deviceAddress, so route it through the mapped
+            // loopback proxy: StikJIT connects to 127.0.0.1:49152 and
+            // the proxy forwards through the ldprobe socket shape.
+            // The proxy stays up for the whole operation (prepare and
+            // enable share it) and stops on every return path.
+            var proxy: MappedLoopbackProxy?
+            var directEndpoint: String?
             if let direct {
-                // Port 49152 is the configured RSD port; StikJIT's
-                // auto-discovery may resolve a different one, and its
-                // timeout reason names the resolved endpoint.
-                note("trying direct via \(direct.interface) (\(direct.address):49152 configured, RSD auto-discovery on), no VPN")
+                let candidate = MappedLoopbackProxy(
+                    targetAddress: direct.address,
+                    targetInterface: direct.interface, log: note)
+                if let startError = candidate.start() {
+                    note("proxy could not start: \(startError); trying direct without it")
+                    directEndpoint = direct.address
+                } else {
+                    proxy = candidate
+                    directEndpoint = "127.0.0.1"
+                }
+                note("trying direct via \(direct.interface) (\(direct.address):49152 through mapped proxy, RSD auto-discovery on), no VPN")
             } else {
                 note("no Wi-Fi/hotspot interface, using loopback VPN")
             }
+            defer { proxy?.stop() }
             // Bind the loopback responder synchronously before touching
             // 10.7.0.1.  The host stopped its own responder to free the
             // port; if another app still holds it, fail clearly instead
@@ -166,14 +187,14 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
                     lastStageName = nil
                     let attemptStart = Date()
                     switch StikJIT.prepareDevice(pairingFile: pairingURL, paths: paths,
-                        configuration: .init(deviceAddress: direct.address), progress: report) {
+                        configuration: .init(deviceAddress: directEndpoint ?? direct.address), progress: report) {
                     case .ready:
                         note("direct prepare succeeded via \(direct.interface) in \(elapsed(since: attemptStart))")
                         return response(true, "The device is ready.")
                     case .unreachable(let reason), .preparationFailed(let reason):
                         directFailure = failureDetail(
                             transport: "Direct via \(direct.interface)",
-                            endpoint: "\(direct.address):49152 configured, RSD auto-discovery on",
+                            endpoint: "\(direct.address):49152 through mapped proxy, RSD auto-discovery on",
                             attemptStart: attemptStart, reason: reason)
                         note("\(directFailure!), falling back to loopback VPN")
                     }
@@ -218,15 +239,15 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
                 lastStageName = nil
                 let attemptStart = Date()
                 switch StikJIT.prepareDevice(pairingFile: pairingURL, paths: paths,
-                    configuration: .init(deviceAddress: direct.address), progress: report) {
+                    configuration: .init(deviceAddress: directEndpoint ?? direct.address), progress: report) {
                 case .ready:
                     directReady = true
-                    configuration = .init(deviceAddress: direct.address)
+                    configuration = .init(deviceAddress: directEndpoint ?? direct.address)
                     note("direct ready via \(direct.interface) in \(elapsed(since: attemptStart)), enabling JIT directly")
                 case .unreachable(let reason), .preparationFailed(let reason):
                     directFailure = failureDetail(
                         transport: "Direct via \(direct.interface)",
-                        endpoint: "\(direct.address):49152 configured, RSD auto-discovery on",
+                        endpoint: "\(direct.address):49152 through mapped proxy, RSD auto-discovery on",
                         attemptStart: attemptStart, reason: reason)
                     note("\(directFailure!), falling back to loopback VPN")
                 }
@@ -288,5 +309,233 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
             candidates.append((interface: name, address: String(cString: text)))
         }
         return candidates
+    }
+}
+
+// MARK: - Mapped loopback proxy
+//
+// Test build 114 proved the shape of the problem: a plain socket to the
+// Wi-Fi address passes StikJIT's reachability probe, then the RSD
+// service resets the tunnel creation (code 54). That is the peer check
+// the ldprobe route (zhosix/ldprobe, AGPL-3.0) bypasses with an
+// IPv4-mapped IPv6 socket bound to lo0, sourced from the local
+// interface address. StikJIT opens its own plain sockets and its
+// Configuration only takes deviceAddress (port 49152 configured, RSD
+// auto-discovery on), so the socket shape cannot be changed from
+// outside. Instead the helper listens on 127.0.0.1:49152 and forwards
+// every accepted connection through a mapped lo0-bound socket to the
+// Wi-Fi/hotspot address on the same port. StikJIT is pointed at
+// 127.0.0.1, so the connection the RSD service sees has exactly the
+// shape LDProbe verified on device. If auto-discovery resolves a port
+// other than 49152, StikJIT will connect to 127.0.0.1 on that port,
+// find nothing listening, and its timeout reason names the endpoint —
+// visible in the log, and the VPN fallback still runs.
+final class MappedLoopbackProxy {
+    private let targetAddress: String
+    private let targetInterface: String
+    private let port: UInt16
+    private let log: (String) -> Void
+    private var listenFD: Int32 = -1
+    private var running = false
+    private let lock = NSLock()
+    private var connectionCount = 0
+    private var openFDs: Set<Int32> = []
+
+    init(targetAddress: String, targetInterface: String, port: UInt16 = 49152,
+         log: @escaping (String) -> Void) {
+        self.targetAddress = targetAddress
+        self.targetInterface = targetInterface
+        self.port = port
+        self.log = log
+    }
+
+    // Returns nil on success, or the reason the proxy could not start.
+    func start() -> String? {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return "socket errno=\(errno)" }
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bound == 0 else {
+            let reason = "bind 127.0.0.1:\(port) errno=\(errno)"
+            close(fd)
+            return reason
+        }
+        guard listen(fd, 16) == 0 else {
+            let reason = "listen errno=\(errno)"
+            close(fd)
+            return reason
+        }
+        listenFD = fd
+        running = true
+        log("proxy listening on 127.0.0.1:\(port), forwarding via mapped lo0 socket to \(targetInterface) \(targetAddress):\(port)")
+        Thread.detachNewThread { [weak self] in self?.acceptLoop() }
+        return nil
+    }
+
+    func stop() {
+        lock.lock()
+        guard running else { lock.unlock(); return }
+        running = false
+        let listener = listenFD
+        listenFD = -1
+        let fds = openFDs
+        openFDs.removeAll()
+        lock.unlock()
+        if listener >= 0 { shutdown(listener, SHUT_RDWR); close(listener) }
+        for fd in fds { shutdown(fd, SHUT_RDWR); close(fd) }
+        log("proxy stopped after \(connectionCount) connection(s)")
+    }
+
+    private func acceptLoop() {
+        while true {
+            let client = accept(listenFD, nil, nil)
+            if client < 0 {
+                lock.lock(); let alive = running; lock.unlock()
+                if !alive { return }
+                continue
+            }
+            lock.lock()
+            connectionCount += 1
+            let number = connectionCount
+            openFDs.insert(client)
+            lock.unlock()
+            Thread.detachNewThread { [weak self] in
+                self?.handle(client: client, number: number)
+            }
+        }
+    }
+
+    // One mapped connection to the RSD service, exactly the LDProbe
+    // shape: dual-stack IPv6 socket, destination IPv4-mapped, bound to
+    // lo0, no explicit source bind so the kernel sources from the
+    // local interface and the peer check sees a local-network peer.
+    private func connectMapped() -> (fd: Int32, error: String?) {
+        let fd = socket(AF_INET6, SOCK_STREAM, 0)
+        guard fd >= 0 else { return (-1, "socket errno=\(errno)") }
+        var off: Int32 = 0
+        setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &off, socklen_t(MemoryLayout<Int32>.size))
+        var lo0 = if_nametoindex("lo0")
+        if lo0 != 0 {
+            setsockopt(fd, IPPROTO_IPV6, IPV6_BOUND_IF, &lo0, socklen_t(MemoryLayout<UInt32>.size))
+        }
+        var ipv4 = in_addr()
+        guard inet_pton(AF_INET, targetAddress, &ipv4) == 1 else {
+            close(fd)
+            return (-1, "bad target address \(targetAddress)")
+        }
+        var dest = sockaddr_in6()
+        dest.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+        dest.sin6_family = sa_family_t(AF_INET6)
+        dest.sin6_port = port.bigEndian
+        dest.sin6_addr.__u6_addr.__u6_addr8.10 = 0xff
+        dest.sin6_addr.__u6_addr.__u6_addr8.11 = 0xff
+        withUnsafeBytes(of: ipv4) { bytes in
+            withUnsafeMutableBytes(of: &dest.sin6_addr) { raw in
+                raw.baseAddress!.advanced(by: 12).copyMemory(
+                    from: bytes.baseAddress!, byteCount: 4)
+            }
+        }
+        var timeout = timeval(tv_sec: 5, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        let connected = withUnsafePointer(to: &dest) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in6>.size))
+            }
+        }
+        guard connected == 0 else {
+            let reason = "mapped connect to \(targetAddress):\(port) errno=\(errno)"
+            close(fd)
+            return (-1, reason)
+        }
+        // Forwarding is long-lived; the connect timeout must not kill it.
+        var none = timeval(tv_sec: 0, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &none, socklen_t(MemoryLayout<timeval>.size))
+        return (fd, nil)
+    }
+
+    private func handle(client: Int32, number: Int) {
+        let (upstream, error) = connectMapped()
+        guard upstream >= 0 else {
+            log("proxy connection \(number): \(error ?? "mapped connect failed")")
+            lock.lock(); openFDs.remove(client); lock.unlock()
+            close(client)
+            return
+        }
+        lock.lock(); openFDs.insert(upstream); lock.unlock()
+        log("proxy connection \(number) open: 127.0.0.1:\(port) -> \(targetAddress):\(port) via mapped lo0")
+        let started = Date()
+        var toUpstream: Int64 = 0
+        var toClient: Int64 = 0
+        var buffer = [UInt8](repeating: 0, count: 65536)
+        var clientOpen = true
+        var upstreamOpen = true
+        while clientOpen || upstreamOpen {
+            var fds: [pollfd] = []
+            if clientOpen { fds.append(pollfd(fd: client, events: Int16(POLLIN), revents: 0)) }
+            if upstreamOpen { fds.append(pollfd(fd: upstream, events: Int16(POLLIN), revents: 0)) }
+            let ready = poll(&fds, nfds_t(fds.count), 1000)
+            if ready < 0 {
+                if errno == EINTR { continue }
+                break
+            }
+            if ready == 0 {
+                lock.lock(); let alive = running; lock.unlock()
+                if !alive { break }
+                continue
+            }
+            for entry in fds where entry.revents != 0 {
+                let fromClient = entry.fd == client
+                let source = entry.fd
+                let sink = fromClient ? upstream : client
+                let count = recv(source, &buffer, buffer.count, 0)
+                if count > 0 {
+                    var sent = 0
+                    var failed = false
+                    while sent < count {
+                        let written = buffer.withUnsafeBytes {
+                            send(sink, $0.baseAddress!.advanced(by: sent), count - sent, 0)
+                        }
+                        if written <= 0 {
+                            if errno == EINTR { continue }
+                            failed = true
+                            break
+                        }
+                        sent += written
+                    }
+                    if fromClient { toUpstream += Int64(sent) } else { toClient += Int64(sent) }
+                    if failed {
+                        if fromClient { upstreamOpen = false } else { clientOpen = false }
+                    }
+                } else {
+                    // EOF or error on one side: half-close the other so
+                    // the peer sees a clean end, keep draining reverse.
+                    if fromClient {
+                        clientOpen = false
+                        shutdown(upstream, SHUT_WR)
+                    } else {
+                        upstreamOpen = false
+                        shutdown(client, SHUT_WR)
+                    }
+                }
+            }
+        }
+        lock.lock()
+        openFDs.remove(client)
+        openFDs.remove(upstream)
+        lock.unlock()
+        close(client)
+        close(upstream)
+        let seconds = String(format: "%.2fs", Date().timeIntervalSince(started))
+        log("proxy connection \(number) closed after \(seconds), \(toUpstream) bytes to device, \(toClient) bytes back")
     }
 }
