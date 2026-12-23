@@ -129,8 +129,8 @@ static NSError *JITUserFacingError(NSString *message) {
         [lower containsString:@"could not connect"] ||
         [lower containsString:@"failed to connect"];
     if (loopbackFailure) {
-        NSLog(@"[StikJIT] Loopback connection failed: %@", message);
-        return JITError(localize(@"jit.error.vpn_off", nil));
+        NSLog(@"[Connection] device connection failed: %@", message);
+        return JITError(localize(@"Could not connect to this device. Join Wi-Fi or open Personal Hotspot, or turn on LocalDevVPN / WireGuard Loopback, then try again.", nil));
     }
     return JITError(message);
 }
