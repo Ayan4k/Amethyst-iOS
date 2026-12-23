@@ -11,6 +11,7 @@
 #import "LauncherSetupViewController.h"
 #import "LauncherWorldsHistory.h"
 #import "LauncherProfilesViewController.h"
+#import "jit/DirectConnection.h"
 #import "jit/LoopbackVPN.h"
 #import "installer/ModrinthModsViewController.h"
 #import "PLLogOutputView.h"
@@ -458,6 +459,8 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
     });
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(menuStatusDidChange:)
         name:LoopbackVPNStatusDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(menuStatusDidChange:)
+        name:DirectConnectionStatusDidChangeNotification object:nil];
     
     self.navigationController.toolbarHidden = NO;
     // JIT status toast in the toolbar. The text lives in a label that
@@ -988,14 +991,16 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
     [self restoreHighlightedSelection];
     [self setupControllerNavigation]; // restore after a game session
     [self refreshUpdateBanner];
-    // Same as the Setup screen: listening lets a WireGuard handshake flip
-    // the VPN sign to a check on its own.
+    // Same as the Setup screen: listening lets a WireGuard handshake or
+    // a direct-connection probe flip the Connection sign on its own.
     [LoopbackVPN.shared start];
+    [DirectConnection.shared refreshStatus];
     [self refreshMenuStatus];
     [self.menuStatusTimer invalidate];
     __weak LauncherMenuViewController *weakSelf = self;
     self.menuStatusTimer = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *timer) {
         [LoopbackVPN.shared refreshStatus];
+        [DirectConnection.shared refreshStatus];
         [weakSelf refreshMenuStatus];
     }];
 }
@@ -1006,7 +1011,7 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
     self.menuStatusTimer = nil;
 }
 
-// Compact status bar under the menu items: VPN and Memory Limit, each
+// Compact status bar under the menu items: Connection and Memory, each
 // with the same check / cross / spinner signs as the Setup screen, so
 // both can be seen without opening Setup.
 - (void)installMenuStatusBar {
@@ -1028,7 +1033,7 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
         [bar.bottomAnchor constraintEqualToAnchor:footer.bottomAnchor constant:-6],
     ]];
 
-    self.vpnSignContainer = [self menuStatusItemWithTitle:@"VPN" inBar:bar leading:YES];
+    self.vpnSignContainer = [self menuStatusItemWithTitle:localize(@"Connection", nil) inBar:bar leading:YES];
     self.memorySignContainer = [self menuStatusItemWithTitle:@"Memory" inBar:bar leading:NO];
     self.vpnMenuStatus = AMEMenuStatusLoading;
     self.memoryMenuStatus = AMEMenuStatusLoading;
@@ -1207,22 +1212,24 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         BOOL memoryEnabled = getEntitlementValue(@"com.apple.developer.kernel.increased-memory-limit");
         LoopbackVPNStatus vpn = LoopbackVPN.shared.status;
+        DirectConnectionStatus direct = DirectConnection.shared.status;
         dispatch_async(dispatch_get_main_queue(), ^{
             LauncherMenuViewController *strongSelf = weakSelf;
             if (!strongSelf) return;
             strongSelf.memoryMenuStatus = memoryEnabled ? AMEMenuStatusEnabled : AMEMenuStatusDisabled;
-            switch (vpn) {
-                case LoopbackVPNStatusWireGuardConnected:
-                case LoopbackVPNStatusLocalDevVPNConnected:
-                    strongSelf.vpnMenuStatus = AMEMenuStatusEnabled;
-                    break;
-                case LoopbackVPNStatusWireGuardWaiting:
-                case LoopbackVPNStatusUnknown:
-                    strongSelf.vpnMenuStatus = AMEMenuStatusLoading;
-                    break;
-                default:
-                    strongSelf.vpnMenuStatus = AMEMenuStatusDisabled;
-                    break;
+            // Connection is green when either transport reaches the
+            // device: direct (Wi-Fi / Personal Hotspot, no VPN) or the
+            // loopback VPN. The cross means neither is available.
+            if (direct == DirectConnectionStatusReachable ||
+                vpn == LoopbackVPNStatusWireGuardConnected ||
+                vpn == LoopbackVPNStatusLocalDevVPNConnected) {
+                strongSelf.vpnMenuStatus = AMEMenuStatusEnabled;
+            } else if (direct == DirectConnectionStatusUnknown ||
+                       vpn == LoopbackVPNStatusWireGuardWaiting ||
+                       vpn == LoopbackVPNStatusUnknown) {
+                strongSelf.vpnMenuStatus = AMEMenuStatusLoading;
+            } else {
+                strongSelf.vpnMenuStatus = AMEMenuStatusDisabled;
             }
             [strongSelf updateMenuStatusSigns];
         });

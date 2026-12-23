@@ -1,6 +1,7 @@
 #import "LauncherPrefJITViewController.h"
 #import "LauncherPreferences.h"
 #import "jit/BuiltinJIT.h"
+#import "jit/DirectConnection.h"
 #import "jit/LoopbackVPN.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
@@ -18,6 +19,7 @@
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateStatus:) name:BuiltinJITStatusDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateStatus:) name:LoopbackVPNStatusDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateStatus:) name:DirectConnectionStatusDidChangeNotification object:nil];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -25,11 +27,13 @@
     // Listening before the user turns WireGuard on lets the first handshake
     // land here and flips the status row to connected on its own.
     [LoopbackVPN.shared start];
+    [DirectConnection.shared refreshStatus];
     [self.tableView reloadData];
     [self.loopbackStatusTimer invalidate];
     __weak LauncherPrefJITViewController *weakSelf = self;
     self.loopbackStatusTimer = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *timer) {
         [LoopbackVPN.shared refreshStatus];
+        [DirectConnection.shared refreshStatus];
         [weakSelf.tableView reloadData];
     }];
 }
@@ -51,11 +55,11 @@
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return localize(section == 0 ? @"jit.loopback.section" : @"jit.method.builtin", nil);
+    return section == 0 ? localize(@"Connection", nil) : localize(@"jit.method.builtin", nil);
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 0) return localize(@"jit.loopback.footer", nil);
+    if (section == 0) return localize(@"On Wi-Fi or with Personal Hotspot on, Amethyst connects directly and no VPN is needed. On cellular data alone, turn on the Loopback VPN below or open Personal Hotspot. WireGuard setup is one-time.", nil);
     NSString *reason = BuiltinJIT.unavailableReason;
     if (reason) return reason;
     if (BuiltinJIT.isRunningInLiveContainer) return localize(@"jit.livecontainer.note", nil);
@@ -63,6 +67,9 @@
 }
 
 - (NSString *)loopbackStatusText {
+    if (DirectConnection.shared.status == DirectConnectionStatusReachable) {
+        return localize(@"Direct connection is on. No VPN is needed.", nil);
+    }
     switch (LoopbackVPN.shared.status) {
         case LoopbackVPNStatusWireGuardConnected:
             return localize(@"jit.loopback.status.wireguard_connected", nil);
@@ -76,14 +83,17 @@
             return [NSString stringWithFormat:localize(@"jit.loopback.status.error", nil),
                 LoopbackVPN.shared.lastErrorDescription ?: @""];
         default:
-            return localize(@"jit.loopback.status.off", nil);
+            if (DirectConnection.shared.status == DirectConnectionStatusUnknown) {
+                return localize(@"Checking the connection…", nil);
+            }
+            return localize(@"Not connected. Join Wi-Fi or open Personal Hotspot, or turn on LocalDevVPN / WireGuard Loopback below.", nil);
     }
 }
 
 - (UITableViewCell *)loopbackCellForRow:(NSInteger)row {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     cell.textLabel.numberOfLines = cell.detailTextLabel.numberOfLines = 0;
-    NSArray *titles = @[@"jit.loopback.status.title", @"jit.loopback.step1.title", @"jit.loopback.step2.title",
+    NSArray *titles = @[@"Connection", @"jit.loopback.step1.title", @"jit.loopback.step2.title",
         @"jit.loopback.step3.title", @"jit.loopback.localdev.title"];
     NSArray *details = @[[self loopbackStatusText], localize(@"jit.loopback.step1.detail", nil),
         localize(@"jit.loopback.step2.detail", nil), localize(@"jit.loopback.step3.detail", nil),

@@ -3,6 +3,7 @@
 #import "LauncherPrefMemoryLimitViewController.h"
 #import "LauncherPreferences.h"
 #import "jit/BuiltinJIT.h"
+#import "jit/DirectConnection.h"
 #import "jit/LoopbackVPN.h"
 #import "utils.h"
 
@@ -40,13 +41,16 @@ typedef NS_ENUM(NSInteger, AMESetupStatus) {
         name:BuiltinJITStatusDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(statusDidChange:)
         name:LoopbackVPNStatusDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(statusDidChange:)
+        name:DirectConnectionStatusDidChangeNotification object:nil];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    // Same as the JIT screen: listening lets a WireGuard handshake flip
-    // the JIT sign to a check on its own.
+    // Same as the JIT screen: listening lets a WireGuard handshake or a
+    // direct-connection probe flip the JIT sign to a check on its own.
     [LoopbackVPN.shared start];
+    [DirectConnection.shared refreshStatus];
     self.memoryLimitStatus = AMESetupStatusLoading;
     self.jitStatus = AMESetupStatusLoading;
     [self.tableView reloadData];
@@ -55,6 +59,7 @@ typedef NS_ENUM(NSInteger, AMESetupStatus) {
     __weak LauncherSetupViewController *weakSelf = self;
     self.statusTimer = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *timer) {
         [LoopbackVPN.shared refreshStatus];
+        [DirectConnection.shared refreshStatus];
         [weakSelf refreshStatus];
     }];
 }
@@ -81,22 +86,25 @@ typedef NS_ENUM(NSInteger, AMESetupStatus) {
         BOOL hasPairing = jit.hasPairingFile;
         NSString *jitStatusText = jit.status;
         LoopbackVPNStatus vpn = LoopbackVPN.shared.status;
+        DirectConnectionStatus direct = DirectConnection.shared.status;
         dispatch_async(dispatch_get_main_queue(), ^{
             LauncherSetupViewController *strongSelf = weakSelf;
             if (!strongSelf) return;
             strongSelf.memoryLimitStatus = memoryEnabled ? AMESetupStatusEnabled : AMESetupStatusDisabled;
-            if (jitBusy || vpn == LoopbackVPNStatusWireGuardWaiting || vpn == LoopbackVPNStatusUnknown) {
+            if (jitBusy || direct == DirectConnectionStatusUnknown ||
+                vpn == LoopbackVPNStatusWireGuardWaiting || vpn == LoopbackVPNStatusUnknown) {
                 strongSelf.jitStatus = AMESetupStatusLoading;
             } else if (jitUnavailable || !hasPairing) {
                 strongSelf.jitStatus = AMESetupStatusDisabled;
-            } else if (vpn == LoopbackVPNStatusWireGuardConnected ||
+            } else if (direct == DirectConnectionStatusReachable ||
+                       vpn == LoopbackVPNStatusWireGuardConnected ||
                        vpn == LoopbackVPNStatusLocalDevVPNConnected ||
                        [jitStatusText isEqualToString:localize(@"jit.status.prepared", nil)] ||
                        [jitStatusText isEqualToString:localize(@"jit.status.attached", nil)]) {
                 // Setup is ready; JIT itself attaches when a game launches.
                 strongSelf.jitStatus = AMESetupStatusEnabled;
             } else {
-                // Pairing exists but no loopback VPN is connected yet.
+                // Pairing exists but neither direct connection nor VPN yet.
                 strongSelf.jitStatus = AMESetupStatusDisabled;
             }
             [strongSelf.tableView reloadData];
