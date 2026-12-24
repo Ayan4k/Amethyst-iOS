@@ -9,6 +9,9 @@
 
 @interface LauncherPrefJITViewController ()
 @property(nonatomic, strong) NSTimer *loopbackStatusTimer;
+// The document picker serves both pairing imports; this says which one
+// the picked file belongs to.
+@property(nonatomic) BOOL importingClassicPairingFile;
 @end
 
 @implementation LauncherPrefJITViewController
@@ -48,22 +51,42 @@
 
 - (void)updateStatus:(NSNotification *)notification { [self.tableView reloadData]; }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
+// Sections: 0 Connection, 1 No VPN, 2 WireGuard, 3 Built-in StikJIT.
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 4; }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return section == 0 ? 5 : 8;
+    switch (section) {
+        case 0: return 1;
+        case 1: return BuiltinJIT.shared.hasClassicPairingFile ? 3 : 2;
+        case 2: return 4;
+        default: return 8;
+    }
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return section == 0 ? localize(@"Connection", nil) : localize(@"jit.method.builtin", nil);
+    switch (section) {
+        case 0: return localize(@"Connection", nil);
+        case 1: return localize(@"No VPN", nil);
+        case 2: return localize(@"WireGuard", nil);
+        default: return localize(@"jit.method.builtin", nil);
+    }
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 0) return localize(@"On Wi-Fi or with Personal Hotspot on, Amethyst connects directly and no VPN is needed. On cellular data alone, turn on the Loopback VPN below or open Personal Hotspot. WireGuard setup is one-time.", nil);
-    NSString *reason = BuiltinJIT.unavailableReason;
-    if (reason) return reason;
-    if (BuiltinJIT.isRunningInLiveContainer) return localize(@"jit.livecontainer.note", nil);
-    return localize(@"jit.setup.instructions", nil);
+    switch (section) {
+        case 0:
+            return localize(@"On Wi-Fi or with Personal Hotspot on, Amethyst can reach this device directly. For JIT without a VPN, import a Classic pairing file below. On cellular data alone, turn on the Loopback VPN below or open Personal Hotspot.", nil);
+        case 1:
+            return localize(@"The Classic pairing file is stored only on this device. Keep it private and do not share it.", nil);
+        case 2:
+            return nil;
+        default: {
+            NSString *reason = BuiltinJIT.unavailableReason;
+            if (reason) return reason;
+            if (BuiltinJIT.isRunningInLiveContainer) return localize(@"jit.livecontainer.note", nil);
+            return localize(@"jit.setup.instructions", nil);
+        }
+    }
 }
 
 - (NSString *)loopbackStatusText {
@@ -90,17 +113,56 @@
     }
 }
 
-- (UITableViewCell *)loopbackCellForRow:(NSInteger)row {
+- (UITableViewCell *)connectionCell {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     cell.textLabel.numberOfLines = cell.detailTextLabel.numberOfLines = 0;
-    NSArray *titles = @[@"Connection", @"jit.loopback.step1.title", @"jit.loopback.step2.title",
+    cell.textLabel.text = localize(@"Connection", nil);
+    cell.detailTextLabel.text = [self loopbackStatusText];
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    cell.userInteractionEnabled = NO;
+    return cell;
+}
+
+- (UITableViewCell *)noVPNCellForRow:(NSInteger)row {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    cell.textLabel.numberOfLines = cell.detailTextLabel.numberOfLines = 0;
+    BuiltinJIT *jit = BuiltinJIT.shared;
+    BOOL available = BuiltinJIT.unavailableReason == nil;
+    switch (row) {
+        case 0:
+            cell.textLabel.text = localize(@"Optional on Wi-Fi", nil);
+            cell.detailTextLabel.text = localize(@"On Wi-Fi, Amethyst can connect without a VPN. To use this, import a Classic pairing file from a computer one time. Without it, use WireGuard below.", nil);
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.userInteractionEnabled = NO;
+            break;
+        case 1:
+            cell.textLabel.text = localize(@"Import classic pairing file", nil);
+            cell.detailTextLabel.text = jit.classicPairingFileName ?: localize(@"No classic pairing file imported yet.", nil);
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            cell.userInteractionEnabled = available && !jit.busy;
+            break;
+        default:
+            cell.textLabel.text = localize(@"Remove classic pairing file", nil);
+            cell.textLabel.textColor = UIColor.systemRedColor;
+            cell.userInteractionEnabled = available && !jit.busy;
+            break;
+    }
+    // The explanation row stays legible while an operation is running.
+    cell.textLabel.enabled = cell.userInteractionEnabled || row == 0;
+    return cell;
+}
+
+- (UITableViewCell *)wireGuardCellForRow:(NSInteger)row {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    cell.textLabel.numberOfLines = cell.detailTextLabel.numberOfLines = 0;
+    NSArray *titles = @[@"jit.loopback.step1.title", @"jit.loopback.step2.title",
         @"jit.loopback.step3.title", @"jit.loopback.localdev.title"];
-    NSArray *details = @[[self loopbackStatusText], localize(@"jit.loopback.step1.detail", nil),
+    NSArray *details = @[localize(@"jit.loopback.step1.detail", nil),
         localize(@"jit.loopback.step2.detail", nil), localize(@"jit.loopback.step3.detail", nil),
         localize(@"jit.loopback.localdev.detail", nil)];
     cell.textLabel.text = localize(titles[row], nil);
     cell.detailTextLabel.text = details[row];
-    if (row == 0 || row == 4) {
+    if (row == 3) {
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         cell.userInteractionEnabled = NO;
     } else {
@@ -111,7 +173,9 @@
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-    if (indexPath.section == 0) return [self loopbackCellForRow:indexPath.row];
+    if (indexPath.section == 0) return [self connectionCell];
+    if (indexPath.section == 1) return [self noVPNCellForRow:indexPath.row];
+    if (indexPath.section == 2) return [self wireGuardCellForRow:indexPath.row];
     cell.textLabel.numberOfLines = cell.detailTextLabel.numberOfLines = 0;
     BuiltinJIT *jit = BuiltinJIT.shared;
     BOOL available = BuiltinJIT.unavailableReason == nil;
@@ -134,7 +198,7 @@
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             break;
         case 3:
-            cell.userInteractionEnabled &= jit.hasPairingFile;
+            cell.userInteractionEnabled &= (jit.hasPairingFile || jit.hasClassicPairingFile);
             break;
         case 4:
             cell.detailTextLabel.text = localize(jit.txmPresent ? (jit.txmPresent.boolValue ? @"jit.txm.present" : @"jit.txm.absent") : @"jit.txm.unknown", nil);
@@ -202,12 +266,12 @@
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (indexPath.section == 0) {
+    if (indexPath.section == 2) {
         UITableViewCell *cell = [tableView cellForRowAtIndexPath:indexPath];
         switch (indexPath.row) {
-            case 1: [self openWireGuardAppStore]; break;
-            case 2: [self showLoopbackImportInstructionsFromCell:cell]; break;
-            case 3: {
+            case 0: [self openWireGuardAppStore]; break;
+            case 1: [self showLoopbackImportInstructionsFromCell:cell]; break;
+            case 2: {
                 UIAlertController *alert = [UIAlertController
                     alertControllerWithTitle:localize(@"jit.loopback.step3.title", nil)
                     message:localize(@"jit.loopback.step3.message", nil)
@@ -231,6 +295,30 @@
             showDialog(localize(@"Error", nil), error.localizedDescription);
         }
     };
+    if (indexPath.section == 1) {
+        switch (indexPath.row) {
+            case 1: {
+                self.importingClassicPairingFile = YES;
+                UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
+                picker.delegate = self;
+                picker.allowsMultipleSelection = NO;
+                [self presentViewController:picker animated:YES completion:nil];
+                break;
+            }
+            case 2: {
+                UIAlertController *alert = [UIAlertController alertControllerWithTitle:localize(@"Remove classic pairing file", nil) message:localize(@"Remove the Classic pairing file from this device? You can import it again later.", nil) preferredStyle:UIAlertControllerStyleAlert];
+                [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:nil]];
+                [alert addAction:[UIAlertAction actionWithTitle:localize(@"Remove classic pairing file", nil) style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+                    NSError *error;
+                    [BuiltinJIT.shared removeClassicPairingFile:&error];
+                    completion(error);
+                }]];
+                [self presentViewController:alert animated:YES completion:nil];
+                break;
+            }
+        }
+        return;
+    }
     switch (indexPath.row) {
         case 1: {
             if (BuiltinJIT.shared.pairing) { [BuiltinJIT.shared cancelOnDevicePairing]; break; }
@@ -244,6 +332,7 @@
             break;
         }
         case 2: {
+            self.importingClassicPairingFile = NO;
             UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
             picker.delegate = self;
             picker.allowsMultipleSelection = NO;
@@ -267,12 +356,21 @@
 }
 
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    BOOL classic = self.importingClassicPairingFile;
+    self.importingClassicPairingFile = NO;
     if (!urls.count) return;
     NSError *error;
-    if (![BuiltinJIT.shared importPairingFile:urls.firstObject error:&error]) {
+    BOOL imported = classic
+        ? [BuiltinJIT.shared importClassicPairingFile:urls.firstObject error:&error]
+        : [BuiltinJIT.shared importPairingFile:urls.firstObject error:&error];
+    if (!imported) {
         showDialog(localize(@"Error", nil), error.localizedDescription);
     }
     [self.tableView reloadData];
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    self.importingClassicPairingFile = NO;
 }
 
 @end
