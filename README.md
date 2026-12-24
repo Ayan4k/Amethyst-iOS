@@ -48,6 +48,12 @@
 > [!IMPORTANT]
 > If you run Amethyst inside **LiveContainer**, make sure the **Help process** option is turned **on** in LiveContainer before you start.
 
+| Situation | WireGuard | No VPN | LocalDevVPN |
+|---|---|---|---|
+| Wi-Fi | ✅ | ✅ | ✅ |
+| Cellular | ❌ | ✅ with Hotspot | ✅ turn VPN on, turn cellular off, launch, then turn cellular back on |
+| Offline | ❌ | ❌ | ✅ turn VPN on with cellular first, then go offline and launch |
+
 ### 🚫🌐 No VPN (optional, one-time setup)
 
 On **Wi-Fi** or **Personal Hotspot**, you can play without WireGuard or LocalDevVPN. Import a **classic pairing file** once:
