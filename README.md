@@ -48,9 +48,23 @@
 > [!IMPORTANT]
 > If you run Amethyst inside **LiveContainer**, make sure the **Help process** option is turned **on** in LiveContainer before you start.
 
+### 🚫🌐 No VPN (optional, one-time setup)
+
+On **Wi-Fi** or **Personal Hotspot**, you can play without WireGuard or LocalDevVPN. Import a **classic pairing file** once:
+
+1. 💻 Connect your iPhone to a computer with a cable and tap **Trust** on the iPhone.
+2. 📄 Get the classic pairing file on the computer with [**iLoader**](https://github.com/nab138/iloader), then copy it to your iPhone.
+3. 📥 In Amethyst, go to **Setup → JIT setup → No VPN** and tap **Import classic pairing file**.
+4. ✅ Connect to Wi-Fi or turn on Personal Hotspot, then press **Play**. No VPN is needed.
+
+> [!IMPORTANT]
+> The classic pairing file must come from a computer. The **RemotePairing** file created on iOS 27 will not work for No VPN.
+>
+> Wi-Fi or Personal Hotspot alone will not work without the classic pairing file.
+
 ### 🌐 Loopback VPN (one-time setup)
 
-Amethyst needs a loopback VPN so it can talk to your own device. Set it up once:
+If you don't import a classic pairing file, Amethyst needs a loopback VPN so it can talk to your own device. Set it up once:
 
 1. 📥 In **Setup → JIT setup**, tap **Step 1** to download the official **WireGuard** app from the App Store. It's free.
 2. 📄 Tap **Step 2** and share **Loopback.conf** to WireGuard. Tap **Allow** if iOS asks to add a VPN configuration.
@@ -62,7 +76,3 @@ Amethyst needs a loopback VPN so it can talk to your own device. Set it up once:
 
 > [!IMPORTANT]
 > Keep the VPN on while preparing or launching the game. Use Wi-Fi when possible; WireGuard Loopback may not work on cellular data or in Airplane Mode.
-
-<!-- push permission test -->
-<!-- browser upload test via GitHub web UI -->
-
