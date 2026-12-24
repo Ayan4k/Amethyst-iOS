@@ -49,10 +49,12 @@
 > If you run Amethyst inside **LiveContainer**, make sure the **Help process** option is turned **on** in LiveContainer before you start.
 
 | Situation | WireGuard | No VPN | LocalDevVPN |
-|---|---|---|---|
+|:---:|:---:|:---:|:---:|
 | Wi-Fi | ✅ | ✅ | ✅ |
-| Cellular | ❌ | ✅ with Hotspot | ✅ turn VPN on, turn cellular off, launch, then turn cellular back on |
-| Offline | ❌ | ❌ | ✅ turn VPN on with cellular first, then go offline and launch |
+| Cellular | ❌ | ✅ with Hotspot | ✅ with trick below |
+| Offline | ❌ | ❌ | ✅ with trick below |
+
+LocalDevVPN trick: turn VPN on with cellular, turn cellular off, launch, then turn cellular back on.
 
 ### 🚫🌐 No VPN (optional, one-time setup)
 
