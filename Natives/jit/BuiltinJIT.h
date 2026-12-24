@@ -10,6 +10,10 @@ extern NSNotificationName const BuiltinJITStatusDidChangeNotification;
 @property(nonatomic, readonly) BOOL pairing;
 @property(nonatomic, readonly) BOOL hasPairingFile;
 @property(nonatomic, readonly, nullable) NSString *pairingFileName;
+// Classic pairing file for the no-VPN path, stored separately from the
+// RemotePairing file above.
+@property(nonatomic, readonly) BOOL hasClassicPairingFile;
+@property(nonatomic, readonly, nullable) NSString *classicPairingFileName;
 @property(nonatomic, readonly) NSString *status;
 @property(nonatomic, readonly, nullable) NSNumber *txmPresent;
 
@@ -21,6 +25,8 @@ extern NSNotificationName const BuiltinJITStatusDidChangeNotification;
 - (void)cancelOnDevicePairing;
 - (BOOL)importPairingFile:(NSURL *)url error:(NSError **)error;
 - (BOOL)removePairingFile:(NSError **)error;
+- (BOOL)importClassicPairingFile:(NSURL *)url error:(NSError **)error;
+- (BOOL)removeClassicPairingFile:(NSError **)error;
 - (void)prepareWithCompletion:(void (^)(NSError * _Nullable error))completion;
 - (void)resetDDIWithCompletion:(void (^)(NSError * _Nullable error))completion;
 // The ready callback runs when the host can start its existing JIT protocol.

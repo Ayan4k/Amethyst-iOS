@@ -12,6 +12,19 @@ NSNotificationName const BuiltinJITStatusDidChangeNotification = @"BuiltinJITSta
 static NSString *const RequestKey = @"amethyst-jit-request";
 static NSString *const ResponseKey = @"amethyst-jit-response";
 
+// Every helper is kept for the life of the app, together with the
+// callbacks set on it. A debugger session can stay attached long after
+// an operation reports success, and releasing the helper (or letting a
+// late callback fire into freed state) crashed the app after an
+// otherwise successful run. The generation guard still decides which
+// callbacks may act, so retained stale helpers stay inert.
+static NSMutableArray *RetainedHelpers(void) {
+    static NSMutableArray *helpers;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ helpers = [NSMutableArray new]; });
+    return helpers;
+}
+
 // NSExtension is SPI. The helper uses a classic extension point so sideloaders
 // can rewrite its bundle identifier together with the containing application.
 @interface NSObject (AmethystJITExtension)
@@ -100,6 +113,34 @@ static NSString *const ResponseKey = @"amethyst-jit-response";
 
 - (BOOL)hasPairingFile { return self.pairingFileName != nil; }
 
+// The Classic pairing file is a full trust credential, so it lives in
+// its own Keychain item, completely separate from the RemotePairing
+// file. Its contents are never logged.
+- (NSMutableDictionary *)classicPairingQuery {
+    return [@{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrService: [NSBundle.mainBundle.bundleIdentifier stringByAppendingString:@".StikJIT"],
+        (__bridge id)kSecAttrAccount: @"classicPairingFile"} mutableCopy];
+}
+
+- (NSData *)classicPairingData {
+    NSMutableDictionary *query = self.classicPairingQuery;
+    query[(__bridge id)kSecReturnData] = @YES;
+    CFTypeRef result = NULL;
+    OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
+    return status == errSecSuccess ? CFBridgingRelease(result) : nil;
+}
+
+- (NSString *)classicPairingFileName {
+    NSMutableDictionary *query = self.classicPairingQuery;
+    query[(__bridge id)kSecReturnAttributes] = @YES;
+    CFTypeRef result = NULL;
+    if (SecItemCopyMatching((__bridge CFDictionaryRef)query, &result) != errSecSuccess) return nil;
+    NSDictionary *attributes = CFBridgingRelease(result);
+    return attributes[(__bridge id)kSecAttrLabel] ?: @"classicPairingFile.plist";
+}
+
+- (BOOL)hasClassicPairingFile { return self.classicPairingFileName != nil; }
+
 static NSError *JITError(NSString *message) {
     return [NSError errorWithDomain:@"AmethystStikJIT" code:1 userInfo:@{NSLocalizedDescriptionKey: message}];
 }
@@ -176,6 +217,40 @@ static NSError *JITUserFacingError(NSString *message) {
     return YES;
 }
 
+- (BOOL)importClassicPairingFile:(NSURL *)url error:(NSError **)error {
+    if (self.busy) { if (error) *error = JITError(localize(@"jit.error.busy", nil)); return NO; }
+    BOOL scoped = [url startAccessingSecurityScopedResource];
+    NSData *data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:error];
+    if (scoped) [url stopAccessingSecurityScopedResource];
+    if (!data) return NO;
+    id plist = data.length <= 2 * 1024 * 1024 ? [NSPropertyListSerialization propertyListWithData:data options:0 format:nil error:nil] : nil;
+    NSDictionary *record = [plist isKindOfClass:NSDictionary.class] ? plist : nil;
+    // A Classic record is identified by its host identity and
+    // certificates. Check key names and types only; never log values.
+    if (![record[@"HostID"] isKindOfClass:NSString.class] || ![record[@"HostID"] length] ||
+        ![record[@"HostCertificate"] isKindOfClass:NSData.class] || ![record[@"HostCertificate"] length] ||
+        ![record[@"HostPrivateKey"] isKindOfClass:NSData.class] || ![record[@"HostPrivateKey"] length] ||
+        ![record[@"RootCertificate"] isKindOfClass:NSData.class] || ![record[@"RootCertificate"] length]) {
+        if (error) *error = JITError(localize(@"This is not a Classic pairing file. Pick the Classic pairing file created on a computer.", nil));
+        return NO;
+    }
+    NSDictionary *values = @{(__bridge id)kSecValueData: data,
+        (__bridge id)kSecAttrLabel: url.lastPathComponent,
+        (__bridge id)kSecAttrAccessible: (__bridge id)kSecAttrAccessibleWhenUnlockedThisDeviceOnly};
+    NSMutableDictionary *query = self.classicPairingQuery;
+    OSStatus status = SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)values);
+    if (status == errSecItemNotFound) {
+        [query addEntriesFromDictionary:values];
+        status = SecItemAdd((__bridge CFDictionaryRef)query, NULL);
+    }
+    if (status != errSecSuccess) {
+        if (error) *error = [NSError errorWithDomain:NSOSStatusErrorDomain code:status userInfo:nil];
+        return NO;
+    }
+    [self publishStatus:localize(@"Classic pairing file imported.", nil)];
+    return YES;
+}
+
 + (NSString *)onDevicePairingUnavailableReason {
     NSString *reason = self.unavailableReason;
     if (reason) return reason;
@@ -245,6 +320,17 @@ static NSError *JITUserFacingError(NSString *message) {
     return YES;
 }
 
+- (BOOL)removeClassicPairingFile:(NSError **)error {
+    if (self.busy) { if (error) *error = JITError(localize(@"jit.error.busy", nil)); return NO; }
+    OSStatus status = SecItemDelete((__bridge CFDictionaryRef)self.classicPairingQuery);
+    if (status != errSecSuccess && status != errSecItemNotFound) {
+        if (error) *error = [NSError errorWithDomain:NSOSStatusErrorDomain code:status userInfo:nil];
+        return NO;
+    }
+    [self publishStatus:localize(@"Classic pairing file removed.", nil)];
+    return YES;
+}
+
 - (void)prepareWithCompletion:(void (^)(NSError *))completion {
     [self runOperation:@"prepare" completion:completion];
 }
@@ -263,15 +349,23 @@ static NSError *JITUserFacingError(NSString *message) {
     if (!reason && self.busy) reason = localize(@"jit.error.busy", nil);
     if (!reason && !getEntitlementValue(@"get-task-allow")) reason = localize(@"jit.error.signing", nil);
     NSData *pairing = nil;
+    NSData *classicPairing = nil;
     if (!reason && ![operation isEqualToString:@"resetDDI"]) {
         pairing = self.pairingData;
-        if (!pairing.length) reason = localize(@"jit.error.pairing_missing", nil);
+        classicPairing = self.classicPairingData;
+        // Either file is enough: the helper tries the no-VPN Classic
+        // path first when it has one and falls back to the VPN path.
+        if (!pairing.length && !classicPairing.length) reason = localize(@"jit.error.pairing_missing", nil);
     }
     if (reason) { completion(JITError(reason)); return; }
 
     NSMutableDictionary *request = [@{@"operation": operation, @"targetPID": @(getpid()),
         @"forceScript": @(getPrefBool(@"jit.force_script"))} mutableCopy];
     if (pairing) request[@"pairingData"] = pairing;
+    if (classicPairing) request[@"classicPairingData"] = classicPairing;
+    if (![operation isEqualToString:@"resetDDI"]) {
+        NSLog(@"[Connection] classic pairing file %@", classicPairing.length ? @"present" : @"missing");
+    }
     // Tell the helper what the app's own lockdownd probe found. The
     // helper still discovers and targets its own candidate; this is
     // only so a helper that sees a different address (or none) than
@@ -306,6 +400,7 @@ static NSError *JITUserFacingError(NSString *message) {
     NSString *identifier = [NSBundle bundleWithURL:self.class.helperURL].bundleIdentifier;
     id helper = [extensionClass extensionWithIdentifier:identifier error:&error];
     if (!helper) { completion(error ?: JITHelperStartError()); return; }
+    [RetainedHelpers() addObject:helper];
 
     // Hand the WireGuard responder to the helper process.  Attaching the
     // debugger suspends every thread in this process, so a responder
@@ -431,7 +526,8 @@ static NSError *JITUserFacingError(NSString *message) {
     self.completion = nil;
     self.generation = nil;
     self.requestIdentifier = nil;
-    self.helper = nil;
+    // Deliberately keep self.helper (and the static retained copy):
+    // the helper and its callbacks live for the whole app lifetime.
     self.busy = NO;
     NSString *successKey = self.enabling ? @"jit.status.enabled" : ([self.operation isEqualToString:@"resetDDI"] ? @"jit.status.reset" : @"jit.status.prepared");
     [self publishStatus:error ? error.localizedDescription : localize(successKey, nil)];
