@@ -4,22 +4,23 @@
 #import "UIKit+AFNetworking.h"
 #import "UIKit+hook.h"
 #import "WFWorkflowProgressView.h"
+#import "modpack/CurseForgeAPI.h"
+#import "modpack/ModpackAPI.h"
 #import "modpack/ModrinthAPI.h"
 #import "config.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
 #include <dlfcn.h>
 
-#define kCurseForgeGameIDMinecraft 432
-#define kCurseForgeClassIDModpack 4471
-#define kCurseForgeClassIDMod 6
-
 @interface ModpackInstallViewController()<UIContextMenuInteractionDelegate>
 @property(nonatomic) UISearchController *searchController;
+@property(nonatomic) UISegmentedControl *providerToggle;
 @property(nonatomic) UIMenu *currentMenu;
 @property(nonatomic) NSMutableArray *list;
 @property(nonatomic) NSMutableDictionary *filters;
-@property ModrinthAPI *modrinth;
+@property(nonatomic) ModpackAPI *api;
+@property(nonatomic) NSUInteger searchGeneration;
+@property(nonatomic) BOOL isLoading;
 @end
 
 @implementation ModpackInstallViewController
@@ -27,44 +28,88 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
 
-    //NSString *curseforgeAPIKey = CONFIG_CURSEFORGE_API_KEY;
     self.searchController = [[UISearchController alloc] initWithSearchResultsController:nil];
     self.searchController.searchResultsUpdater = self;
     self.searchController.obscuresBackgroundDuringPresentation = NO;
     self.navigationItem.searchController = self.searchController;
-    self.modrinth = [ModrinthAPI new];
+
+    self.api = [ModrinthAPI new];
+    self.providerToggle = [[UISegmentedControl alloc] initWithItems:@[@"Modrinth", @"CurseForge"]];
+    self.providerToggle.selectedSegmentIndex = 0;
+    self.providerToggle.accessibilityLabel = @"Modpack provider";
+    self.providerToggle.accessibilityIdentifier = @"modpack-provider";
+    [self.providerToggle addTarget:self action:@selector(providerChanged:)
+        forControlEvents:UIControlEventValueChanged];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, 52)];
+    self.providerToggle.translatesAutoresizingMaskIntoConstraints = NO;
+    [header addSubview:self.providerToggle];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.providerToggle.topAnchor constraintEqualToAnchor:header.topAnchor constant:10],
+        [self.providerToggle.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:16],
+        [self.providerToggle.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-16],
+        [self.providerToggle.heightAnchor constraintEqualToConstant:32],
+    ]];
+    self.tableView.tableHeaderView = header;
+
     self.filters = @{
         @"isModpack": @(YES),
+        @"contentType": @"modpack",
         @"name": @" "
         // mcVersion
     }.mutableCopy;
     [self updateSearchResults];
 }
 
-- (void)loadSearchResultsWithPrevList:(BOOL)prevList {
-    NSString *name = self.searchController.searchBar.text;
-    if (!prevList && [self.filters[@"name"] isEqualToString:name]) {
+- (void)providerChanged:(UISegmentedControl *)sender {
+    self.api = sender.selectedSegmentIndex == 1 ? [CurseForgeAPI new] : [ModrinthAPI new];
+    self.list = [NSMutableArray new];
+    [self.tableView reloadData];
+    // Same search text, different provider: force a fresh first page.
+    [self loadSearchResultsWithPrevList:NO force:YES];
+}
+
+- (ModpackAPI *)apiForItem:(NSDictionary *)item {
+    // Details and installs follow the pack's own provider, not whichever
+    // segment happens to be selected when the menu is tapped.
+    return [item[@"provider"] isEqualToString:@"curseforge"] ?
+        [CurseForgeAPI new] : [ModrinthAPI new];
+}
+
+- (void)loadSearchResultsWithPrevList:(BOOL)prevList force:(BOOL)force {
+    NSString *name = self.searchController.searchBar.text ?: @"";
+    if (!prevList && !force && [self.filters[@"name"] isEqualToString:name]) {
         return;
     }
 
+    NSUInteger generation = ++self.searchGeneration;
+    ModpackAPI *api = self.api;
+    NSMutableDictionary *filters = self.filters.mutableCopy;
+    filters[@"name"] = name;
+    NSMutableArray *previous = prevList ? self.list : nil;
     [self switchToLoadingState];
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        self.filters[@"name"] = name;
-        self.list = [self.modrinth searchModWithFilters:self.filters previousPageResult:prevList ? self.list : nil];
+        NSMutableArray *result = [api searchModWithFilters:filters previousPageResult:previous];
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (self.list) {
-                [self switchToReadyState];
-                [self.tableView reloadData];
-            } else {
-                showDialog(localize(@"Error", nil), self.modrinth.lastError.localizedDescription);
-                [self actionClose];
+            if (generation != self.searchGeneration) return;
+            self.filters[@"name"] = name;
+            [self switchToReadyState];
+            if (result) {
+                self.list = result;
+            } else if (!prevList) {
+                self.list = [NSMutableArray new];
+            }
+            [self.tableView reloadData];
+            if (!result) {
+                // Stay on the screen so the other provider is one tap away.
+                showDialog(localize(@"Error", nil),
+                    api.lastError.localizedDescription ?: @"Modpack search failed.");
             }
         });
     });
 }
 
 - (void)updateSearchResults {
-    [self loadSearchResultsWithPrevList:NO];
+    [self loadSearchResultsWithPrevList:NO force:NO];
 }
 
 - (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
@@ -82,6 +127,8 @@
     [indicator startAnimating];
     self.navigationController.modalInPresentation = YES;
     self.tableView.allowsSelection = NO;
+    self.providerToggle.enabled = NO;
+    self.isLoading = YES;
 }
 
 - (void)switchToReadyState {
@@ -90,6 +137,8 @@
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(actionClose)];
     self.navigationController.modalInPresentation = NO;
     self.tableView.allowsSelection = YES;
+    self.providerToggle.enabled = YES;
+    self.isLoading = NO;
 }
 
 #pragma mark UIContextMenu
@@ -132,8 +181,8 @@
     UIImage *fallbackImage = [UIImage imageNamed:@"DefaultProfile"];
     [cell.imageView setImageWithURL:[NSURL URLWithString:item[@"imageUrl"]] placeholderImage:fallbackImage];
 
-    if (!self.modrinth.reachedLastPage && indexPath.row == self.list.count-1) {
-        [self loadSearchResultsWithPrevList:YES];
+    if (!self.isLoading && !self.api.reachedLastPage && self.list.count && indexPath.row == (NSInteger)self.list.count-1) {
+        [self loadSearchResultsWithPrevList:YES force:YES];
     }
 
     return cell;
@@ -141,13 +190,15 @@
 
 - (void)showDetails:(NSDictionary *)details atIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:indexPath];
+    ModpackAPI *api = [self apiForItem:details];
 
     NSMutableArray<UIAction *> *menuItems = [[NSMutableArray alloc] init];
     [details[@"versionNames"] enumerateObjectsUsingBlock:
     ^(NSString *name, NSUInteger i, BOOL *stop) {
         NSString *nameWithVersion = name;
-        NSString *mcVersion = details[@"mcVersionNames"][i];
-        if (![name hasSuffix:mcVersion]) {
+        NSString *mcVersion = i < [details[@"mcVersionNames"] count] ?
+            details[@"mcVersionNames"][i] : nil;
+        if (mcVersion.length && ![name hasSuffix:mcVersion]) {
             nameWithVersion = [NSString stringWithFormat:@"%@ - %@", name, mcVersion];
         }
         [menuItems addObject:[UIAction
@@ -156,8 +207,14 @@
             handler:^(UIAction *action) {
             [self actionClose];
             NSString *tmpIconPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"icon.png"];
-                [UIImagePNGRepresentation([cell.imageView.image _imageWithSize:CGSizeMake(40, 40)]) writeToFile:tmpIconPath atomically:YES];
-            [self.modrinth installModpackFromDetail:self.list[indexPath.row] atIndex:i];
+            NSData *iconData = cell.imageView.image ?
+                UIImagePNGRepresentation([cell.imageView.image _imageWithSize:CGSizeMake(40, 40)]) : nil;
+            if (iconData) {
+                [iconData writeToFile:tmpIconPath atomically:YES];
+            } else {
+                [NSFileManager.defaultManager removeItemAtPath:tmpIconPath error:nil];
+            }
+            [api installModpackFromDetail:details atIndex:i];
         }]];
     }];
 
@@ -168,21 +225,29 @@
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    NSDictionary *item = self.list[indexPath.row];
+    NSMutableDictionary *item = self.list[indexPath.row];
+    if (![item isKindOfClass:NSMutableDictionary.class]) {
+        item = item.mutableCopy;
+        self.list[indexPath.row] = item;
+    }
     if ([item[@"versionDetailsLoaded"] boolValue]) {
         [self showDetails:item atIndexPath:indexPath];
         return;
     }
     [tableView deselectRowAtIndexPath:indexPath animated:NO];
     [self switchToLoadingState];
-dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        [self.modrinth loadDetailsOfMod:self.list[indexPath.row]];
+    ModpackAPI *api = [self apiForItem:item];
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        [api loadDetailsOfMod:item];
         dispatch_async(dispatch_get_main_queue(), ^{
             [self switchToReadyState];
+            NSUInteger row = [self.list indexOfObjectIdenticalTo:item];
+            if (row == NSNotFound) return;
             if ([item[@"versionDetailsLoaded"] boolValue]) {
-                [self showDetails:item atIndexPath:indexPath];
+                [self showDetails:item atIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
             } else {
-                showDialog(localize(@"Error", nil), self.modrinth.lastError.localizedDescription);
+                showDialog(localize(@"Error", nil),
+                    api.lastError.localizedDescription ?: @"Could not load this modpack's versions.");
             }
         });
     });
