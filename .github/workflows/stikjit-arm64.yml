@@ -251,7 +251,7 @@ jobs:
         run: |
           export PATH="$RUNNER_TEMP/tools/bin:/usr/local/bin:$PATH"
           variant="$(cat scripts/gl4es-patches/variant.txt 2>/dev/null | tr -d '[:space:]' || true)"
-          if [ -n "$variant" ]; then app_version="6.7-$variant"; else app_version="6.7"; fi
+          if [ -n "$variant" ]; then app_version="7.0-$variant"; else app_version="7.0"; fi
           echo "building version $app_version"
           make -j$(sysctl -n hw.ncpu) BOOTJDK="$BOOTJDK" VERSION="$app_version" dsym package PLATFORM=2
           make -j$(sysctl -n hw.ncpu) BOOTJDK="$BOOTJDK" VERSION="$app_version" dsym package PLATFORM=2 TROLLSTORE_JIT_ENT=1
@@ -261,17 +261,17 @@ jobs:
 
       - name: Rename artifacts
         run: |
-          mv artifacts/org.angelauramc.amethyst-*-ios.ipa artifacts/org.angelauramc.amethyst-ios-6.7.ipa
-          mv artifacts/org.angelauramc.amethyst-*-ios-trollstore.tipa artifacts/org.angelauramc.amethyst-ios-trollstore-6.7.tipa
+          mv artifacts/org.angelauramc.amethyst-*-ios.ipa artifacts/org.angelauramc.amethyst-ios-7.0.ipa
+          mv artifacts/org.angelauramc.amethyst-*-ios-trollstore.tipa artifacts/org.angelauramc.amethyst-ios-trollstore-7.0.tipa
 
       - name: Upload regular ipa
         uses: actions/upload-artifact@main
         with:
-          name: org.angelauramc.amethyst-ios-6.7.ipa
-          path: artifacts/org.angelauramc.amethyst-ios-6.7.ipa
+          name: org.angelauramc.amethyst-ios-7.0.ipa
+          path: artifacts/org.angelauramc.amethyst-ios-7.0.ipa
 
       - name: Upload regular tipa
         uses: actions/upload-artifact@main
         with:
-          name: org.angelauramc.amethyst-ios-trollstore-6.7.tipa
-          path: artifacts/org.angelauramc.amethyst-ios-trollstore-6.7.tipa
+          name: org.angelauramc.amethyst-ios-trollstore-7.0.tipa
+          path: artifacts/org.angelauramc.amethyst-ios-trollstore-7.0.tipa
