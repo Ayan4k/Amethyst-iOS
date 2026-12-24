@@ -1,7 +1,11 @@
 #import <Foundation/Foundation.h>
 #import "CurseForgeAPI.h"
+#import "MinecraftResourceDownloadTask.h"
 #import "ModrinthSearchFilters.h"
+#import "PLProfiles.h"
+#import "utils.h"
 #import <Security/Security.h>
+#include <stdlib.h>
 
 static NSString *CFString(id value) { return [value isKindOfClass:NSString.class] ? value : @""; }
 // Bundled default key (publicly published, per owner) so CurseForge uses
@@ -199,7 +203,9 @@ static NSNumber *CFLoader(NSDictionary *filters) {
         if ([item[@"authors"] isKindOfClass:NSArray.class]) for (id author in item[@"authors"]) if ([author isKindOfClass:NSDictionary.class] && CFString(author[@"name"]).length) [authors addObject:author[@"name"]];
         NSDictionary *logo = [item[@"logo"] isKindOfClass:NSDictionary.class] ? item[@"logo"] : @{};
         NSDictionary *links = [item[@"links"] isKindOfClass:NSDictionary.class] ? item[@"links"] : @{};
-        [result addObject:@{@"id": CFIdentifier(item[@"id"]), @"provider": @"curseforge", @"contentType": [ModrinthSearchFilters contentTypeForFilters:filters], @"title": CFString(item[@"name"]), @"description": CFString(item[@"summary"]), @"author": [authors componentsJoinedByString:@", "], @"imageUrl": CFString(logo[@"thumbnailUrl"]), @"websiteUrl": CFString(links[@"websiteUrl"])}];
+        // Mutable like Modrinth hits: the modpack screen stores loaded
+        // version details back into the item it was given.
+        [result addObject:@{@"id": CFIdentifier(item[@"id"]), @"provider": @"curseforge", @"contentType": [ModrinthSearchFilters contentTypeForFilters:filters], @"title": CFString(item[@"name"]), @"description": CFString(item[@"summary"]), @"author": [authors componentsJoinedByString:@", "], @"imageUrl": CFString(logo[@"thumbnailUrl"]), @"websiteUrl": CFString(links[@"websiteUrl"])}.mutableCopy];
     }
     NSDictionary *pagination = [response[@"pagination"] isKindOfClass:NSDictionary.class] ? response[@"pagination"] : @{};
     self.reachedLastPage = !hits.count || previous.count + hits.count >= MIN(10000, CFUnsigned(pagination[@"totalCount"]));
@@ -264,5 +270,332 @@ static NSNumber *CFLoader(NSDictionary *filters) {
 - (NSDictionary *)versionForID:(NSString *)versionID projectID:(NSString *)projectID {
     id response = [self getEndpoint:[NSString stringWithFormat:@"mods/%@/files/%@", projectID, versionID] params:nil];
     return [response isKindOfClass:NSDictionary.class] ? [self.class versionFromFile:response[@"data"]] : nil;
+}
+
+#pragma mark - Modpacks
+
+// Same detail shape ModrinthAPI fills in, so the modpack screen and the
+// download task do not care which provider a pack came from.
+- (void)loadDetailsOfMod:(NSMutableDictionary *)item {
+    if (![item isKindOfClass:NSMutableDictionary.class]) {
+        self.lastError = [NSError errorWithDomain:@"CurseForge" code:3 userInfo:@{NSLocalizedDescriptionKey: @"This modpack could not be opened."}];
+        return;
+    }
+    NSString *projectID = CFIdentifier(item[@"id"]);
+    if (!projectID.length) {
+        self.lastError = [NSError errorWithDomain:@"CurseForge" code:3 userInfo:@{NSLocalizedDescriptionKey: @"This modpack could not be opened."}];
+        return;
+    }
+    NSArray<NSDictionary *> *versions = [self versionsForProject:projectID filters:@{@"contentType": @"modpack"}];
+    if (!versions) return;
+
+    NSMutableArray<NSString *> *names = [NSMutableArray new];
+    NSMutableArray<NSString *> *mcNames = [NSMutableArray new];
+    NSMutableArray<NSNumber *> *sizes = [NSMutableArray new];
+    NSMutableArray<NSString *> *urls = [NSMutableArray new];
+    NSMutableArray<NSString *> *hashes = [NSMutableArray new];
+    for (NSDictionary *version in versions) {
+        NSDictionary *file = [version[@"files"] isKindOfClass:NSArray.class] ?
+            [version[@"files"] firstObject] : nil;
+        NSString *url = CFString(file[@"url"]);
+        // Server packs and files CurseForge will not hand out never reach
+        // the version menu; picking one could only fail later.
+        if (![file isKindOfClass:NSDictionary.class] || !url.length ||
+            CFBool(version[@"downloadUnavailable"])) {
+            continue;
+        }
+        NSString *name = CFString(version[@"name"]);
+        if (!name.length) name = CFString(version[@"version_number"]);
+        if (!name.length) name = CFString(file[@"filename"]);
+        NSArray *games = [version[@"game_versions"] isKindOfClass:NSArray.class] ?
+            version[@"game_versions"] : @[];
+        NSDictionary *hashMap = [file[@"hashes"] isKindOfClass:NSDictionary.class] ?
+            file[@"hashes"] : @{};
+        [names addObject:name.length ? name : @"Modpack"];
+        [mcNames addObject:CFString(games.firstObject)];
+        [sizes addObject:[file[@"size"] isKindOfClass:NSNumber.class] ? file[@"size"] : @0];
+        [urls addObject:url];
+        // Empty, not NSNull: the download task reads sha.length directly.
+        [hashes addObject:CFString(hashMap[@"sha1"])];
+    }
+    if (!names.count) {
+        self.lastError = [NSError errorWithDomain:@"CurseForge" code:4 userInfo:@{NSLocalizedDescriptionKey: @"This modpack has no downloadable versions."}];
+        return;
+    }
+    item[@"versionNames"] = names;
+    item[@"mcVersionNames"] = mcNames;
+    item[@"versionSizes"] = sizes;
+    item[@"versionUrls"] = urls;
+    item[@"versionHashes"] = hashes;
+    item[@"versionDetailsLoaded"] = @(YES);
+}
+
+// Resolve manifest files[] entries (projectID + fileID) to downloadable
+// files. Batch first so a 200-mod pack is a couple of requests, not 200;
+// a batch the mirror refuses falls back to one request per file, but a
+// batch that timed out does not (that would multiply an already long wait).
+- (NSDictionary<NSNumber *, NSDictionary *> *)resolvePackFiles:(NSArray<NSDictionary *> *)entries
+                                                    downloader:(MinecraftResourceDownloadTask *)downloader {
+    NSMutableDictionary<NSNumber *, NSDictionary *> *resolved = [NSMutableDictionary new];
+    NSUInteger chunkSize = 100;
+    for (NSUInteger start = 0; start < entries.count; start += chunkSize) {
+        if (downloader.isCancelled || downloader.progress.cancelled) return nil;
+        NSArray<NSDictionary *> *chunk = [entries subarrayWithRange:
+            NSMakeRange(start, MIN(chunkSize, entries.count - start))];
+        NSMutableArray<NSNumber *> *fileIDs = [NSMutableArray new];
+        for (NSDictionary *entry in chunk) [fileIDs addObject:entry[@"fileID"]];
+
+        // Above 120 so the shared request layer does not retry a timeout.
+        self.requestTimeout = 121;
+        NSArray *files = [self listFromResponse:
+            [self postEndpoint:@"mods/files" params:@{@"fileIds": fileIDs}]];
+        BOOL timedOut = [self.lastError.domain isEqual:NSURLErrorDomain] &&
+            self.lastError.code == NSURLErrorTimedOut;
+        if (files) {
+            for (id file in files) {
+                NSDictionary *version = [self.class versionFromFile:file];
+                NSNumber *fileID = [file isKindOfClass:NSDictionary.class] &&
+                    [file[@"id"] isKindOfClass:NSNumber.class] ? file[@"id"] : nil;
+                if (version && fileID) resolved[fileID] = version;
+            }
+        } else if (timedOut) {
+            return nil;
+        }
+        for (NSDictionary *entry in chunk) {
+            if (resolved[entry[@"fileID"]]) continue;
+            if (downloader.isCancelled || downloader.progress.cancelled) return nil;
+            NSDictionary *version = [self versionForID:CFIdentifier(entry[@"fileID"])
+                                             projectID:CFIdentifier(entry[@"projectID"])];
+            if (version) resolved[entry[@"fileID"]] = version;
+        }
+    }
+    return resolved;
+}
+
+- (void)downloader:(MinecraftResourceDownloadTask *)downloader submitDownloadTasksFromPackage:(NSString *)packagePath toPath:(NSString *)destPath {
+    NSError *error;
+    UZKArchive *archive = [[UZKArchive alloc] initWithPath:packagePath error:&error];
+    if (error) {
+        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:localize(@"content.modpack.error_open", nil), error.localizedDescription]];
+        return;
+    }
+
+    NSData *manifestData = [archive extractDataFromFile:@"manifest.json" error:&error];
+    NSDictionary *manifest = manifestData ?
+        [NSJSONSerialization JSONObjectWithData:manifestData options:kNilOptions error:&error] : nil;
+    if (![manifest isKindOfClass:NSDictionary.class] ||
+        ![CFString(manifest[@"manifestType"]) isEqualToString:@"minecraftModpack"]) {
+        [downloader finishDownloadWithErrorString:
+            @"This file is not a valid CurseForge modpack: manifest.json is missing or is not a Minecraft modpack manifest."];
+        return;
+    }
+
+    // A local pack is untrusted input: validate everything the install
+    // relies on, and resolve every file, before downloading or writing.
+    NSString *packName = CFString(manifest[@"name"]);
+    if (!packName.length) packName = destPath.lastPathComponent;
+    NSDictionary *minecraft = [manifest[@"minecraft"] isKindOfClass:NSDictionary.class] ?
+        manifest[@"minecraft"] : nil;
+    NSString *minecraftVersion = CFString(minecraft[@"version"]);
+    NSArray *manifestFiles = manifest[@"files"];
+    if (!minecraftVersion.length || ![manifestFiles isKindOfClass:NSArray.class]) {
+        [downloader finishDownloadWithErrorString:
+            @"This CurseForge modpack is missing its Minecraft version or file list."];
+        return;
+    }
+
+    NSMutableDictionary *dependencies = [@{@"minecraft": minecraftVersion} mutableCopy];
+    id modLoaders = minecraft[@"modLoaders"];
+    if (modLoaders && ![modLoaders isKindOfClass:NSArray.class]) {
+        [downloader finishDownloadWithErrorString:
+            @"This CurseForge modpack has an invalid mod loader list."];
+        return;
+    }
+    NSString *loaderID = nil;
+    for (id loader in (NSArray *)modLoaders ?: @[]) {
+        if (![loader isKindOfClass:NSDictionary.class]) continue;
+        NSString *candidate = CFString(loader[@"id"]);
+        if (!candidate.length) continue;
+        if (!loaderID) loaderID = candidate;
+        if (CFBool(loader[@"primary"])) { loaderID = candidate; break; }
+    }
+    if ([(NSArray *)modLoaders count] && !loaderID) {
+        [downloader finishDownloadWithErrorString:
+            @"This CurseForge modpack does not name a mod loader Amethyst can install."];
+        return;
+    }
+    if (loaderID) {
+        // Loader ids look like forge-47.2.0 / fabric-0.15.11; translate to
+        // the dependency keys ModpackUtils already understands.
+        NSRange separator = [loaderID rangeOfString:@"-"];
+        NSString *loaderName = separator.location == NSNotFound ? loaderID.lowercaseString :
+            [loaderID substringToIndex:separator.location].lowercaseString;
+        NSString *loaderVersion = separator.location == NSNotFound ? @"" :
+            [loaderID substringFromIndex:separator.location + 1];
+        NSString *dependencyKey = @{@"forge": @"forge", @"neoforge": @"neoforge",
+            @"fabric": @"fabric-loader", @"quilt": @"quilt-loader"}[loaderName];
+        if (!dependencyKey || !loaderVersion.length) {
+            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:
+                @"This modpack needs a loader Amethyst does not install from modpacks yet: %@", loaderID]];
+            return;
+        }
+        dependencies[dependencyKey] = loaderVersion;
+    }
+    NSDictionary<NSString *, NSString *> *depInfo = [ModpackUtils infoForDependencies:dependencies];
+    if (!depInfo[@"id"]) {
+        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:
+            @"This modpack needs a loader Amethyst does not install from modpacks yet: %@",
+            loaderID ?: @"unknown"]];
+        return;
+    }
+
+    NSString *overrides = CFString(manifest[@"overrides"]);
+    if (!overrides.length) overrides = @"overrides";
+    if ([overrides hasPrefix:@"/"] || [overrides.pathComponents containsObject:@".."]) {
+        [downloader finishDownloadWithErrorString:
+            @"This CurseForge modpack has an invalid overrides folder."];
+        return;
+    }
+
+    // Optional files (required: false) install too, like Modrinth packs:
+    // the whole pack the author shipped, no questions asked.
+    NSMutableArray<NSDictionary *> *entries = [NSMutableArray new];
+    NSMutableSet<NSNumber *> *seenFileIDs = [NSMutableSet new];
+    for (id entry in manifestFiles) {
+        if (![entry isKindOfClass:NSDictionary.class]) {
+            [downloader finishDownloadWithErrorString:
+                @"This CurseForge modpack has an invalid file entry."];
+            return;
+        }
+        long long projectID = CFUnsigned(entry[@"projectID"]);
+        long long fileID = CFUnsigned(entry[@"fileID"]);
+        if (projectID <= 0 || fileID <= 0) {
+            [downloader finishDownloadWithErrorString:
+                @"This CurseForge modpack has an invalid file entry."];
+            return;
+        }
+        if ([seenFileIDs containsObject:@(fileID)]) continue;
+        [seenFileIDs addObject:@(fileID)];
+        [entries addObject:@{@"projectID": @(projectID), @"fileID": @(fileID)}];
+    }
+
+    NSDictionary<NSNumber *, NSDictionary *> *resolved =
+        [self resolvePackFiles:entries downloader:downloader];
+    if (downloader.isCancelled || downloader.progress.cancelled) return;
+    if (!resolved) {
+        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:
+            @"Could not get this modpack's file list from CurseForge: %@",
+            self.lastError.localizedDescription ?: @"unknown error"]];
+        return;
+    }
+
+    // Download URLs come from the CurseForge API only, never from the zip,
+    // so a local file cannot point downloads anywhere else. Files whose
+    // downloadUrl CurseForge withholds already carry CDN candidates from
+    // versionFromFile:.
+    NSMutableArray<NSDictionary *> *plan = [NSMutableArray new];
+    NSMutableSet<NSString *> *seenPaths = [NSMutableSet new];
+    for (NSDictionary *entry in entries) {
+        NSDictionary *version = resolved[entry[@"fileID"]];
+        NSDictionary *file = [version[@"files"] isKindOfClass:NSArray.class] ?
+            [version[@"files"] firstObject] : nil;
+        NSString *fileName = CFString(file[@"filename"]);
+        NSString *url = CFString(file[@"url"]);
+        if (!version || ![CFString(version[@"project_id"]) isEqualToString:CFIdentifier(entry[@"projectID"])] ||
+            ![file isKindOfClass:NSDictionary.class] || !url.length ||
+            CFBool(version[@"downloadUnavailable"])) {
+            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:
+                @"A file in this modpack is not available for download: %@",
+                fileName.length ? fileName : CFIdentifier(entry[@"fileID"])]];
+            return;
+        }
+        if (!fileName.length || ![fileName.lastPathComponent isEqualToString:fileName] ||
+            [fileName isEqualToString:@"."] || [fileName isEqualToString:@".."] ||
+            [fileName containsString:@"\\"]) {
+            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:
+                @"This modpack has an invalid file name: %@", fileName ?: @"(no name)"]];
+            return;
+        }
+        NSString *relativePath = [@"mods" stringByAppendingPathComponent:fileName];
+        NSString *path = [ModpackUtils safePathForRelativePath:relativePath withinDirectory:destPath];
+        if (!path) {
+            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:
+                @"This modpack has an invalid file entry: %@", relativePath]];
+            return;
+        }
+        if ([seenPaths containsObject:path.lowercaseString]) continue;
+        [seenPaths addObject:path.lowercaseString];
+        NSDictionary *hashMap = [file[@"hashes"] isKindOfClass:NSDictionary.class] ?
+            file[@"hashes"] : @{};
+        [plan addObject:@{@"url": url,
+            @"size": [file[@"size"] isKindOfClass:NSNumber.class] ? file[@"size"] : @0,
+            @"sha": CFString(hashMap[@"sha1"]),
+            @"path": path,
+            @"relativePath": relativePath}];
+    }
+
+    downloader.progress.totalUnitCount = plan.count;
+    // Profile name decided up front: the loader install queued below
+    // needs it, and it must be queued before any file download can
+    // finish the progress (a fully cached pack finishes instantly).
+    PLProfiles *profiles = PLProfiles.current;
+    NSString *profileName = packName;
+    for (NSUInteger suffix = 2; profiles.profiles[profileName]; suffix++) {
+        profileName = [NSString stringWithFormat:@"%@ %lu", packName, (unsigned long)suffix];
+    }
+    [ModpackUtils queueLoaderInstallIfNeededForDepInfo:depInfo
+                                            downloader:downloader
+                                           profileName:profileName];
+    for (NSDictionary *item in plan) {
+        if (downloader.isCancelled || downloader.progress.cancelled) return;
+        NSURLSessionDownloadTask *task = [downloader createDownloadTask:item[@"url"]
+            size:[item[@"size"] unsignedLongLongValue]
+            sha:[item[@"sha"] length] ? item[@"sha"] : nil
+            altName:nil toPath:item[@"path"]];
+        if (task) {
+            [downloader.fileList addObject:item[@"relativePath"]];
+            [task resume];
+        } else if (!downloader.progress.cancelled) {
+            downloader.progress.completedUnitCount++;
+        } else {
+            return; // cancelled
+        }
+    }
+
+    [ModpackUtils archive:archive extractDirectory:overrides toPath:destPath error:&error];
+    if (error) {
+        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:localize(@"content.modpack.error_overrides", nil), error.localizedDescription]];
+        return;
+    }
+
+    // Delete package cache
+    [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
+
+    // Download dependency client json (if available)
+    if (depInfo[@"json"]) {
+        NSString *jsonPath = [NSString stringWithFormat:@"%1$s/versions/%2$@/%2$@.json", getenv("GAME_DIR"), depInfo[@"id"]];
+        NSURLSessionDownloadTask *task = [downloader createDownloadTask:depInfo[@"json"] size:0 sha:nil altName:nil toPath:jsonPath];
+        [task resume];
+    }
+    // Forge/NeoForge: the loader installer jar was queued with the
+    // pack files above and runs headless after every download finishes.
+
+    // Create profile under the name decided above.
+    NSMutableDictionary *profile = @{
+        @"gameDir": [NSString stringWithFormat:@"./custom_gamedir/%@", destPath.lastPathComponent],
+        @"name": profileName,
+        @"lastVersionId": depInfo[@"id"]
+    }.mutableCopy;
+    // The online flow drops the pack icon in tmp; a local pack has none,
+    // so only attach an icon when that file really exists.
+    NSData *iconData = [NSData dataWithContentsOfFile:
+        [NSTemporaryDirectory() stringByAppendingPathComponent:@"icon.png"]];
+    if (iconData.length) {
+        profile[@"icon"] = [NSString stringWithFormat:@"data:image/png;base64,%@",
+            [iconData base64EncodedStringWithOptions:0]];
+    }
+    profiles.profiles[profileName] = profile;
+    profiles.selectedProfileName = profileName;
+    NSLog(@"[ModpackDL] Installed %@ as profile %@ (%@)", packName, profileName, depInfo[@"id"]);
 }
 @end

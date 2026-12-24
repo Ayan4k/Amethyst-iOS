@@ -165,8 +165,20 @@ static unsigned long long MRUnsigned(id value) {
     }
 
     PLProfiles *profiles = PLProfiles.current;
+    // Profile name decided up front: the loader install queued below
+    // needs it, and it must be queued before any file download can
+    // finish the progress (a fully cached pack finishes instantly).
+    // Never overwrite an existing profile that shares the pack's name;
+    // number the new one instead.
+    NSString *profileName = packName;
+    for (NSUInteger suffix = 2; profiles.profiles[profileName]; suffix++) {
+        profileName = [NSString stringWithFormat:@"%@ %lu", packName, (unsigned long)suffix];
+    }
 
     downloader.progress.totalUnitCount = indexFiles.count;
+    [ModpackUtils queueLoaderInstallIfNeededForDepInfo:depInfo
+                                            downloader:downloader
+                                           profileName:profileName];
     for (NSDictionary *indexFile in indexFiles) {
         if (![indexFile isKindOfClass:NSDictionary.class]) continue;
         // Server-only files never belong in a client profile.
@@ -220,14 +232,10 @@ static unsigned long long MRUnsigned(id value) {
         NSURLSessionDownloadTask *task = [downloader createDownloadTask:depInfo[@"json"] size:0 sha:nil altName:nil toPath:jsonPath];
         [task resume];
     }
-    // TODO: automation for Forge
+    // Forge/NeoForge: the loader installer jar was queued with the
+    // pack files above and runs headless after every download finishes.
 
-    // Create profile. Never overwrite an existing profile that happens
-    // to share the pack's name; number the new one instead.
-    NSString *profileName = packName;
-    for (NSUInteger suffix = 2; profiles.profiles[profileName]; suffix++) {
-        profileName = [NSString stringWithFormat:@"%@ %lu", packName, (unsigned long)suffix];
-    }
+    // Create profile under the name decided above.
     NSMutableDictionary *profile = @{
         @"gameDir": [NSString stringWithFormat:@"./custom_gamedir/%@", destPath.lastPathComponent],
         @"name": profileName,
