@@ -145,9 +145,12 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
                 return url
             }
             // Transport: try Classic no-VPN first when a Classic
-            // pairing record and a Wi-Fi (en0) address are available —
-            // the LDProbe-proven lockdownd/CoreDeviceProxy route over
-            // a mapped lo0 socket, no VPN involved. The mapped-proxy
+            // pairing record and a local interface address are
+            // available — the LDProbe-proven lockdownd/CoreDeviceProxy
+            // route over a mapped lo0 socket, no VPN involved. Wi-Fi
+            // (en0) is preferred; when Wi-Fi is absent the Personal
+            // Hotspot bridge (bridge100) is used instead, exactly as
+            // LDProbe proved on device. The mapped-proxy
             // RemotePairing attempt that used to run here is gone: the
             // RSD service rejects a connection from the device to
             // itself in every socket shape tried (Test builds
@@ -155,7 +158,12 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
             // starts falls back to the loopback VPN at 10.7.0.1
             // (WireGuard or LocalDevVPN) exactly as before.
             let candidates = directCandidates()
-            let wifi = candidates.last(where: { $0.interface == "en0" })
+            // Ordered for Classic: en0 first, then hotspot bridges.
+            // If the first fails before the script starts, the next
+            // candidate is tried before the VPN fallback.
+            let classicCandidates = candidates.filter { $0.interface == "en0" }
+                + candidates.filter { $0.interface != "en0" }
+            let classicCandidate = classicCandidates.first
             note("helper interfaces: " + (candidates.isEmpty
                 ? "no Wi-Fi/hotspot candidate"
                 : candidates.map { "\($0.interface)=\($0.address)" }.joined(separator: ", ")))
@@ -166,14 +174,14 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
             if let appInterface = request["directInterface"] as? String,
                let appAddress = request["directAddress"] as? String {
                 note("app direct candidate: \(appInterface)=\(appAddress)" +
-                     (wifi.map { $0.address == appAddress ? " (matches helper)" : " (helper chose \($0.interface)=\($0.address))" }
-                      ?? " (helper found no en0)"))
+                     (classicCandidate.map { $0.address == appAddress ? " (matches helper)" : " (helper chose \($0.interface)=\($0.address))" }
+                      ?? " (helper found no Wi-Fi/hotspot interface)"))
             } else {
                 note("app reported no reachable direct candidate")
             }
-            let classicAvailable = classicPairing?.isEmpty == false && wifi != nil
-            if classicPairing?.isEmpty == false && wifi == nil {
-                classicFailure = "Classic no-VPN unavailable: no Wi-Fi (en0) interface"
+            let classicAvailable = classicPairing?.isEmpty == false && classicCandidate != nil
+            if classicPairing?.isEmpty == false && classicCandidate == nil {
+                classicFailure = "Classic no-VPN unavailable: no Wi-Fi or Personal Hotspot interface"
                 note("\(classicFailure!), falling back to loopback VPN")
             } else if classicPairing == nil || classicPairing?.isEmpty == true {
                 note("no Classic pairing record in request; loopback VPN only")
@@ -189,24 +197,30 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
                 note("loopback responder bind failed (\(bindError)); Classic attempt continues, VPN fallback unavailable")
             }
             if operation == "prepare" {
-                if classicAvailable, let classicPairing, let wifi {
+                if classicAvailable, let classicPairing {
                     currentTransport = "classic no-VPN"
-                    let classicStart = Date()
-                    note("trying Classic no-VPN prepare via en0=\(wifi.address), no VPN")
-                    do {
-                        try StikJIT.prepareClassicNoVPN(
-                            classicPairingData: classicPairing,
-                            interfaceAddress: wifi.address, log: note)
-                        note("Classic no-VPN prepare succeeded in \(elapsed(since: classicStart))")
-                        return response(true, "The device is ready.")
-                    } catch {
-                        // Prepare never starts the script, so falling
-                        // back to the VPN (which also installs the DDI
-                        // if Classic found it missing) is always safe.
-                        classicFailure = "Classic no-VPN prepare via en0=\(wifi.address) "
-                            + "failed after \(elapsed(since: classicStart)): "
-                            + error.localizedDescription
-                        note("\(classicFailure!), falling back to loopback VPN")
+                    for candidate in classicCandidates {
+                        let classicStart = Date()
+                        note("trying Classic no-VPN prepare via \(candidate.interface)=\(candidate.address), no VPN")
+                        do {
+                            try StikJIT.prepareClassicNoVPN(
+                                classicPairingData: classicPairing,
+                                interfaceAddress: candidate.address, log: note)
+                            note("Classic no-VPN prepare succeeded via \(candidate.interface) in \(elapsed(since: classicStart))")
+                            return response(true, "The device is ready.")
+                        } catch {
+                            // Prepare never starts the script, so
+                            // trying the next interface, then falling
+                            // back to the VPN (which also installs
+                            // the DDI if Classic found it missing),
+                            // is always safe.
+                            let failureText = "Classic no-VPN prepare via \(candidate.interface)=\(candidate.address) "
+                                + "failed after \(elapsed(since: classicStart)): "
+                                + error.localizedDescription
+                            classicFailure = [classicFailure, failureText]
+                                .compactMap { $0 }.joined(separator: "\n")
+                            note("\(failureText); trying next interface or loopback VPN")
+                        }
                     }
                 }
                 if bindError != 0 {
@@ -243,30 +257,39 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
             // is exactly what scriptStarted exists to prevent. A
             // Classic failure before the script falls back to the
             // loopback VPN enable below, unchanged.
-            if classicAvailable, let classicPairing, let wifi {
+            if classicAvailable, let classicPairing {
                 currentTransport = "classic no-VPN"
-                let classicStart = Date()
-                note("trying Classic no-VPN enable via en0=\(wifi.address), no VPN")
-                do {
-                    try StikJIT.enableClassicNoVPN(
-                        classicPairingData: classicPairing,
-                        interfaceAddress: wifi.address,
-                        targetPID: pid, scriptBase64: script, log: note)
-                    note("Classic no-VPN JIT enable finished in \(elapsed(since: classicStart))")
-                    // On TXM devices this returns only after the host's script detaches.
-                    return response(true, "JIT session completed.")
-                } catch let error as AmethystClassicNoVPNError where error.scriptStarted {
-                    classicFailure = "Classic no-VPN enable via en0=\(wifi.address) "
-                        + "failed after \(elapsed(since: classicStart)): "
-                        + error.localizedDescription
-                    note(classicFailure!)
-                    throw failure(classicFailure!)
-                } catch {
-                    classicFailure = "Classic no-VPN enable via en0=\(wifi.address) "
-                        + "failed before the JIT script started, after "
-                        + "\(elapsed(since: classicStart)): "
-                        + error.localizedDescription
-                    note("\(classicFailure!), falling back to loopback VPN")
+                for candidate in classicCandidates {
+                    let classicStart = Date()
+                    note("trying Classic no-VPN enable via \(candidate.interface)=\(candidate.address), no VPN")
+                    do {
+                        try StikJIT.enableClassicNoVPN(
+                            classicPairingData: classicPairing,
+                            interfaceAddress: candidate.address,
+                            targetPID: pid, scriptBase64: script, log: note)
+                        note("Classic no-VPN JIT enable finished via \(candidate.interface) in \(elapsed(since: classicStart))")
+                        // On TXM devices this returns only after the host's script detaches.
+                        return response(true, "JIT session completed.")
+                    } catch let error as AmethystClassicNoVPNError where error.scriptStarted {
+                        // The script started on this interface: never
+                        // retry on another interface or the VPN, the
+                        // debugger may already be attached.
+                        let failureText = "Classic no-VPN enable via \(candidate.interface)=\(candidate.address) "
+                            + "failed after \(elapsed(since: classicStart)): "
+                            + error.localizedDescription
+                        classicFailure = [classicFailure, failureText]
+                            .compactMap { $0 }.joined(separator: "\n")
+                        note(classicFailure!)
+                        throw failure(classicFailure!)
+                    } catch {
+                        let failureText = "Classic no-VPN enable via \(candidate.interface)=\(candidate.address) "
+                            + "failed before the JIT script started, after "
+                            + "\(elapsed(since: classicStart)): "
+                            + error.localizedDescription
+                        classicFailure = [classicFailure, failureText]
+                            .compactMap { $0 }.joined(separator: "\n")
+                        note("\(failureText); trying next interface or loopback VPN")
+                    }
                 }
             }
             if bindError != 0 {
@@ -305,13 +328,12 @@ final class AmethystJITHelperHandler: NSObject, NSExtensionRequestHandling {
         NSError(domain: "AmethystJITHelper", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
 
-    // The device's own address on a local interface the Classic
-    // no-VPN transport can target: Wi-Fi (en0) is the proven one.
-    // The Personal Hotspot bridge (bridge100) is still listed for
-    // logging, but Classic is not attempted over it until it is
-    // proven there. Cellular pdp_ip* is point-to-point and never
-    // loops back locally, so it is not a candidate; that case stays
-    // on the loopback VPN.
+    // The device's own addresses on local interfaces the Classic
+    // no-VPN transport can target: Wi-Fi (en0) and the Personal
+    // Hotspot bridge (bridge100), both proven on device in LDProbe.
+    // Cellular pdp_ip* is point-to-point and never loops back
+    // locally, so it is not a candidate; that case stays on the
+    // loopback VPN.
     private static func directCandidates() -> [(interface: String, address: String)] {
         var interfaces: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&interfaces) == 0, let first = interfaces else { return [] }
