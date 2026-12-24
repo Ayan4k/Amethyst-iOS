@@ -84,9 +84,9 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
                 [self actionCreateModpackProfile];
             }],
         [UIAction
-            actionWithTitle:@"Import .mrpack" image:[UIImage systemImageNamed:@"square.and.arrow.down.on.square"]
-            identifier:@"import_mrpack" handler:^(UIAction *action) {
-                [self actionImportMrpack];
+            actionWithTitle:@"Import modpack" image:[UIImage systemImageNamed:@"square.and.arrow.down.on.square"]
+            identifier:@"import_modpack" handler:^(UIAction *action) {
+                [self actionImportModpack];
             }],
         [UIAction
             actionWithTitle:localize(@"backup.profile.import_action", nil)
@@ -226,9 +226,10 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
     [self presentNavigatedViewController:vc];
 }
 
-- (void)actionImportMrpack {
+- (void)actionImportModpack {
     // .mrpack has no registered UTI, so accept data and let the
-    // installer validate modrinth.index.json inside the zip.
+    // installer tell Modrinth and CurseForge packs apart by the
+    // manifest inside the zip.
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
         initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
     picker.delegate = self;

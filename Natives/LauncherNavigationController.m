@@ -28,6 +28,7 @@
 #import "jit/LoopbackVPN.h"
 
 #import <objc/runtime.h>
+#include <stdlib.h>
 #include <sys/time.h>
 
 static void *ProgressObserverContext = &ProgressObserverContext;
@@ -1361,8 +1362,11 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         [self.progressVC dismissModalViewControllerAnimated:NO];
 
         // A version download that launches the game must not start the
-        // next queued download into the game process.
-        [DownloadQueueManager.sharedManager finishJob:job suppressPump:task.metadata != nil];
+        // next queued download into the game process. Same for a
+        // modpack whose Forge/NeoForge installer is about to run: it
+        // starts a JVM in this process and asks for a restart after.
+        [DownloadQueueManager.sharedManager finishJob:job
+            suppressPump:task.metadata != nil || task.pendingLoaderInstall != nil];
         if (task.metadata) {
             __block NSDictionary *metadata = task.metadata;
             // Branded loading overlay instead of the black game surface
@@ -1388,6 +1392,79 @@ static void *ProgressObserverContext = &ProgressObserverContext;
             }];
         } else {
             [self reloadProfileList];
+            NSDictionary *loaderInstall = task.pendingLoaderInstall;
+            task.pendingLoaderInstall = nil;
+            if (loaderInstall &&
+                [NSFileManager.defaultManager fileExistsAtPath:loaderInstall[@"path"]]) {
+                // The pack needed Forge/NeoForge and it was not installed:
+                // its official installer jar downloaded with the pack,
+                // now run it through the same headless path as the
+                // Forge screen (JIT, processors, profile writing).
+                NSLog(@"[ModpackDL] Installing %@ %@ for profile %@",
+                    loaderInstall[@"vendor"], loaderInstall[@"loaderVersion"],
+                    loaderInstall[@"profileName"]);
+                [self installForgeHeadlessWithPath:loaderInstall[@"path"]
+                                            vendor:loaderInstall[@"vendor"]
+                                  minecraftVersion:loaderInstall[@"minecraftVersion"]
+                                         presenter:self
+                                        completion:^(BOOL success, NSString *message) {
+                    [NSFileManager.defaultManager removeItemAtPath:loaderInstall[@"path"] error:nil];
+                    if (!success) {
+                        // The pack itself is installed; only the loader
+                        // failed, so say so instead of failing the pack.
+                        showDialog(@"Loader Installation Failed",
+                            [NSString stringWithFormat:
+                                @"The modpack was installed, but %@ %@ could not be installed automatically.\n\n%@\n\nInstall it from the %@ screen, then the pack profile will launch.",
+                                loaderInstall[@"vendor"], loaderInstall[@"loaderVersion"],
+                                message, loaderInstall[@"vendor"]]);
+                        return;
+                    }
+                    // The installer writes its own version id; if it is
+                    // not the id the pack profile points at (legacy
+                    // Forge shapes differ), repoint the profile at the
+                    // version folder that actually appeared.
+                    NSString *gameDir = @(getenv("GAME_DIR") ?: "");
+                    NSString *versionId = loaderInstall[@"versionId"];
+                    NSString *jsonPath = [NSString stringWithFormat:
+                        @"%@/versions/%@/%@.json", gameDir, versionId, versionId];
+                    if (![NSFileManager.defaultManager fileExistsAtPath:jsonPath]) {
+                        NSString *versionsDir = [gameDir stringByAppendingPathComponent:@"versions"];
+                        for (NSString *folder in [NSFileManager.defaultManager
+                                contentsOfDirectoryAtPath:versionsDir error:nil]) {
+                            if (![folder containsString:loaderInstall[@"loaderVersion"]]) continue;
+                            NSString *candidate = [NSString stringWithFormat:
+                                @"%@/%@/%@.json", versionsDir, folder, folder];
+                            if (![NSFileManager.defaultManager fileExistsAtPath:candidate]) continue;
+                            NSMutableDictionary *profile =
+                                PLProfiles.current.profiles[loaderInstall[@"profileName"]];
+                            if (profile) {
+                                NSLog(@"[ModpackDL] Repointing profile %@ from %@ to %@",
+                                    loaderInstall[@"profileName"], versionId, folder);
+                                profile[@"lastVersionId"] = folder;
+                                [PLProfiles.current save];
+                            }
+                            break;
+                        }
+                    }
+                    [self reloadProfileList];
+                    // Modern installers leave a JVM alive in this
+                    // process, so OK restarts the app like the Forge
+                    // screen does. The legacy native install needs no
+                    // restart and its message does not ask for one.
+                    BOOL restartRequired = [message containsString:@"Restart Amethyst"];
+                    UIAlertController *alert = [UIAlertController
+                        alertControllerWithTitle:@"Installation Complete"
+                        message:message
+                        preferredStyle:UIAlertControllerStyleAlert];
+                    [alert addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil)
+                        style:UIAlertActionStyleDefault
+                        handler:^(UIAlertAction *action) {
+                            if (restartRequired) exit(0);
+                        }]];
+                    UIViewController *presenter = self.presentedViewController ?: self;
+                    [presenter presentViewController:alert animated:YES completion:nil];
+                }];
+            }
         }
         [self refreshDownloadInteractionForTask:task];
     });

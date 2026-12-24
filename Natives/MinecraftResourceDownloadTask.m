@@ -1,6 +1,7 @@
 #include <CommonCrypto/CommonDigest.h>
 
 #import "authenticator/BaseAuthenticator.h"
+#import "installer/modpack/CurseForgeAPI.h"
 #import "installer/modpack/ModpackAPI.h"
 #import "installer/modpack/ModrinthAPI.h"
 #import "AFNetworking.h"
@@ -309,9 +310,15 @@
     NSString *url = modDetail[@"versionUrls"][selectedVersion];
     NSUInteger size = [modDetail[@"versionSizes"][selectedVersion] unsignedLongLongValue];
     NSString *sha = modDetail[@"versionHashes"][selectedVersion];
+    if (![sha isKindOfClass:NSString.class]) sha = nil;
     NSString *name = [[modDetail[@"title"] lowercaseString] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
     name = [name stringByReplacingOccurrencesOfString:@" " withString:@"_"];
     NSString *packagePath = [NSTemporaryDirectory() stringByAppendingFormat:@"/%@.zip", name];
+    if (!sha.length) {
+        // Without a hash, an old package with the same name in tmp would
+        // count as already downloaded and the wrong pack would install.
+        [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
+    }
 
     NSURLSessionDownloadTask *task = [self createDownloadTask:url size:size sha:sha altName:nil toPath:packagePath success:^{
         if (self.cancelled) return;
@@ -324,6 +331,42 @@
 - (void)installLocalModpackAtPath:(NSString *)packagePath {
     if (self.cancelled) return;
     [self prepareForDownload];
+
+    // Tell the pack apart by what is inside it, not by its extension:
+    // a CurseForge pack renamed .mrpack (or the other way round) still
+    // installs, and anything else gets a clear answer instead of a
+    // confusing failure deep inside one of the installers.
+    NSError *archiveError;
+    UZKArchive *archive = [[UZKArchive alloc] initWithPath:packagePath error:&archiveError];
+    if (archiveError) {
+        [self finishDownloadWithErrorString:[NSString stringWithFormat:
+            @"Could not open this file as a modpack: %@", archiveError.localizedDescription]];
+        return;
+    }
+    ModpackAPI *api = nil;
+    NSData *indexData = [archive extractDataFromFile:@"modrinth.index.json" error:nil];
+    if (indexData) {
+        api = [ModrinthAPI new];
+    } else {
+        NSData *manifestData = [archive extractDataFromFile:@"manifest.json" error:nil];
+        NSDictionary *manifest = manifestData ?
+            [NSJSONSerialization JSONObjectWithData:manifestData options:kNilOptions error:nil] : nil;
+        if ([manifest isKindOfClass:NSDictionary.class] &&
+            [manifest[@"manifestType"] isEqualToString:@"minecraftModpack"]) {
+            api = [CurseForgeAPI new];
+        } else if ([manifest isKindOfClass:NSDictionary.class] &&
+                   (manifest[@"format_version"] || manifest[@"modules"])) {
+            [self finishDownloadWithErrorString:
+                @"This is a Bedrock pack (.mcpack). Amethyst runs Minecraft Java Edition, so Bedrock packs cannot be installed. Import a Modrinth .mrpack or a CurseForge modpack .zip instead."];
+            return;
+        }
+    }
+    if (!api) {
+        [self finishDownloadWithErrorString:
+            @"This file is not a supported modpack. Import a Modrinth .mrpack or a CurseForge modpack .zip."];
+        return;
+    }
+    if (self.cancelled) return;
 
     // Folder name from the file name, numbered when it is taken so an
     // import never merges into another pack's game directory.
@@ -340,15 +383,17 @@
     NSString *path = [customDir stringByAppendingPathComponent:name];
     // The installer deletes the package it was given; hand it a copy so
     // the picked file survives for a retry from the Downloads list.
+    NSString *extension = packagePath.pathExtension.lowercaseString;
+    if (![@[@"mrpack", @"zip"] containsObject:extension]) extension = @"zip";
     NSString *copyPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
-        [NSString stringWithFormat:@"%@-%@.mrpack", name, NSUUID.UUID.UUIDString]];
+        [NSString stringWithFormat:@"%@-%@.%@", name, NSUUID.UUID.UUIDString, extension]];
     NSError *copyError;
     if (![NSFileManager.defaultManager copyItemAtPath:packagePath toPath:copyPath error:&copyError]) {
         [self finishDownloadWithErrorString:[NSString stringWithFormat:
             @"Could not read the modpack file: %@", copyError.localizedDescription]];
         return;
     }
-    [[ModrinthAPI new] downloader:self submitDownloadTasksFromPackage:copyPath toPath:path];
+    [api downloader:self submitDownloadTasksFromPackage:copyPath toPath:path];
 }
 
 #pragma mark - Utilities
@@ -361,6 +406,7 @@
     self.textProgress.fileOperationKind = NSProgressFileOperationKindDownloading;
     self.textProgress.totalUnitCount = -1;
 
+    self.pendingLoaderInstall = nil;
     self.progress = [NSProgress new];
     // Push 1 byte so it won't accidentally finish after downloading assets index
     self.progress.totalUnitCount = 1;
@@ -392,6 +438,7 @@
         return;
     }
     self.cancelled = YES;
+    self.pendingLoaderInstall = nil;
     NSLog(@"[MCDL] Download cancelled by user");
     [self.progress cancel];
     [self.manager invalidateSessionCancelingTasks:YES resetSession:YES];
@@ -417,6 +464,7 @@
         return;
     }
     self.lastErrorMessage = error;
+    self.pendingLoaderInstall = nil;
     [self.progress cancel];
     [self.manager invalidateSessionCancelingTasks:YES resetSession:YES];
     showDialog(localize(@"Error", nil), error);
