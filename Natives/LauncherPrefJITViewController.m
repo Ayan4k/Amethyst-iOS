@@ -75,7 +75,7 @@
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     switch (section) {
         case 0:
-            return localize(@"On Wi-Fi or with Personal Hotspot on, Amethyst can reach this device directly. For JIT without a VPN, import a Classic pairing file below. On cellular data alone, turn on the Loopback VPN below or open Personal Hotspot.", nil);
+            return localize(@"Wi-Fi or Personal Hotspot alone will not work without a classic pairing file. Import one below to play without a VPN, or turn on WireGuard Loopback or LocalDevVPN.", nil);
         case 1:
             return localize(@"The Classic pairing file is stored only on this device. Keep it private and do not share it.", nil);
         case 2:
@@ -89,9 +89,21 @@
     }
 }
 
+// Same logic as the Connection indicator in the main menu: a connected
+// VPN is named "VPN"; No VPN is ready only when a classic pairing file
+// is imported and Wi-Fi or Personal Hotspot can reach this device.
+// Wi-Fi or Personal Hotspot alone, with no classic file and no VPN,
+// is not ready.
+- (BOOL)vpnConnected {
+    LoopbackVPNStatus vpn = LoopbackVPN.shared.status;
+    return vpn == LoopbackVPNStatusWireGuardConnected ||
+        vpn == LoopbackVPNStatusLocalDevVPNConnected;
+}
+
 - (NSString *)loopbackStatusText {
-    if (DirectConnection.shared.status == DirectConnectionStatusReachable) {
-        return localize(@"Direct connection is on. No VPN is needed.", nil);
+    if (![self vpnConnected] && BuiltinJIT.shared.hasClassicPairingFile &&
+        DirectConnection.shared.status == DirectConnectionStatusReachable) {
+        return localize(@"No VPN is ready. Wi-Fi or Personal Hotspot is on and a classic pairing file is imported.", nil);
     }
     switch (LoopbackVPN.shared.status) {
         case LoopbackVPNStatusWireGuardConnected:
@@ -106,17 +118,22 @@
             return [NSString stringWithFormat:localize(@"jit.loopback.status.error", nil),
                 LoopbackVPN.shared.lastErrorDescription ?: @""];
         default:
-            if (DirectConnection.shared.status == DirectConnectionStatusUnknown) {
+            if (LoopbackVPN.shared.status == LoopbackVPNStatusUnknown ||
+                (BuiltinJIT.shared.hasClassicPairingFile &&
+                 DirectConnection.shared.status == DirectConnectionStatusUnknown)) {
                 return localize(@"Checking the connection…", nil);
             }
-            return localize(@"Not connected. Join Wi-Fi or open Personal Hotspot, or turn on LocalDevVPN / WireGuard Loopback below.", nil);
+            if (!BuiltinJIT.shared.hasClassicPairingFile) {
+                return localize(@"Not ready. Import a classic pairing file below to play without a VPN, or turn on WireGuard Loopback or LocalDevVPN.", nil);
+            }
+            return localize(@"Not ready. Connect to Wi-Fi or turn on Personal Hotspot, or turn on WireGuard Loopback or LocalDevVPN.", nil);
     }
 }
 
 - (UITableViewCell *)connectionCell {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     cell.textLabel.numberOfLines = cell.detailTextLabel.numberOfLines = 0;
-    cell.textLabel.text = localize(@"Connection", nil);
+    cell.textLabel.text = localize([self vpnConnected] ? @"VPN" : @"Connection", nil);
     cell.detailTextLabel.text = [self loopbackStatusText];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     cell.userInteractionEnabled = NO;
@@ -130,8 +147,8 @@
     BOOL available = BuiltinJIT.unavailableReason == nil;
     switch (row) {
         case 0:
-            cell.textLabel.text = localize(@"Optional on Wi-Fi", nil);
-            cell.detailTextLabel.text = localize(@"On Wi-Fi, Amethyst can connect without a VPN. To use this, import a Classic pairing file from a computer one time. Without it, use WireGuard below.", nil);
+            cell.textLabel.text = localize(@"Optional on Wi-Fi or Personal Hotspot", nil);
+            cell.detailTextLabel.text = localize(@"On Wi-Fi or Personal Hotspot, Amethyst can connect without a VPN. To use this, import a classic pairing file from a computer one time. Wi-Fi or Personal Hotspot alone will not work without it. Without it, use WireGuard below.", nil);
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
             cell.userInteractionEnabled = NO;
             break;

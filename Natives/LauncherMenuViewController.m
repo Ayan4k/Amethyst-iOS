@@ -11,6 +11,7 @@
 #import "LauncherSetupViewController.h"
 #import "LauncherWorldsHistory.h"
 #import "LauncherProfilesViewController.h"
+#import "jit/BuiltinJIT.h"
 #import "jit/DirectConnection.h"
 #import "jit/LoopbackVPN.h"
 #import "installer/ModrinthModsViewController.h"
@@ -229,8 +230,11 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
 
 @interface LauncherMenuViewController()
 @property(nonatomic) NSMutableArray<LauncherMenuCustomItem*> *options;
-// VPN / Memory Limit status bar at the bottom of the main menu.
+// Connection / Memory Limit status bar at the bottom of the main menu.
+// The leading label reads "VPN" while a loopback VPN is connected and
+// "Connection" otherwise, so it is kept to swap the word.
 @property(nonatomic) UIView *vpnSignContainer;
+@property(nonatomic) UILabel *connectionSignLabel;
 @property(nonatomic) UIView *memorySignContainer;
 // Latest-release news card above the status bar in the menu footer.
 @property(nonatomic) UIView *menuFooterView;
@@ -461,6 +465,10 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
         name:LoopbackVPNStatusDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(menuStatusDidChange:)
         name:DirectConnectionStatusDidChangeNotification object:nil];
+    // Importing or removing the classic pairing file flips whether a
+    // direct connection can be green, so refresh on JIT status too.
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(menuStatusDidChange:)
+        name:BuiltinJITStatusDidChangeNotification object:nil];
     
     self.navigationController.toolbarHidden = NO;
     // JIT status toast in the toolbar. The text lives in a label that
@@ -534,7 +542,7 @@ typedef NS_ENUM(NSInteger, AMEMenuStatus) {
 // that prepares a new release, or that release will announce itself as an
 // update to its own users. Keep this in step with CFBundleShortVersionString
 // in Natives/Info.plist and VERSION in the Makefile.
-#define AMETHYST_CURRENT_RELEASE @"6.7"
+#define AMETHYST_CURRENT_RELEASE @"7.0"
 
 static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
     NSArray<NSString *> *aParts = [a componentsSeparatedByString:@"."];
@@ -1193,6 +1201,7 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
         [sign.leadingAnchor constraintEqualToAnchor:label.trailingAnchor constant:6],
     ].mutableCopy;
     if (leading) {
+        self.connectionSignLabel = label;
         [constraints addObject:[label.leadingAnchor constraintEqualToAnchor:bar.contentView.leadingAnchor constant:16]];
         [constraints addObject:[sign.trailingAnchor constraintLessThanOrEqualToAnchor:bar.contentView.centerXAnchor constant:-8]];
     } else {
@@ -1213,20 +1222,31 @@ static NSComparisonResult AMCompareReleaseVersions(NSString *a, NSString *b) {
         BOOL memoryEnabled = getEntitlementValue(@"com.apple.developer.kernel.increased-memory-limit");
         LoopbackVPNStatus vpn = LoopbackVPN.shared.status;
         DirectConnectionStatus direct = DirectConnection.shared.status;
+        BOOL hasClassicPairingFile = BuiltinJIT.shared.hasClassicPairingFile;
         dispatch_async(dispatch_get_main_queue(), ^{
             LauncherMenuViewController *strongSelf = weakSelf;
             if (!strongSelf) return;
             strongSelf.memoryMenuStatus = memoryEnabled ? AMEMenuStatusEnabled : AMEMenuStatusDisabled;
-            // Connection is green when either transport reaches the
-            // device: direct (Wi-Fi / Personal Hotspot, no VPN) or the
-            // loopback VPN. The cross means neither is available.
-            if (direct == DirectConnectionStatusReachable ||
-                vpn == LoopbackVPNStatusWireGuardConnected ||
-                vpn == LoopbackVPNStatusLocalDevVPNConnected) {
+            BOOL vpnConnected = vpn == LoopbackVPNStatusWireGuardConnected ||
+                vpn == LoopbackVPNStatusLocalDevVPNConnected;
+            // The word names the transport that is actually up:
+            // "VPN" while a loopback VPN is connected, "Connection"
+            // otherwise. Green needs a transport that can really
+            // reach the device: a connected VPN, or a direct
+            // Wi-Fi / Personal Hotspot connection together with the
+            // classic pairing file. Wi-Fi alone, with no classic
+            // file and no VPN, is a red cross — direct reachability
+            // by itself cannot enable JIT.
+            strongSelf.connectionSignLabel.text =
+                localize(vpnConnected ? @"VPN" : @"Connection", nil);
+            if (vpnConnected ||
+                (hasClassicPairingFile &&
+                 direct == DirectConnectionStatusReachable)) {
                 strongSelf.vpnMenuStatus = AMEMenuStatusEnabled;
-            } else if (direct == DirectConnectionStatusUnknown ||
-                       vpn == LoopbackVPNStatusWireGuardWaiting ||
-                       vpn == LoopbackVPNStatusUnknown) {
+            } else if (vpn == LoopbackVPNStatusWireGuardWaiting ||
+                       vpn == LoopbackVPNStatusUnknown ||
+                       (hasClassicPairingFile &&
+                        direct == DirectConnectionStatusUnknown)) {
                 strongSelf.vpnMenuStatus = AMEMenuStatusLoading;
             } else {
                 strongSelf.vpnMenuStatus = AMEMenuStatusDisabled;
