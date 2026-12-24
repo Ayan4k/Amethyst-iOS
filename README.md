@@ -51,10 +51,8 @@
 | Situation | WireGuard | No VPN | LocalDevVPN |
 |:---:|:---:|:---:|:---:|
 | Wi-Fi | ✅ | ✅ | ✅ |
-| Cellular | ❌ | ✅ with Hotspot | ✅ with trick below |
-| Offline | ❌ | ❌ | ✅ with trick below |
-
-LocalDevVPN trick: turn VPN on with cellular, turn cellular off, launch, then turn cellular back on.
+| Cellular | ❌ | ✅ with Hotspot | ✅ turn VPN on, turn cellular off, launch, then turn cellular back on |
+| Offline | ❌ | ❌ | ✅ turn VPN on with cellular first, then go offline and launch |
 
 ### 🚫🌐 No VPN (optional, one-time setup)
 
