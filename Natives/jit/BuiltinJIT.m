@@ -157,26 +157,25 @@ static NSError *JITNotReadyError(void) {
     return JITError(localize(BuiltinJIT.isRunningInLiveContainer ? @"jit.error.lc.no_jit" : @"jit.error.not_ready", nil));
 }
 
-// The helper/framework reports loopback failures in protocol terms, e.g.
-// "The device is not ready for JIT: Timed out connecting to 10.7.0.1:49152".
-// The fix the user can act on is simply turning the VPN on, so say that
-// first — but keep the technical detail in the message too. The helper
-// now reports the direct attempt's failure ahead of the VPN fallback's,
-// and replacing the whole message with the generic line is exactly how
-// the direct reason used to disappear.
+// The helper/framework reports connection failures in protocol terms,
+// e.g. "The device is not ready for JIT: Timed out connecting to
+// 10.7.0.1:49152". The user cannot act on an address and port, so the
+// alert says plainly what to do instead — including that Wi-Fi or
+// Personal Hotspot alone is not enough without the classic pairing
+// file. The technical detail stays in the log only.
 static NSError *JITUserFacingError(NSString *message) {
     NSString *lower = message.lowercaseString ?: @"";
-    BOOL loopbackFailure = [lower containsString:@"10.7.0.1"] ||
+    BOOL connectionFailure = [lower containsString:@"10.7.0.1"] ||
         [lower containsString:@"timed out connecting"] ||
         [lower containsString:@"not ready for jit"] ||
         [lower containsString:@"unreachable"] ||
         [lower containsString:@"connection refused"] ||
         [lower containsString:@"could not connect"] ||
-        [lower containsString:@"failed to connect"];
-    if (loopbackFailure) {
+        [lower containsString:@"failed to connect"] ||
+        [lower containsString:@"classic no-vpn unavailable"];
+    if (connectionFailure) {
         NSLog(@"[Connection] device connection failed: %@", message);
-        NSString *advice = localize(@"Could not connect to this device. Join Wi-Fi or open Personal Hotspot, or turn on LocalDevVPN / WireGuard Loopback, then try again.", nil);
-        return JITError([NSString stringWithFormat:@"%@\n\n%@", advice, message ?: @""]);
+        return JITError(localize(@"JIT is not ready\n\nAmethyst could not connect to this device.\n\nChoose one way to connect:\n• No VPN: Connect to Wi-Fi or turn on Personal Hotspot, and import a classic pairing file in JIT setup.\n• With VPN: Turn on WireGuard Loopback or LocalDevVPN.\n\nWi-Fi or Personal Hotspot alone will not work without the classic pairing file.\n\nThen tap Play again.", nil));
     }
     return JITError(message);
 }
