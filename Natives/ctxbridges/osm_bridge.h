@@ -1,6 +1,8 @@
 #pragma once
 
-#import <QuartzCore/QuartzCore.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <stdbool.h>
+#include <stdint.h>
 #include <EGL/egl.h>
 #include <GL/osmesa.h>
 

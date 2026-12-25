@@ -14,18 +14,10 @@ endif()
 
 include_directories(
   "."
-  "external/AFNetworking/AFNetworking"
-  "external/AFNetworking/UIKit+AFNetworking"
-  "external/DBNumberedSlider/Classes"
-  "external/NRFileManager"
-  "external/UnzipKit"
   "external/fishhook"
   "external/lzma"
   "external/mesa"
-  "external/AltKit"
   "external/Apple"
-  "external/ballpa1n"
-  "external/ballpa1n/wrapped"
   "external/mach"
 )
 
@@ -34,14 +26,14 @@ set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -rpath @loader_path 
 
 # EXT: stub library, delete after compile awt_xawt
 add_library(awt_headless SHARED
-  awt_xawt/empty.m
+  awt_xawt/empty.c
 )
 
 target_link_libraries(awt_headless)
 
 # EXT: cacio support library
 add_library(awt_xawt SHARED
-  awt_xawt/xawt_fake.m
+  awt_xawt/xawt_fake.c
 )
 
 target_link_libraries(awt_xawt
@@ -67,163 +59,46 @@ target_link_libraries(tinygl4angle
   "-framework libGLESv2"
 )
 
-# AFNetworking
-add_library(AFNetworking SHARED
-  external/AFNetworking/AFNetworking/AFSecurityPolicy.m
-  external/AFNetworking/AFNetworking/AFHTTPSessionManager.m
-  external/AFNetworking/AFNetworking/AFURLRequestSerialization.m
-  external/AFNetworking/AFNetworking/AFURLSessionManager.m
-  external/AFNetworking/AFNetworking/AFNetworkReachabilityManager.m
-  external/AFNetworking/AFNetworking/AFURLResponseSerialization.m
-  external/AFNetworking/UIKit+AFNetworking/AFNetworkActivityIndicatorManager.m
-  external/AFNetworking/UIKit+AFNetworking/AFAutoPurgingImageCache.m
-  external/AFNetworking/UIKit+AFNetworking/AFImageDownloader.m
-  external/AFNetworking/UIKit+AFNetworking/UIButton+AFNetworking.m
-  external/AFNetworking/UIKit+AFNetworking/UIImageView+AFNetworking.m
-)
+# AFNetworking replaced by AFNetworkingReplacement.swift (URLSession)
 
-target_link_libraries(AFNetworking
-  "-framework CoreGraphics"
-  "-framework CoreServices"
-  "-framework Security"
-  "-framework SystemConfiguration"
-  "-framework UIKit"
-)
-
-# MinecraftAccount JNI
-add_library(AmethystAccountJNI SHARED
-  authenticator/MinecraftAccountJNI.m
-)
-
-target_link_libraries(AmethystAccountJNI)
+# MinecraftAccount JNI (Swift; built by swiftc below once AME_SWIFTC is
+# resolved, see AmethystAccountJNI target after the Swift module setup)
 
 # Angel Aura Amethyst
 add_executable(AngelAuraAmethyst
-  dyld_bypass_validation.m
-  dyld_patch_platform.m
-  main.m
-  main_hook.m
-  JavaLauncher.m
-  LWJGLVersions.m
-  MoltenVKConfig.m
-  VulkanSurface.m
-  KosmicKrispConfig.m
-  sdl3_hook.m
-  sdl3_gl_layer.m
-  jit/BuiltinJIT.m
-  jit/DirectConnection.m
-  jit/LoopbackVPN.m
+  SwiftInterop.c
+  dyld_bypass_validation.c
+  dyld_patch_platform.c
+  sdl3_hook.c
+  sdl3_gl_layer.c
   jit/wg_loopback.c
   external/fishhook/fishhook.c
-  UIKit+hook.m
 
-  authenticator/BaseAuthenticator.m
-  authenticator/LocalAuthenticator.m
-  authenticator/MicrosoftAuthenticator.m
 
-  ctxbridges/gl_bridge.m
-  ctxbridges/osm_bridge.m
-  ctxbridges/vk_bridge.m
+  ctxbridges/gl_bridge.c
+  ctxbridges/osm_bridge.c
+  ctxbridges/vk_bridge.c
   ctxbridges/vk_preflight.c
 
-  customcontrols/ControlButton.m
-  customcontrols/ControlDrawer.m
-  customcontrols/ControlJoystick.m
-  customcontrols/ControlLayout.m
-  customcontrols/ControlSubButton.m
-  customcontrols/CustomControlsUtils.m
-  customcontrols/NSPredicateUtilitiesExternal.m
 
-  external/DBNumberedSlider/Classes/DBNumberedSlider.m
-  external/NRFileManager/NSFileManager+NRFileManager.m
-  external/ballpa1n/HostManager.c
-  external/ballpa1n/wrapped/HostManagerBridge.m
   external/mach/mach_excServer.c
 
-  installer/FabricInstallViewController.m
-  installer/ForgeInstallViewController.m
-  installer/ModpackInstallViewController.m
-  installer/ModrinthModsViewController.m
-  installer/FabricUtils.m
-  installer/modpack/ModpackUtils.m
-  installer/modpack/ModpackAPI.m
-  installer/modpack/CurseForgeAPI.m
-  installer/modpack/ModrinthAPI.m
-  installer/modpack/ModrinthSearchFilters.m
-  installer/modpack/InstalledModsManager.m
-  installer/modpack/ModrinthModInstallation.m
 
-  input/ControllerInput.m
-  input/GyroInput.m
-  input/KeyboardInput.m
 
-  AccountListViewController.m
-  AppDelegate.m
-  CustomControlsViewController.m
-  CustomControlsViewController+UndoManager.m
-  DownloadProgressViewController.m
-  DownloadQueueManager.m
-  DownloadQueueViewController.m
-  FileListViewController.m
-  GameSurfaceView.m
-  JavaGUIViewController.m
-  LauncherMenuViewController.m
-  LauncherNavigationController.m
-  LauncherPreferences.m
-  LauncherPreferencesViewController.m
-  LauncherPrefContCfgViewController.m
-  LauncherPrefGameDirViewController.m
-  LauncherPrefManageJREViewController.m
-  LauncherPrefMouseCursorViewController.m
-  LauncherPrefJITViewController.m
-  LauncherPrefMemoryLimitViewController.m
-  LauncherSetupViewController.m
-  LauncherWorldsHistory.m
-  LauncherProfileEditorViewController.m
-  LauncherProfilesViewController.m
-  LauncherSplitViewController.m
-  MinecraftOptionUtils.m
-  MinecraftResourceDownloadTask.m
-  MinecraftResourceUtils.m
-  MobileGLConfig.m
-  PickTextField.m
-  PLLogOutputView.m
-  PLPickerView.m
-  PLPreferences.m
-  PLPrefTableViewController.m
-  PLBackupManager.m
-  PLProfiles.m
-  RendererCrashTracker.m
-  SceneDelegate.m
-  SceneExternalDelegate.m
-  SurfaceViewController.m
-  SurfaceViewController+ExternalDisplay.m
-  SurfaceViewController+LogView.m
-  SurfaceViewController+Navigation.m
-  TrackedTextField.m
-  VirtualMouseCursor.m
-  egl_bridge.m
-  ZinkConfig.m
-  input_bridge_v3.m
-  ios_uikit_bridge.m
-  utils.m
+  egl_bridge.c
+  input_bridge_v3.c
 )
 
-if("${CMAKE_HOST_SYSTEM_NAME}" MATCHES "Linux|^GNU$|Android")
-  target_sources(AngelAuraAmethyst PUBLIC non_darwin_utils.m)
-endif()
+# non_darwin_utils.swift joins the Swift sources below on non-Apple hosts.
 
 target_link_libraries(AngelAuraAmethyst
-  PUBLIC AFNetworking
   lzma
   "-F'${CMAKE_CURRENT_LIST_DIR}/build'"
   "-F'${CMAKE_CURRENT_LIST_DIR}/build/sidesign'"
   "-framework MemoryLimitBridge"
   "-F'${CMAKE_CURRENT_LIST_DIR}/resources/Frameworks'"
-  "-framework AltKit"
   "-framework AuthenticationServices"
   "-framework AVFoundation"
-  "-framework CAltKit"
   "-framework CoreFoundation"
   "-framework CoreGraphics"
   "-framework CoreImage"
@@ -235,10 +110,253 @@ target_link_libraries(AngelAuraAmethyst
   "-framework Security"
   "-framework UIKit"
   "-framework UniformTypeIdentifiers"
-  "-framework UnzipKit"
+  "-lz"
   "-framework WebKit"
   "-weak_framework SafariServices"
 )
+
+# ---------------------------------------------------------------------------
+# Swift (whole launcher: UI + core; see FILES.md)
+#
+# enable_language(Swift) is NOT used: this project builds with the
+# Makefile generator, cross-compiling for iOS from the top-level
+# Makefile, and CMake's Swift language support requires the Ninja or
+# Xcode generator. Instead swiftc compiles every .swift file as one
+# module into a static archive plus the generated Objective-C header,
+# and the executable force-loads the archive.
+#
+# -parse-as-library is required: main.swift provides the entry point
+# via @_cdecl("main") and AppDelegate has no @main (see main.swift).
+# Without it swiftc would treat main.swift as top-level code and
+# generate its own main, bypassing the pre-UIApplicationMain sequence.
+# -module-name AngelAuraAmethyst pins the generated header name to
+# AngelAuraAmethyst-Swift.h regardless of target/archive naming.
+# ---------------------------------------------------------------------------
+if(NOT AME_SWIFTC)
+  execute_process(
+    COMMAND xcrun --sdk iphoneos --find swiftc
+    OUTPUT_VARIABLE AME_SWIFTC
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET)
+endif()
+if(NOT AME_SWIFTC)
+  find_program(AME_SWIFTC swiftc)
+endif()
+if(NOT AME_SWIFTC)
+  message(FATAL_ERROR "swiftc not found: the Swift sources need the Xcode "
+    "Swift toolchain (the Makefile passes -DAME_SWIFTC from xcrun).")
+endif()
+
+if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+  set(CMAKE_OSX_DEPLOYMENT_TARGET 14.0)
+endif()
+
+set(AME_SWIFT_SOURCES
+  AFNetworkingReplacement.swift
+  DBNumberedSlider.swift
+  HostManagerBridge.swift
+  NRFileManager.swift
+  UnzipKitReplacement.swift
+  AccountListViewController.swift
+  AppDelegate.swift
+  CustomControlsViewController+UndoManager.swift
+  CustomControlsViewController.swift
+  DownloadProgressViewController.swift
+  DownloadQueueManager.swift
+  DownloadQueueViewController.swift
+  FileListViewController.swift
+  GameSurfaceView.swift
+  JavaGUIViewController.swift
+  JavaLauncher.swift
+  KosmicKrispConfig.swift
+  LWJGLVersions.swift
+  LauncherMenuViewController.swift
+  LauncherNavigationController.swift
+  LauncherPrefContCfgViewController.swift
+  LauncherPrefGameDirViewController.swift
+  LauncherPrefJITViewController.swift
+  LauncherPrefManageJREViewController.swift
+  LauncherPrefMemoryLimitViewController.swift
+  LauncherPrefMouseCursorViewController.swift
+  LauncherPreferences.swift
+  LauncherPreferencesViewController.swift
+  LauncherProfileEditorViewController.swift
+  LauncherProfilesViewController.swift
+  LauncherSetupViewController.swift
+  LauncherSplitViewController.swift
+  LauncherWorldsHistory.swift
+  MinecraftOptionUtils.swift
+  MinecraftResourceDownloadTask.swift
+  MinecraftResourceUtils.swift
+  MobileGLConfig.swift
+  MoltenVKConfig.swift
+  PLBackupManager.swift
+  PLLogOutputView.swift
+  PLPickerView.swift
+  PLPrefTableViewController.swift
+  PLPreferences.swift
+  PLProfiles.swift
+  PickTextField.swift
+  RendererCrashTracker.swift
+  SceneDelegate.swift
+  SceneExternalDelegate.swift
+  SurfaceViewController+ExternalDisplay.swift
+  SurfaceViewController+LogView.swift
+  SurfaceViewController+Navigation.swift
+  SurfaceViewController.swift
+  TrackedTextField.swift
+  UIKit+hook.swift
+  VirtualMouseCursor.swift
+  VulkanSurface.swift
+  ZinkConfig.swift
+  authenticator/BaseAuthenticator.swift
+  authenticator/LocalAuthenticator.swift
+  authenticator/MicrosoftAuthenticator.swift
+  customcontrols/ControlButton.swift
+  customcontrols/ControlDrawer.swift
+  customcontrols/ControlJoystick.swift
+  customcontrols/ControlLayout.swift
+  customcontrols/ControlSubButton.swift
+  customcontrols/CustomControlsUtils.swift
+  customcontrols/NSPredicateUtilitiesExternal.swift
+  input/ControllerInput.swift
+  input/GyroInput.swift
+  input/KeyboardInput.swift
+  installer/FabricInstallViewController.swift
+  installer/FabricUtils.swift
+  installer/ForgeInstallViewController.swift
+  installer/ModpackInstallViewController.swift
+  installer/ModrinthModsViewController.swift
+  installer/modpack/CurseForgeAPI.swift
+  installer/modpack/InstalledModsManager.swift
+  installer/modpack/ModpackAPI.swift
+  installer/modpack/ModpackUtils.swift
+  installer/modpack/ModrinthAPI.swift
+  installer/modpack/ModrinthModInstallation.swift
+  installer/modpack/ModrinthSearchFilters.swift
+  ios_uikit_bridge.swift
+  jit/BuiltinJIT.swift
+  jit/DirectConnection.swift
+  jit/LoopbackVPN.swift
+  main.swift
+  main_hook.swift
+  utils.swift
+)
+if("${CMAKE_HOST_SYSTEM_NAME}" MATCHES "Linux|^GNU$|Android")
+  # __isPlatformVersionAtLeast shim, only on non-Apple hosts as before.
+  # NOTE: this needs an iOS-targeting swiftc on the Linux host; without
+  # one the Linux build cannot compile the Swift module at all.
+  list(APPEND AME_SWIFT_SOURCES non_darwin_utils.swift)
+endif()
+
+set(AME_SWIFT_ARCHIVE "${CMAKE_CURRENT_BINARY_DIR}/libAngelAuraAmethystSwift.a")
+set(AME_SWIFT_HEADER "${CMAKE_CURRENT_BINARY_DIR}/AngelAuraAmethyst-Swift.h")
+set(AME_SWIFT_MODULE "${CMAKE_CURRENT_BINARY_DIR}/AngelAuraAmethyst.swiftmodule")
+
+# Include paths the bridging header needs, mirrored from
+# include_directories() above, as -Xcc flags for swiftc's clang importer.
+set(AME_SWIFT_XCC_FLAGS "")
+foreach(dir
+    "."
+              "external/fishhook"
+    "external/lzma"
+    "external/mesa"
+      "external/Apple"
+        "external/mach")
+  list(APPEND AME_SWIFT_XCC_FLAGS "-Xcc" "-I${CMAKE_CURRENT_LIST_DIR}/${dir}")
+endforeach()
+
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+  set(AME_SWIFT_OPT_FLAGS -O)
+else()
+  set(AME_SWIFT_OPT_FLAGS -Onone -g)
+endif()
+
+add_custom_command(
+  OUTPUT "${AME_SWIFT_ARCHIVE}" "${AME_SWIFT_HEADER}" "${AME_SWIFT_MODULE}"
+  COMMAND "${AME_SWIFTC}"
+    -target "arm64-apple-ios${CMAKE_OSX_DEPLOYMENT_TARGET}"
+    -sdk "${CMAKE_OSX_SYSROOT}"
+    -module-name AngelAuraAmethyst
+    -parse-as-library
+    -import-objc-header "${CMAKE_CURRENT_LIST_DIR}/Amethyst-Bridging-Header.h"
+    -emit-library -static
+    -o "${AME_SWIFT_ARCHIVE}"
+    -emit-objc-header -emit-objc-header-path "${AME_SWIFT_HEADER}"
+    -emit-module -emit-module-path "${AME_SWIFT_MODULE}"
+    ${AME_SWIFT_OPT_FLAGS}
+    ${AME_SWIFT_XCC_FLAGS}
+    ${AME_SWIFT_SOURCES}
+  WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}"
+  DEPENDS ${AME_SWIFT_SOURCES}
+    Amethyst-Bridging-Header.h
+    SwiftInterop.h
+    utils.h
+    environ.h
+    config.h
+  COMMENT "Compiling Swift module AngelAuraAmethyst"
+  COMMAND_EXPAND_LISTS
+  VERBATIM)
+add_custom_target(AngelAuraAmethystSwift
+  DEPENDS "${AME_SWIFT_ARCHIVE}" "${AME_SWIFT_HEADER}")
+add_dependencies(AngelAuraAmethyst AngelAuraAmethystSwift)
+
+# authenticator/MinecraftAccountJNI.swift is NOT in AME_SWIFT_SOURCES:
+# it is the separate AmethystAccountJNI dylib Java loads, built here
+# with its own swiftc invocation/module so its JNI symbols land in
+# that library, not the executable.
+add_custom_command(
+  OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/libAmethystAccountJNI.dylib"
+  COMMAND "${AME_SWIFTC}"
+    -target "arm64-apple-ios${CMAKE_OSX_DEPLOYMENT_TARGET}"
+    -sdk "${CMAKE_OSX_SYSROOT}"
+    -module-name AmethystAccountJNI
+    -parse-as-library
+    -import-objc-header "${CMAKE_CURRENT_LIST_DIR}/Amethyst-Bridging-Header.h"
+    -emit-library
+    -o "${CMAKE_CURRENT_BINARY_DIR}/libAmethystAccountJNI.dylib"
+    ${AME_SWIFT_OPT_FLAGS}
+    ${AME_SWIFT_XCC_FLAGS}
+    authenticator/MinecraftAccountJNI.swift
+  WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}"
+  DEPENDS authenticator/MinecraftAccountJNI.swift Amethyst-Bridging-Header.h
+  COMMENT "Compiling Swift AmethystAccountJNI"
+  COMMAND_EXPAND_LISTS
+  VERBATIM)
+add_custom_target(AmethystAccountJNI ALL
+  DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/libAmethystAccountJNI.dylib")
+#
+include_directories("${CMAKE_CURRENT_BINARY_DIR}")
+# Pure-C bridges/interop: global CMAKE_C_FLAGS still carry -ObjC
+# -fobjc-arc (legacy); these files must compile as C, not Objective-C.
+# No .m/.mm remains in the project (AltKit removed, mcmetal is Swift
+# built by the Makefile).
+set_source_files_properties(
+  SwiftInterop.c
+  dyld_bypass_validation.c
+  dyld_patch_platform.c
+  sdl3_hook.c
+  sdl3_gl_layer.c
+  ctxbridges/gl_bridge.c
+  ctxbridges/osm_bridge.c
+  ctxbridges/vk_bridge.c
+  egl_bridge.c
+  input_bridge_v3.c
+  awt_xawt/empty.c
+  awt_xawt/xawt_fake.c
+  PROPERTIES COMPILE_OPTIONS "-x;c;-fno-objc-arc")
+
+# force_load: classes reached only by name (SceneDelegate from
+# Info.plist, view controllers from Swift code) must not be dropped
+# from the static archive. Swift objects carry autolink directives for
+# the overlays they import; the runtime search path plus libswiftCore
+# covers the rest. iOS 14 ships the Swift runtime in the OS, so no
+# dylibs are embedded (verify with scripts/check-bundle-deps.py).
+target_link_libraries(AngelAuraAmethyst
+  "-Wl,-force_load,${AME_SWIFT_ARCHIVE}"
+  "-L${CMAKE_OSX_SYSROOT}/usr/lib/swift"
+  "-lswiftCore"
+  "-Wl,-rpath,/usr/lib/swift")
 
 set_target_properties(AngelAuraAmethyst PROPERTIES
   MACOSX_BUNDLE TRUE

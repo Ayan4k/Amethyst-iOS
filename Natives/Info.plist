@@ -247,12 +247,11 @@
 	<string>14.0</string>
 	<key>NSBonjourServices</key>
 	<array>
-		<string>_altserver._tcp</string>
 		<string>_remotepairing._tcp</string>
 		<string>_remotepairing-pairable-host._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Angel Aura Amethyst uses the local network for JIT device discovery, AltServer, and LAN servers.</string>
+	<string>Angel Aura Amethyst uses the local network for JIT device discovery and LAN servers.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Angel Aura Amethyst uses the microphone to enable support for voice chat mods.</string>
 	<key>UIApplicationShortcutItems</key>

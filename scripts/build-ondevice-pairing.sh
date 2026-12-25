@@ -36,15 +36,18 @@ case "$mode" in
         done
         rm -rf "$framework"
         mkdir -p "$framework"
-        optimization=-O0
-        if [ "$configuration" = Release ]; then optimization=-O2; fi
-        xcrun --sdk iphoneos clang -target arm64-apple-ios17.4 -isysroot "$sdk_path" \
-            -fobjc-arc -fblocks "$optimization" -dynamiclib -Wl,-dead_strip \
-            -I "$cache" "$source_dir/JITPairing/AmethystPairing.m" "$cache/libidevice_ffi.a" \
+        optimization=(-Onone -g)
+        if [ "$configuration" = Release ]; then optimization=(-O); fi
+        xcrun --sdk iphoneos swiftc -sdk "$sdk_path" -target arm64-apple-ios17.4 \
+            -swift-version 5 -parse-as-library -emit-library \
+            -module-name AmethystPairing "${optimization[@]}" \
+            "$source_dir/JITPairing/AmethystPairing.swift" "$cache/libidevice_ffi.a" \
             -framework Foundation -framework UIKit -framework AVFoundation \
             -framework UserNotifications -framework Security -framework SystemConfiguration \
             -liconv -lresolv -lz \
-            -install_name @rpath/AmethystPairing.framework/AmethystPairing \
+            -Xlinker -dead_strip \
+            -Xlinker -install_name -Xlinker @rpath/AmethystPairing.framework/AmethystPairing \
+            -Xlinker -rpath -Xlinker /usr/lib/swift \
             -o "$framework/AmethystPairing"
         python3 - "$framework/Info.plist" "$app/Info.plist" <<'PY'
 import plistlib

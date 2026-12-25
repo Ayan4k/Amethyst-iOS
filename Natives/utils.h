@@ -48,7 +48,9 @@
 #define SPECIALBTN_MENU -9
 
 #define NSDebugLog(...) if (debugLogEnabled) { NSLog(__VA_ARGS__); }
-BOOL debugLogEnabled, isJailbroken;
+// Defined once in SwiftInterop.m (utils.m is Swift now); tentative
+// definitions here relied on -fcommon merging across every includer.
+extern BOOL debugLogEnabled, isJailbroken;
 
 //__weak UIViewController *viewController;
 

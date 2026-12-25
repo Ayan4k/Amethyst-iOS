@@ -53,19 +53,15 @@ case "$mode" in
         )
         plutil -insert AmethystJITMemoryFix -string full-width-v1 "$framework/Info.plist"
         xcrun --sdk iphoneos clang -target arm64-apple-ios17.4 \
-            -isysroot "$sdk_path" -fobjc-arc -fapplication-extension \
-            -c "$source_dir/JITHelper/main.m" -o "$work_dir/AmethystJITHelper-main.o"
+            -isysroot "$sdk_path" -fapplication-extension \
+            -c "$source_dir/JITHelper/main.c" -o "$work_dir/AmethystJITHelper-main.o"
         # WireGuard loopback responder for the helper process (see
-        # JITHelper/LoopbackResponder.m): the host app's responder is
+        # JITHelper/LoopbackResponder.swift): the host app's responder is
         # suspended with the host when the debugger attaches.
         xcrun --sdk iphoneos clang -target arm64-apple-ios17.4 \
             -isysroot "$sdk_path" -fapplication-extension \
             -I "$source_dir/Natives/jit" \
             -c "$source_dir/Natives/jit/wg_loopback.c" -o "$work_dir/wg_loopback.o"
-        xcrun --sdk iphoneos clang -target arm64-apple-ios17.4 \
-            -isysroot "$sdk_path" -fobjc-arc -fapplication-extension \
-            -I "$source_dir/Natives/jit" \
-            -c "$source_dir/JITHelper/LoopbackResponder.m" -o "$work_dir/LoopbackResponder.o"
         optimization=(-Onone -g)
         if [ "$configuration" = Release ]; then optimization=(-O); fi
         xcrun --sdk iphoneos swiftc -sdk "$sdk_path" -target arm64-apple-ios17.4 \
@@ -74,8 +70,9 @@ case "$mode" in
             -framework StikJIT -framework UIKit \
             -Xlinker -rpath -Xlinker @executable_path/../../Frameworks \
             -Xlinker -rpath -Xlinker /usr/lib/swift \
-            "$source_dir/JITHelper/AmethystJITHelper.swift" "$work_dir/AmethystJITHelper-main.o" \
-            "$work_dir/wg_loopback.o" "$work_dir/LoopbackResponder.o" \
+            "$source_dir/JITHelper/AmethystJITHelper.swift" \
+            "$source_dir/JITHelper/LoopbackResponder.swift" \
+            "$work_dir/AmethystJITHelper-main.o" "$work_dir/wg_loopback.o" \
             -o "$work_dir/AmethystJITHelper"
         # swiftc -g also emits a sibling dSYM. Keep build outputs outside the
         # extension so recursive signing never encounters its MH_DSYM binary.

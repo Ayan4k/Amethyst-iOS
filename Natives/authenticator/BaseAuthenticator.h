@@ -25,8 +25,10 @@ typedef void(^Callback)(id status, BOOL success);
 
 @end
 
-@interface LocalAuthenticator : BaseAuthenticator
-@end
+// LocalAuthenticator is Swift now (authenticator/LocalAuthenticator.swift,
+// same @objc name); its interface comes from AngelAuraAmethyst-Swift.h,
+// so it must not be redeclared here (this header is in the bridging
+// header).
 
 @interface MicrosoftAuthenticator : BaseAuthenticator
 

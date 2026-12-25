@@ -5,10 +5,10 @@
 #define CLIPBOARD_COPY 2000
 #define CLIPBOARD_PASTE 2001
 
-UIViewController* tmpRootVC;
+extern UIViewController* tmpRootVC;
 
 void showDialog(NSString* title, NSString* message);
-jstring UIKit_accessClipboard(JNIEnv* env, jint action, jstring copySrc);
+jstring UIKit_accessClipboard(JNIEnv* env, jint action, jbyteArray copySrc);
 void UIKit_launchMinecraftSurfaceVC(UIWindow *window, NSDictionary *metadata);
 void UIKit_returnToSplitView();
 void launchInitialViewController(UIWindow *window);

@@ -333,6 +333,7 @@ native: dep_mg dep_sidesign
 	echo '[Amethyst v$(VERSION)] native - start'
 	mkdir -p $(WORKINGDIR)
 	cd $(WORKINGDIR) && cmake \
+		-DAME_SWIFTC="$(shell xcrun --sdk iphoneos --find swiftc 2>/dev/null || command -v swiftc)" \
 		-DCMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE) \
 		-DCMAKE_CROSSCOMPILING=true \
 		-DCMAKE_SYSTEM_NAME=Darwin \
@@ -448,19 +449,26 @@ dep_mobilegl_real:
 	cp $(WORKINGDIR)/mobilegl/libMobileGL.dylib $(WORKINGDIR)/libMobileGL.dylib
 	echo '[Amethyst v$(VERSION)] dep_mobilegl - end'
 
-# mcopt's metal lib for ios, main_hook.m swaps it in
+# mcopt's metal lib for ios, main_hook swaps it in. Swift port of the
+# old Objective-C mcmetal; same exported mc_*/mcl_*/mcc_*/mcr_*/mco_*
+# C symbols. lodmesh.c/lodnoise.c stay pure C.
 dep_mcmetal:
 	@if python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(WORKINGDIR)/libmcmetal.dylib; then echo '[Amethyst] dep_mcmetal cached, skipping'; else $(MAKE) dep_mcmetal_real || { echo '[Amethyst] dep_mcmetal FAILED'; exit 1; }; fi
 
 dep_mcmetal_real:
 	echo '[Amethyst v$(VERSION)] dep_mcmetal - start'
 	mkdir -p $(WORKINGDIR)
-	cd $(SOURCEDIR)/Natives/external/mcmetal && xcrun --sdk iphoneos clang \
-		-fno-objc-arc -O2 -Wall -arch arm64 -isysroot "$(SDKPATH)" -miphoneos-version-min=18.0 \
-		-dynamiclib -install_name @rpath/libmcmetal.dylib \
+	cd $(SOURCEDIR)/Natives/external/mcmetal && \
+	xcrun --sdk iphoneos clang -O2 -Wall -arch arm64 -isysroot "$(SDKPATH)" -miphoneos-version-min=18.0 -c lodmesh.c -o $(WORKINGDIR)/lodmesh.o && \
+	xcrun --sdk iphoneos clang -O2 -Wall -arch arm64 -isysroot "$(SDKPATH)" -miphoneos-version-min=18.0 -c lodnoise.c -o $(WORKINGDIR)/lodnoise.o && \
+	xcrun --sdk iphoneos swiftc \
+		-target arm64-apple-ios18.0 -sdk "$(SDKPATH)" -O -parse-as-library \
+		-module-name McMetal \
+		-emit-library -o $(WORKINGDIR)/libmcmetal.dylib \
+		-Xlinker -install_name -Xlinker @rpath/libmcmetal.dylib \
 		-framework Foundation -framework Metal -framework QuartzCore -framework CoreVideo \
-		-o $(WORKINGDIR)/libmcmetal.dylib \
-		mcmetal.m mclod.m lodseam.m lodmesh.c lodnoise.c rec.m mcown.m mccap.m || exit 1
+		McMetalTypes.swift McMetal.swift McOwn.swift McLod.swift LodSeam.swift McCap.swift Rec.swift \
+		$(WORKINGDIR)/lodmesh.o $(WORKINGDIR)/lodnoise.o || exit 1
 	echo '[Amethyst v$(VERSION)] dep_mcmetal - end'
 
 dep_ame_vulkan:

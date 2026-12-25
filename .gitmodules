@@ -1,12 +1,6 @@
-[submodule "Natives/external/DBNumberedSlider"]
-	path = Natives/external/DBNumberedSlider
-	url = https://github.com/immago/DBNumberedSlider
 [submodule "Natives/external/fishhook"]
 	path = Natives/external/fishhook
 	url = https://github.com/facebook/fishhook
-[submodule "Natives/external/AFNetworking"]
-	path = Natives/external/AFNetworking
-	url = https://github.com/AFNetworking/AFNetworking
 [submodule "Natives/external/MobileGlues"]
 	path = Natives/external/MobileGlues
 	url = https://github.com/MobileGL-Dev/MobileGlues

@@ -1,0 +1,370 @@
+//
+//  utils.swift
+//
+//  Swift conversion of utils.m. Same behaviour, strings and constants;
+//  every C symbol from utils.h keeps its exact name via @_cdecl (the
+//  Swift names differ because utils.h is in the bridging header, so the
+//  imported C declarations already own the plain names in this module;
+//  Swift callers keep calling localize()/dpToPx()/... and link here).
+//
+//  Staying in SwiftInterop.m, not here: customNSLog (C-variadic) and the
+//  naked-asm JIT26 trampolines (JIT26CreateRegionLegacy,
+//  JIT26PrepareRegion, BreakSendJITScript, JIT26SetDetachAfterFirstBr,
+//  JIT26PrepareRegionForPatching). debugLogEnabled/isJailbroken are
+//  defined there too and declared extern in utils.h.
+//
+
+import CoreImage
+import Darwin
+import Foundation
+import SafariServices
+import UIKit
+
+// MARK: - Foreground/background gate
+//
+// appIsForeground lives in environ.h (shared with the render bridges)
+// but all writes/waits go through these functions so the render thread
+// can block until the app is active again without a busy loop. The
+// original pthread mutex/cond pair is an NSCondition here; the atomic
+// flag access goes through SwiftInterop (Swift has no __atomic).
+private let foregroundCondition = NSCondition()
+
+@_cdecl("pojavSetAppForeground")
+func amPojavSetAppForeground(_ foreground: Bool) {
+    foregroundCondition.lock()
+    amethystSetAppForeground(foreground)
+    foregroundCondition.broadcast()
+    foregroundCondition.unlock()
+}
+
+@_cdecl("pojavWaitForAppForeground")
+func amPojavWaitForAppForeground() {
+    // runs once per swap, skip the mutex while the app is active
+    if amethystAppIsForeground() { return }
+    foregroundCondition.lock()
+    while !amethystAppIsForeground() {
+        foregroundCondition.wait()
+    }
+    foregroundCondition.unlock()
+}
+
+// MARK: - Entitlements / JIT state
+
+@_silgen_name("SecTaskCreateFromSelf")
+private func SecTaskCreateFromSelf(_ allocator: CFAllocator?) -> UnsafeMutableRawPointer?
+@_silgen_name("SecTaskCopyValueForEntitlement")
+private func SecTaskCopyValueForEntitlement(_ task: UnsafeMutableRawPointer,
+                                            _ entitlement: NSString,
+                                            _ error: UnsafeMutablePointer<CFError?>?) -> CFTypeRef?
+
+@_cdecl("getEntitlementValue")
+func amGetEntitlementValue(_ key: NSString) -> Bool {
+    guard let secTask = SecTaskCreateFromSelf(nil) else { return false }
+    let value = SecTaskCopyValueForEntitlement(secTask, key, nil)
+    CFRelease(secTask)
+    guard let value = value else {
+        return false
+    }
+    // read it before the release, the old order touched freed memory
+    let object = value as AnyObject
+    let result = !(object is NSNumber) || (object as! NSNumber).boolValue
+    CFRelease(value)
+    return result
+}
+
+@_cdecl("isJITEnabled")
+func amIsJITEnabled(_ checkCSFlags: Bool) -> Bool {
+    if !checkCSFlags && (getEntitlementValue("dynamic-codesigning") || isJailbroken) {
+        return true
+    }
+
+    var flags: Int32 = 0
+    csops(getpid(), 0, &flags, MemoryLayout<Int32>.size)
+    if (flags & 0x10000000) == 0 { // CS_DEBUGGED (utils.h macro)
+        return false
+    }
+    if !DeviceHasJITFlags(JITFlags(rawValue: JIT_FLAG_FORCE_MIRRORED.rawValue | JIT_FLAG_HAS_TXM.rawValue)) {
+        // Device below iOS 26 or without TXM is sufficient at this point
+        return true
+    }
+    // Device with iOS 26+ and TXM requires a debugger attached for JIT script to bypass TXM restrictions
+    return JIT26IsLikelyDebuggerKeepAttached()
+}
+
+// MARK: - Links
+
+@_cdecl("openLink")
+func amOpenLink(_ sender: UIViewController, _ link: NSURL) {
+    if NSClassFromString("SFSafariViewController") == nil {
+        let data = (link.absoluteString ?? "").data(using: .utf8)
+        let filter = CIFilter(name: "CIQRCodeGenerator")
+        filter?.setValue(data, forKey: "inputMessage")
+        let image = filter?.outputImage.map {
+            UIImage(ciImage: $0, scale: 1.0, orientation: .up)
+        }
+        UIGraphicsBeginImageContextWithOptions(CGSize(width: 300, height: 300), false, 0.0)
+        let frame = CGRect(x: 0, y: 0, width: 300, height: 300)
+        image?.draw(in: frame)
+        let imageView = UIImageView(frame: frame)
+        imageView.image = UIGraphicsGetImageFromCurrentImageContext()
+        UIGraphicsEndImageContext()
+
+        let alert = UIAlertController(title: nil,
+                                      message: link.absoluteString,
+                                      preferredStyle: .alert)
+
+        let vc = UIViewController()
+        vc.view = imageView
+        alert.setValue(vc, forKey: "contentViewController")
+
+        let doneAction = UIAlertAction(title: localize("Done", nil), style: .cancel, handler: nil)
+        alert.addAction(doneAction)
+        sender.present(alert, animated: true, completion: nil)
+    } else {
+        let vc = SFSafariViewController(url: link as URL)
+        sender.present(vc, animated: true, completion: nil)
+    }
+}
+
+// MARK: - JSON files
+
+@_cdecl("parseJSONFromFile")
+func amParseJSONFromFile(_ path: NSString) -> NSMutableDictionary {
+    var error: NSError?
+    let content: String?
+    do {
+        content = try String(contentsOfFile: path as String, encoding: .utf8)
+    } catch let readError as NSError {
+        error = readError
+        content = nil
+    }
+    guard let content = content else {
+        NSLog("[ParseJSON] Error: could not read %@: %@", path, error?.localizedDescription ?? "(null)")
+        return NSMutableDictionary(dictionary: ["NSErrorObject": error as Any])
+    }
+
+    let data = content.data(using: .utf8) ?? Data()
+    var dict: NSMutableDictionary?
+    do {
+        dict = try JSONSerialization.jsonObject(with: data, options: .mutableContainers) as? NSMutableDictionary
+    } catch let parseError as NSError {
+        error = parseError
+    }
+    if let error = error {
+        NSLog("[ParseJSON] Error: could not parse JSON: %@", error.localizedDescription)
+        return NSMutableDictionary(dictionary: ["NSErrorObject": error])
+    }
+    return dict ?? NSMutableDictionary()
+}
+
+@_cdecl("saveJSONToFile")
+func amSaveJSONToFile(_ dict: NSDictionary, _ path: NSString) -> NSError? {
+    // TODO: handle rename
+    let jsonData: Data
+    do {
+        jsonData = try JSONSerialization.data(withJSONObject: dict, options: .prettyPrinted)
+    } catch let error as NSError {
+        return error
+    }
+    do {
+        try jsonData.write(to: URL(fileURLWithPath: path as String), options: .atomic)
+    } catch let error as NSError {
+        return error
+    }
+    return nil
+}
+
+// MARK: - Localization
+
+@_cdecl("localize")
+func amLocalize(_ key: NSString, _ comment: NSString?) -> NSString {
+    var value = NSLocalizedString(key as String, comment: "")
+    if Locale.preferredLanguages.first != "en" && value == key as String {
+        if let path = Bundle.main.path(forResource: "en", ofType: "lproj"),
+           let languageBundle = Bundle(path: path) {
+            value = languageBundle.localizedString(forKey: key as String, value: nil, table: nil)
+        }
+
+        if value == key as String,
+           let uiKitBundle = Bundle(identifier: "com.apple.UIKit") {
+            value = uiKitBundle.localizedString(forKey: key as String, value: nil, table: nil)
+        }
+    }
+
+    return value as NSString
+}
+
+// MARK: - Math / display
+
+@_cdecl("MathUtils_dist")
+func amMathUtilsDist(_ x1: CGFloat, _ y1: CGFloat, _ x2: CGFloat, _ y2: CGFloat) -> CGFloat {
+    let x = x2 - x1
+    let y = y2 - y1
+    return CGFloat(hypot(Double(x), Double(y)))
+}
+
+// Ported from https://www.arduino.cc/reference/en/language/functions/math/map/
+@_cdecl("MathUtils_map")
+func amMathUtilsMap(_ x: CGFloat, _ inMin: CGFloat, _ inMax: CGFloat,
+                    _ outMin: CGFloat, _ outMax: CGFloat) -> CGFloat {
+    return (x - inMin) * (outMax - outMin) / (inMax - inMin) + outMin
+}
+
+@_cdecl("dpToPx")
+func amDpToPx(_ dp: CGFloat) -> CGFloat {
+    let screenScale = UIScreen.main.scale
+    return dp * screenScale
+}
+
+@_cdecl("pxToDp")
+func amPxToDp(_ px: CGFloat) -> CGFloat {
+    let screenScale = UIScreen.main.scale
+    return px / screenScale
+}
+
+@_cdecl("setButtonPointerInteraction")
+func amSetButtonPointerInteraction(_ button: UIButton) {
+    button.isPointerInteractionEnabled = true
+    button.pointerStyleProvider = { button, proposedEffect, proposedShape in
+        let preview = UITargetedPreview(view: button)
+        // Same runtime lookup as the original (UIPointerStyle /
+        // UIPointerHighlightEffect by name).
+        let highlightEffectClass = NSClassFromString("UIPointerHighlightEffect") as? NSObject.Type
+        let effect = highlightEffectClass?
+            .perform(Selector(("effectWithPreview:")), with: preview)?
+            .takeUnretainedValue() as? UIPointerEffect
+        let styleClass = NSClassFromString("UIPointerStyle") as? NSObject.Type
+        let style = styleClass?
+            .perform(Selector(("styleWithEffect:shape:")), with: effect, with: proposedShape)?
+            .takeUnretainedValue() as? UIPointerStyle
+        return style
+    }
+}
+
+// MARK: - JIT26 script channel
+//
+// The naked trampolines themselves stay in SwiftInterop.m (see header
+// note); these two wrappers were plain C in utils.m.
+
+@_cdecl("JIT26SendJITScript")
+func amJIT26SendJITScript(_ script: NSString) {
+    assert(script.length >= 0, "Script must not be nil")
+    BreakSendJITScript(UnsafeMutablePointer(mutating: script.utf8String), script.length)
+}
+
+@_cdecl("JIT26IsLikelyDebuggerKeepAttached")
+func amJIT26IsLikelyDebuggerKeepAttached() -> Bool {
+    // getppid() always return launchd PID (1) unless debugger is actively attached
+    return getppid() != 1
+}
+
+// MARK: - Device JIT flags
+
+@_cdecl("DeviceCanCreateRXMap")
+func amDeviceCanCreateRXMap() -> Bool {
+    // This is only guaranteed to be accurate when JIT is already enabled. Obviously this is only useful for vphone and similar internal environments where JIT is always enabled.
+    let pageSize = getpagesize()
+    let map = mmap(nil, Int(pageSize), PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0)
+    assert(map != MAP_FAILED)
+    map?.assumingMemoryBound(to: UInt32.self).pointee = 0xFFFFFFFF
+    let ret = mprotect(map, Int(pageSize), PROT_READ | PROT_EXEC) | mprotect(map, Int(pageSize), PROT_READ | PROT_EXEC)
+    munmap(map, Int(pageSize))
+    return ret == 0
+}
+
+@_cdecl("DeviceHasTXMReal")
+func amDeviceHasTXMReal() -> Bool {
+    guard let dir = opendir("/private/preboot") else {
+        // /private/preboot is not accessible in 27.0 and 26.6?, fallback to speculation
+        typealias MGGetSInt64AnswerFunc = @convention(c) (NSString) -> UInt
+        let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "MGGetSInt64Answer") // RTLD_DEFAULT
+        let mgGetSInt64Answer = unsafeBitCast(symbol, to: MGGetSInt64AnswerFunc.self)
+        let chipID = mgGetSInt64Answer("ChipID")
+        switch chipID {
+        case 0x8020: // A12
+            return false
+        case 0x8027: // A12X/Z
+            return false
+        case 0x8030: // A13
+            fallthrough
+        case 0x8101: // A14
+            fallthrough
+        case 0x8103: // M1
+            if #available(iOS 27.0, *) { return true }
+            return false
+        default:
+            if #available(iOS 19.0, *) { return true }
+            return false
+        }
+    }
+    // deterministically detect TXM for 17.0-26.5?
+    var txmPath = ""
+    while let entry = readdir(dir) {
+        let name = withUnsafeBytes(of: entry.pointee.d_name) { raw -> String in
+            let bytes = raw.bindMemory(to: CChar.self)
+            return String(cString: bytes.baseAddress!)
+        }
+        if name.count == 96 {
+            txmPath = "/private/preboot/\(name)/usr/standalone/firmware/FUD/Ap,TrustedExecutionMonitor.img4"
+            break
+        }
+    }
+    closedir(dir)
+    return access(txmPath, F_OK) == 0
+}
+
+// Thin wrapper of DeviceHasJITFlags to respect overriden flag.
+// __exported in the original; @_cdecl keeps the symbol global, and the
+// executable links with -export_dynamic, so it stays exported.
+@_cdecl("DeviceHasTXM")
+func amDeviceHasTXM() -> Bool {
+    return DeviceHasJITFlags(JIT_FLAG_HAS_TXM)
+}
+
+private let jitFlagsLock = NSLock()
+private var cachedJITFlags: JITFlags = JITFlags(rawValue: 0)
+private var jitFlagsComputed = false
+
+@_cdecl("DeviceGetJITFlags")
+func amDeviceGetJITFlags(_ refresh: Bool) -> JITFlags {
+    jitFlagsLock.lock()
+    defer { jitFlagsLock.unlock() }
+    // Original: refresh reset the dispatch_once token and recomputed
+    // (into the same cachedFlags, without clearing it first).
+    if refresh {
+        jitFlagsComputed = false
+    }
+    if !jitFlagsComputed {
+        jitFlagsComputed = true
+        if let override = getenv("JIT_FLAGS") {
+            let text = String(cString: override)
+            if text.hasPrefix("0b") || text.hasPrefix("0B") {
+                cachedJITFlags = JITFlags(rawValue: UInt32(strtoul(String(text.dropFirst(2)), nil, 2)))
+            } else {
+                cachedJITFlags = JITFlags(rawValue: UInt32(strtoul(text, nil, 0)))
+            }
+            NSLog("[JIT] Using overridden JIT flags: 0x%X", cachedJITFlags.rawValue)
+            return cachedJITFlags
+        }
+
+        if #available(iOS 26.0, *) {
+            cachedJITFlags = JITFlags(rawValue: cachedJITFlags.rawValue | JIT_FLAG_IS_IOS_26.rawValue)
+            if !amDeviceCanCreateRXMap() {
+                cachedJITFlags = JITFlags(rawValue: cachedJITFlags.rawValue | JIT_FLAG_FORCE_MIRRORED.rawValue)
+            }
+        }
+        if amDeviceHasTXMReal() {
+            cachedJITFlags = JITFlags(rawValue: cachedJITFlags.rawValue | JIT_FLAG_HAS_TXM.rawValue)
+        }
+
+        if refresh {
+            NSLog("[JIT] Using computed JIT flags: 0x%X", cachedJITFlags.rawValue)
+        }
+    }
+    return cachedJITFlags
+}
+
+@_cdecl("DeviceHasJITFlags")
+func amDeviceHasJITFlags(_ flags: JITFlags) -> Bool {
+    return (DeviceGetJITFlags(false).rawValue & flags.rawValue) == flags.rawValue
+}
