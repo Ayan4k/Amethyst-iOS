@@ -84,7 +84,11 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
         let whenNotInGame: PrefEnableCondition = { [weak self] in
             return self?.navigationController != nil
         }
-        prefContents = ([
+        // Typed as [[NSDictionary]] from the start (the property's
+        // type, with each section annotated) so the solver never
+        // infers the rows as [AnyHashable: Any] and then rejects the
+        // NSDictionary elements.
+        prefContents = [
             [
                 // General settings
                 NSDictionary(dictionary: ["icon": "cube"] as [AnyHashable: Any]),
@@ -244,7 +248,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                      }
                  } as PrefAction
                 ] as [AnyHashable: Any])
-            ], [
+            ] as [NSDictionary], [
                 // Customization (Mohamed, 2026-12-20): every appearance
                 // option that used to crowd General Settings lives here now.
                 // Items keep prefSection general so their stored keys
@@ -446,7 +450,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "type": value(forKey: "typeSwitch") as Any,
                  "enableCondition": whenNotInGame
                 ] as [AnyHashable: Any])
-            ], [
+            ] as [NSDictionary], [
                 // Video and renderer settings
                 NSDictionary(dictionary: ["icon": "video"] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "renderer",
@@ -593,7 +597,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "icon": "mic",
                  "type": value(forKey: "typeSwitch") as Any
                 ] as [AnyHashable: Any])
-            ], [
+            ] as [NSDictionary], [
                 // Control settings
                 NSDictionary(dictionary: ["icon": "gamecontroller"] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "default_gamepad_ctrl",
@@ -727,7 +731,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                      return UIDevice.current.userInterfaceIdiom != .tv
                  } as PrefEnableCondition
                 ] as [AnyHashable: Any])
-            ], [
+            ] as [NSDictionary], [
                 // Java tweaks
                 NSDictionary(dictionary: ["icon": "sparkles"] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "manage_runtime",
@@ -776,7 +780,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  } as PrefWarnCondition,
                  "warnKey": "mem_warn"
                 ] as [AnyHashable: Any])
-            ], [
+            ] as [NSDictionary], [
                 // Debug settings - only recommended for developer use
                 NSDictionary(dictionary: ["icon": "ladybug"] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "debug_always_attached_jit",
@@ -814,8 +818,8 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "icon": "textformat.abc.dottedunderline",
                  "type": value(forKey: "typeSwitch") as Any
                 ] as [AnyHashable: Any])
-            ]
-        ] as [[NSDictionary]])
+            ] as [NSDictionary]
+        ]
 
         // Customization lives in the sidebar, above Share Log, not as a
         // section inside Settings (Mohamed, 2026-12-20). The appearance

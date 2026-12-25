@@ -817,7 +817,7 @@ public class UZKArchive: NSObject {
                     chunk.withUnsafeMutableBytes { buffer in
                         if let base = buffer.baseAddress?
                             .assumingMemoryBound(to: UInt8.self) {
-                            crypto!.decrypt(base, count: chunk.count)
+                            crypto!.decrypt(base, count: buffer.count)
                         }
                     }
                 }
@@ -855,7 +855,7 @@ public class UZKArchive: NSObject {
                         input.withUnsafeMutableBytes { buffer in
                             if let base = buffer.baseAddress?
                                 .assumingMemoryBound(to: UInt8.self) {
-                                crypto!.decrypt(base, count: input.count)
+                                crypto!.decrypt(base, count: buffer.count)
                             }
                         }
                     }

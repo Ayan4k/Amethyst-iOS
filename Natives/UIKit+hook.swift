@@ -55,9 +55,17 @@ weak var externalWindow: UIWindow? = nil
 //   UIBarButtonItem -view -> UIView *
 @_silgen_name("objc_msgSend")
 private func amMsgSendSetIdiom(_ target: AnyObject, _ selector: Selector, _ idiom: Int)
-@_silgen_name("objc_msgSend")
-private func amMsgSendImageWithSize(_ target: AnyObject, _ selector: Selector,
-                                    _ size: CGSize) -> UIImage?
+
+// -_imageWithSize: returns an object, so it cannot go through an
+// @_silgen_name objc_msgSend declaration (function type mismatch);
+// call it through its IMP, same as the other _imageWithSize: callers.
+private func amMsgSendImageWithSize(_ target: UIImage, _ selector: Selector,
+                                    _ size: CGSize) -> UIImage? {
+    typealias Fn = @convention(c) (AnyObject, Selector, CGSize) -> UIImage?
+    guard target.responds(to: selector),
+          let imp = target.method(for: selector) else { return nil }
+    return unsafeBitCast(imp, to: Fn.self)(target, selector, size)
+}
 
 // UIPresentationControllerPresentationTransitionWillBeginNotification
 // is declared `extern NSNotificationName const ...` in UIKit+hook.h,
