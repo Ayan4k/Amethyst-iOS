@@ -187,6 +187,18 @@ extern NSString *const ZinkPrefSection;
 void amethystSetExceptionPortsBadAccess(void);
 void amethystSetExceptionPortsAllExceptBreakpoint(void);
 
+// ---- UIKit+hook conversion (Swift) ----
+// swizzle/swizzleClass/swizzleUIImageMethod and
+// init_hookUIKitConstructor are defined in SwiftInterop.c with their
+// exact C symbols (init_hookUIKitConstructor is declared in utils.h,
+// which the bridging header imports, so it is not redeclared here).
+// They moved to C because swift-frontend crashed in IRGen on the
+// Swift versions (Test builds 135/136). Only ameImageWithSize needs
+// a declaration here: UIImageView.hook_setImage calls it instead of
+// the private -[UIImage _imageWithSize:], with the same
+// responds-to-selector guard the Swift IMP call had.
+UIImage * _Nullable ameImageWithSize(UIImage *image, CGSize size);
+
 // ---- LauncherPreferences / PLProfiles / DownloadQueueManager ----
 // Their C API (loadPreferences, getPrefBool, applyCustomTheme, ...) and
 // the three *DidChangeNotification constants are defined in Swift

@@ -33,6 +33,7 @@
 #include <unistd.h>
 
 #include <CoreFoundation/CoreFoundation.h>
+#include <objc/message.h> // objc_msgSend (UIKit+hook constructor below)
 #include <objc/objc.h>
 #include <objc/runtime.h>
 
@@ -502,4 +503,181 @@ __attribute__((constructor))
 static void AMERegisterWorldBackupReminder(void) {
     dispatch_async_f(dispatch_get_main_queue(), NULL,
                      AMERegisterWorldBackupReminderOnMainQueue);
+}
+
+// ---- UIKit+hook.m constructor (moved from UIKit+hook.swift) ----
+// Test build 135: swift-frontend crashed (signal 11, IRGen) emitting
+// amInitHookUIKitConstructor; splitting it into small steps only moved
+// the crash to amHookSetIdiom in Test build 136. The whole constructor
+// (setIdiom + every swizzle) therefore lives here in plain C through
+// the Objective-C runtime, with the exact same C symbols
+// (init_hookUIKitConstructor, swizzle, swizzleClass,
+// swizzleUIImageMethod), the same calls in the same order, and the
+// same conditions. The hook_* methods themselves stay in
+// UIKit+hook.swift; only the swizzling moved. No
+// @_silgen_name("objc_msgSend") declaration and no @convention(c) IMP
+// cast remain in UIKit+hook.swift: -[UIImage _imageWithSize:] is
+// reached through ameImageWithSize below instead.
+//
+// UIUserInterfaceIdiom values (UIKit): unspecified -1, phone 0,
+// pad 1, tv 2. userInterfaceIdiom returns NSInteger (long on arm64);
+// the private setters take NSInteger too.
+typedef struct objc_object UIImage;
+typedef struct { double width; double height; } AMECGSize; // CGSize ABI
+
+// LauncherPreferences.swift @_cdecl("getPrefBool"): takes an NSString *
+// (borrowed, takeUnretainedValue) and returns Bool (1-byte ABI).
+bool getPrefBool(NSString *key);
+
+// Foundation's NSLog; the format is an NSString * like every other
+// object pointer in this file. Declared here because Foundation.h
+// cannot be included from C (see the top of this file).
+void NSLog(NSString *format, ...);
+
+static id AMECurrentDevice(void) {
+    return ((id (*)(id, SEL))objc_msgSend)(
+        (id)objc_getClass("UIDevice"), sel_registerName("currentDevice"));
+}
+
+static long AMEUserInterfaceIdiom(void) {
+    return ((long (*)(id, SEL))objc_msgSend)(
+        AMECurrentDevice(), sel_registerName("userInterfaceIdiom"));
+}
+
+void swizzle(Class cls, SEL originalAction, SEL swizzledAction) {
+    Method originalMethod = class_getInstanceMethod(cls, originalAction);
+    Method swizzledMethod = class_getInstanceMethod(cls, swizzledAction);
+    // The Swift version force-unwrapped both methods; every pair
+    // swizzled below exists, so the guard only avoids exchanging
+    // NULL implementations if a future iOS removes one.
+    if (originalMethod && swizzledMethod) {
+        method_exchangeImplementations(originalMethod, swizzledMethod);
+    }
+}
+
+void swizzleClass(Class cls, SEL originalAction, SEL swizzledAction) {
+    Method originalMethod = class_getClassMethod(cls, originalAction);
+    Method swizzledMethod = class_getClassMethod(cls, swizzledAction);
+    if (originalMethod && swizzledMethod) {
+        method_exchangeImplementations(originalMethod, swizzledMethod);
+    }
+}
+
+void swizzleUIImageMethod(SEL originalAction, SEL swizzledAction) {
+    Class cls = objc_getClass("UIImage");
+    Method originalMethod = class_getInstanceMethod(cls, originalAction);
+    Method swizzledMethod = class_getInstanceMethod(cls, swizzledAction);
+
+    if (originalMethod && swizzledMethod) {
+        method_exchangeImplementations(originalMethod, swizzledMethod);
+    } else {
+        CFStringRef originalName = CFStringCreateWithCString(
+            NULL, sel_getName(originalAction), kCFStringEncodingUTF8);
+        CFStringRef swizzledName = CFStringCreateWithCString(
+            NULL, sel_getName(swizzledAction), kCFStringEncodingUTF8);
+        NSLog((NSString *)CFSTR("[UIKit+hook] Warning: Could not swizzle UIImage methods (%@ and %@)"),
+              (NSString *)originalName, (NSString *)swizzledName);
+        CFRelease(originalName);
+        CFRelease(swizzledName);
+    }
+}
+
+// -[UIImage _imageWithSize:] for UIImageView.hook_setImage, with the
+// same responds-to-selector guard the Swift IMP call had. The result
+// follows the non-Create/Copy/New convention (autoreleased), exactly
+// like the private method itself.
+UIImage *ameImageWithSize(UIImage *image, AMECGSize size) {
+    SEL selector = sel_registerName("_imageWithSize:");
+    BOOL responds = ((BOOL (*)(id, SEL, SEL))objc_msgSend)(
+        (id)image, sel_registerName("respondsToSelector:"), selector);
+    if (!responds) {
+        return NULL;
+    }
+    return ((UIImage * (*)(id, SEL, AMECGSize))objc_msgSend)(
+        (id)image, selector, size);
+}
+
+static void AMEHookSetIdiom(void) {
+    long idiom = AMEUserInterfaceIdiom();
+    CFStringRef key = CFStringCreateWithCString(NULL, "debug.debug_ipad_ui",
+                                                kCFStringEncodingUTF8);
+    bool debugIPadUI = getPrefBool((NSString *)key);
+    CFRelease(key);
+    if (debugIPadUI) {
+        idiom = 1; // UIUserInterfaceIdiomPad
+    }
+    ((void (*)(id, SEL, long))objc_msgSend)(
+        AMECurrentDevice(), sel_registerName("_setActiveUserInterfaceIdiom:"), idiom);
+    id mainScreen = ((id (*)(id, SEL))objc_msgSend)(
+        (id)objc_getClass("UIScreen"), sel_registerName("mainScreen"));
+    ((void (*)(id, SEL, long))objc_msgSend)(
+        mainScreen, sel_registerName("_setUserInterfaceIdiom:"), idiom);
+}
+
+static void AMEHookSwizzleImageView(void) {
+    swizzle(objc_getClass("UIImageView"), sel_registerName("setImage:"),
+            sel_registerName("hook_setImage:"));
+}
+
+static void AMEHookSwizzlePointer(void) {
+    // Read after AMEHookSetIdiom, exactly like the Swift version: with
+    // debug.debug_ipad_ui on, the idiom is pad here and this is skipped.
+    if (AMEUserInterfaceIdiom() == 0) { // UIUserInterfaceIdiomPhone
+        swizzle(objc_getClass("UIPointerInteraction"),
+                sel_registerName("_updateInteractionIsEnabled"),
+                sel_registerName("hook__updateInteractionIsEnabled"));
+    }
+}
+
+static void AMEHookSwizzleImage(void) {
+    // Add this line to swizzle the _imageWithSize: method
+    swizzleUIImageMethod(sel_registerName("_imageWithSize:"),
+                         sel_registerName("hook_imageWithSize:"));
+}
+
+static void AMEHookSwizzleTraitCollection(void) {
+    // Category overrides in the original; see UIKit+hook.swift.
+    swizzle(objc_getClass("UITraitCollection"),
+            sel_registerName("horizontalSizeClass"),
+            sel_registerName("hook_horizontalSizeClass"));
+    swizzle(objc_getClass("UITraitCollection"),
+            sel_registerName("verticalSizeClass"),
+            sel_registerName("hook_verticalSizeClass"));
+}
+
+static void AMEHookSwizzleTV(void) {
+    long idiom = AMEUserInterfaceIdiom();
+    if (idiom != 2) { // UIUserInterfaceIdiomTV
+        return;
+    }
+    if (idiom == 1) { // UIUserInterfaceIdiomPad; unreachable, as before
+        // If you are about to test iPadOS idiom on tvOS, there's no better way for this
+        // class_setSuperclass is deprecated; resolve it at runtime
+        // instead of declaring it (the Swift version used a silgen_name
+        // declaration for the same reason).
+        Class (*setSuperclass)(Class, Class) =
+            (Class (*)(Class, Class))dlsym(RTLD_DEFAULT, "class_setSuperclass");
+        if (setSuperclass) {
+            setSuperclass(objc_getClass("UITableConstants_Pad"),
+                          objc_getClass("UITableConstants_TV"));
+        }
+    }
+    swizzle(objc_getClass("UINavigationController"),
+            sel_registerName("toolbar"), sel_registerName("hook_toolbar"));
+    swizzle(objc_getClass("UINavigationController"),
+            sel_registerName("setToolbar:"), sel_registerName("hook_setToolbar:"));
+    swizzleClass(objc_getClass("UISwitch"),
+                 sel_registerName("visualElementForTraitCollection:"),
+                 sel_registerName("hook_visualElementForTraitCollection:"));
+}
+
+// utils.h declares init_hookUIKitConstructor(void); main.swift calls
+// it during pre-init, after loadPreferences, exactly as before.
+void init_hookUIKitConstructor(void) {
+    AMEHookSetIdiom();
+    AMEHookSwizzleImageView();
+    AMEHookSwizzlePointer();
+    AMEHookSwizzleImage();
+    AMEHookSwizzleTraitCollection();
+    AMEHookSwizzleTV();
 }

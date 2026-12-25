@@ -27,10 +27,11 @@
 //    Swift cannot form that pointer, so file-private key addresses
 //    are used. All readers/writers go through the accessors below,
 //    nothing else looked the objects up by selector key.
-//  - currentVC/init_hookUIKitConstructor are declared in utils.h,
-//    which stays in the bridging header, so the @_cdecl definitions
-//    use different Swift names to avoid a redeclaration; Swift
-//    callers keep using the imported declarations, which link here.
+//  - currentVC is declared in utils.h, which stays in the bridging
+//    header, so the @_cdecl definition uses a different Swift name
+//    to avoid a redeclaration; Swift callers keep using the imported
+//    declaration, which links here. init_hookUIKitConstructor is
+//    implemented in SwiftInterop.c (see below).
 //
 
 import Foundation
@@ -45,27 +46,12 @@ import UIKit
 weak var mainWindow: UIWindow? = nil
 weak var externalWindow: UIWindow? = nil
 
-// The private selectors are reached through objc_msgSend / perform
-// (not the UIKit+hook.h category declarations), with
-// the exact argument types the header declared:
-//   UIDevice  -_setActiveUserInterfaceIdiom:(NSInteger)
-//   UIScreen  -_setUserInterfaceIdiom:(NSInteger)
-//   UIDevice  -buildVersion -> NSString *
-//   UIImage   -_imageWithSize:(CGSize) -> UIImage *
-//   UIBarButtonItem -view -> UIView *
-@_silgen_name("objc_msgSend")
-private func amMsgSendSetIdiom(_ target: AnyObject, _ selector: Selector, _ idiom: Int)
-
-// -_imageWithSize: returns an object, so it cannot go through an
-// @_silgen_name objc_msgSend declaration (function type mismatch);
-// call it through its IMP, same as the other _imageWithSize: callers.
-private func amMsgSendImageWithSize(_ target: UIImage, _ selector: Selector,
-                                    _ size: CGSize) -> UIImage? {
-    typealias Fn = @convention(c) (AnyObject, Selector, CGSize) -> UIImage?
-    guard target.responds(to: selector),
-          let imp = target.method(for: selector) else { return nil }
-    return unsafeBitCast(imp, to: Fn.self)(target, selector, size)
-}
+// The private selectors below are reached through perform/KVC.
+// _imageWithSize: goes through ameImageWithSize in SwiftInterop.c
+// (declared in SwiftInterop.h): the @_silgen_name("objc_msgSend")
+// declaration that used to live here crashed swift-frontend in
+// IRGen (Test builds 135/136), so no objc_msgSend silgen_name and
+// no @convention(c) IMP cast remain in this file.
 
 // UIPresentationControllerPresentationTransitionWillBeginNotification
 // is declared `extern NSNotificationName const ...` in UIKit+hook.h,
@@ -73,152 +59,12 @@ private func amMsgSendImageWithSize(_ target: UIImage, _ selector: Selector,
 // Notification.Name constant; no @_silgen_name var (not allowed on
 // a var) and no guessed raw string are needed.
 
-func swizzle(_ cls: AnyClass, _ originalAction: Selector, _ swizzledAction: Selector) {
-    let originalMethod: Method = class_getInstanceMethod(cls, originalAction)!
-    let swizzledMethod: Method = class_getInstanceMethod(cls, swizzledAction)!
-    method_exchangeImplementations(originalMethod, swizzledMethod)
-}
-
-func swizzleClass(_ cls: AnyClass, _ originalAction: Selector, _ swizzledAction: Selector) {
-    let originalMethod: Method = class_getClassMethod(cls, originalAction)!
-    let swizzledMethod: Method = class_getClassMethod(cls, swizzledAction)!
-    method_exchangeImplementations(originalMethod, swizzledMethod)
-}
-
-func swizzleUIImageMethod(_ originalAction: Selector, _ swizzledAction: Selector) {
-    let cls: AnyClass = UIImage.self
-    let originalMethod = class_getInstanceMethod(cls, originalAction)
-    let swizzledMethod = class_getInstanceMethod(cls, swizzledAction)
-
-    if let originalMethod = originalMethod, let swizzledMethod = swizzledMethod {
-        method_exchangeImplementations(originalMethod, swizzledMethod)
-    } else {
-        NSLog("[UIKit+hook] Warning: Could not swizzle UIImage methods (%@ and %@)",
-              NSStringFromSelector(originalAction),
-              NSStringFromSelector(swizzledAction))
-    }
-}
-
-// C-symbol wrappers for the three functions above. Swift callers in
-// this module call the plain Swift implementations; calling an
-// @_cdecl function from Swift in the same module is the linkage
-// failure the 122-129 builds hit, so the @_cdecl entry points get
-// their own Swift names and forward.
-//
-// AnyClass/Selector are not C-representable in an @_cdecl signature.
-// The class crosses as Unmanaged<AnyObject> (identical pointer ABI
-// to Class), borrowed and taken unretained -- class objects are
-// immortal, so no retain is taken or owed -- and is bit-cast back to
-// AnyClass. A Selector is not an object and is not reference-counted
-// (interned SEL pointers are immortal too), so it crosses as a raw
-// pointer, the same one-pointer ABI as SEL, bit-cast back.
-@_cdecl("swizzle")
-func amSwizzle(_ cls: Unmanaged<AnyObject>,
-               _ originalAction: UnsafeRawPointer,
-               _ swizzledAction: UnsafeRawPointer) {
-    swizzle(unsafeBitCast(cls.takeUnretainedValue(), to: AnyClass.self),
-            unsafeBitCast(originalAction, to: Selector.self),
-            unsafeBitCast(swizzledAction, to: Selector.self))
-}
-
-@_cdecl("swizzleClass")
-func amSwizzleClass(_ cls: Unmanaged<AnyObject>,
-                    _ originalAction: UnsafeRawPointer,
-                    _ swizzledAction: UnsafeRawPointer) {
-    swizzleClass(unsafeBitCast(cls.takeUnretainedValue(), to: AnyClass.self),
-                 unsafeBitCast(originalAction, to: Selector.self),
-                 unsafeBitCast(swizzledAction, to: Selector.self))
-}
-
-@_cdecl("swizzleUIImageMethod")
-func amSwizzleUIImageMethod(_ originalAction: UnsafeRawPointer,
-                            _ swizzledAction: UnsafeRawPointer) {
-    swizzleUIImageMethod(unsafeBitCast(originalAction, to: Selector.self),
-                         unsafeBitCast(swizzledAction, to: Selector.self))
-}
-
-// class_setSuperclass is deprecated and may not be imported into
-// Swift; declare it under a private name with the exact C symbol.
-@_silgen_name("class_setSuperclass")
-private func amClassSetSuperclass(_ cls: AnyClass?, _ newSuper: AnyClass?) -> AnyClass?
-
-// utils.h declares init_hookUIKitConstructor(); see header note.
-//
-// Test build 135: swift-frontend crashed (signal 11, IRGen) in this
-// function, so it is split into small plain-Swift steps with plain
-// NSSelectorFromString selectors (no #selector(getter:)/#selector
-// expressions, no ternary) and the @_cdecl entry point is a thin
-// wrapper that only forwards. Same calls, same order, same result.
-private func amHookSetIdiom() {
-    let device: UIDevice = UIDevice.current
-    var idiom: UIUserInterfaceIdiom = device.userInterfaceIdiom
-    if getPrefBool("debug.debug_ipad_ui") {
-        idiom = UIUserInterfaceIdiom.pad
-    }
-    let rawIdiom: Int = idiom.rawValue
-    amMsgSendSetIdiom(device, NSSelectorFromString("_setActiveUserInterfaceIdiom:"), rawIdiom)
-    amMsgSendSetIdiom(UIScreen.main, NSSelectorFromString("_setUserInterfaceIdiom:"), rawIdiom)
-}
-
-private func amHookSwizzleImageView() {
-    swizzle(UIImageView.self, NSSelectorFromString("setImage:"),
-            NSSelectorFromString("hook_setImage:"))
-}
-
-private func amHookSwizzleImage() {
-    // Add this line to swizzle the _imageWithSize: method
-    swizzleUIImageMethod(NSSelectorFromString("_imageWithSize:"),
-                         NSSelectorFromString("hook_imageWithSize:"))
-}
-
-private func amHookSwizzlePointer() {
-    let idiom: UIUserInterfaceIdiom = UIDevice.current.userInterfaceIdiom
-    if idiom == UIUserInterfaceIdiom.phone {
-        swizzle(UIPointerInteraction.self,
-                NSSelectorFromString("_updateInteractionIsEnabled"),
-                NSSelectorFromString("hook__updateInteractionIsEnabled"))
-    }
-}
-
-private func amHookSwizzleTraitCollection() {
-    // See the header note: category overrides in the original.
-    swizzle(UITraitCollection.self, NSSelectorFromString("horizontalSizeClass"),
-            NSSelectorFromString("hook_horizontalSizeClass"))
-    swizzle(UITraitCollection.self, NSSelectorFromString("verticalSizeClass"),
-            NSSelectorFromString("hook_verticalSizeClass"))
-}
-
-private func amHookSwizzleTV() {
-    let idiom: UIUserInterfaceIdiom = UIDevice.current.userInterfaceIdiom
-    if idiom != UIUserInterfaceIdiom.tv {
-        return
-    }
-    if idiom == UIUserInterfaceIdiom.pad {
-        // If you are about to test iPadOS idiom on tvOS, there's no better way for this
-        _ = amClassSetSuperclass(NSClassFromString("UITableConstants_Pad"),
-                                 NSClassFromString("UITableConstants_TV"))
-    }
-    swizzle(UINavigationController.self, NSSelectorFromString("toolbar"),
-            NSSelectorFromString("hook_toolbar"))
-    swizzle(UINavigationController.self, NSSelectorFromString("setToolbar:"),
-            NSSelectorFromString("hook_setToolbar:"))
-    swizzleClass(UISwitch.self, NSSelectorFromString("visualElementForTraitCollection:"),
-                 NSSelectorFromString("hook_visualElementForTraitCollection:"))
-}
-
-private func amInitHookUIKitConstructorImpl() {
-    amHookSetIdiom()
-    amHookSwizzleImageView()
-    amHookSwizzlePointer()
-    amHookSwizzleImage()
-    amHookSwizzleTraitCollection()
-    amHookSwizzleTV()
-}
-
-@_cdecl("init_hookUIKitConstructor")
-func amInitHookUIKitConstructor() {
-    amInitHookUIKitConstructorImpl()
-}
+// swizzle/swizzleClass/swizzleUIImageMethod and
+// init_hookUIKitConstructor live in SwiftInterop.c now (same C
+// symbols, same calls, same order): swift-frontend crashed in
+// IRGen on the Swift versions in Test builds 135 and 136, first in
+// the whole constructor, then in amHookSetIdiom after splitting it
+// into small steps, so the whole constructor moved to C.
 
 extension UIBarButtonItem {
     @objc var buttonGlassView: UIView? {
@@ -260,7 +106,7 @@ extension UIImageView {
             // Private -[UIImage _imageWithSize:] (UIKit+hook.h);
             // perform cannot pass the CGSize argument.
             let resizedImage = image.flatMap {
-                amMsgSendImageWithSize($0, Selector(("_imageWithSize:")), frame.size)
+                ameImageWithSize($0, frame.size)
             }
             _ = perform(Selector(("hook_setImage:")), with: resizedImage)
         } else {
