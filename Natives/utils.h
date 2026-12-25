@@ -50,13 +50,13 @@
 #define NSDebugLog(...) if (debugLogEnabled) { NSLog(__VA_ARGS__); }
 // Defined once in SwiftInterop.m (utils.m is Swift now); tentative
 // definitions here relied on -fcommon merging across every includer.
-extern BOOL debugLogEnabled, isJailbroken;
+extern bool debugLogEnabled, isJailbroken;
 
 //__weak UIViewController *viewController;
 
 #define CS_DEBUGGED 0x10000000
 int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
-BOOL isJITEnabled(BOOL checkCSOps);
+bool isJITEnabled(bool checkCSOps);
 // legacy method used to check if we're using universal script
 void* JIT26CreateRegionLegacy(size_t len);
 // used for large memory regions
@@ -64,9 +64,9 @@ void* JIT26PrepareRegion(void *addr, size_t len);
 // same as JIT26PrepareRegion, but used for smaller memory regions
 // and retain content instead of filling 0x69
 void JIT26PrepareRegionForPatching(void *addr, size_t len);
-void JIT26SetDetachAfterFirstBr(BOOL value);
+void JIT26SetDetachAfterFirstBr(bool value);
 void JIT26SendJITScript(NSString* script);
-BOOL JIT26IsLikelyDebuggerKeepAttached(void);
+bool JIT26IsLikelyDebuggerKeepAttached(void);
 
 // Device JIT flags
 typedef enum {
@@ -74,10 +74,10 @@ typedef enum {
     JIT_FLAG_FORCE_MIRRORED = 1 << 1,
     JIT_FLAG_HAS_TXM = 1 << 2,
 } JITFlags;
-JITFlags DeviceGetJITFlags(BOOL refresh);
-BOOL DeviceHasJITFlags(JITFlags flags);
+JITFlags DeviceGetJITFlags(bool refresh);
+bool DeviceHasJITFlags(JITFlags flags);
 
-void pojavSetAppForeground(BOOL foreground);
+void pojavSetAppForeground(bool foreground);
 void pojavWaitForAppForeground(void);
 
 // Init functions
@@ -86,7 +86,7 @@ void init_hookFunctions();
 void init_hookUIKitConstructor();
 void init_setupMultiDir();
 
-BOOL PLPatchMachOPlatformForFile(const char *path);
+bool PLPatchMachOPlatformForFile(const char *path);
 
 UIViewController* currentVC();
 void openLink(UIViewController* sender, NSURL* link);
@@ -96,8 +96,8 @@ void handle_fatal_exit(int code);
 // is intercepted once so the launcher can show the result instead of the
 // whole app closing (or a Swing window opening) when installation ends.
 void AMBeginHeadlessInstaller(void (^completion)(int exitCode));
-BOOL AMFinishHeadlessInstaller(int exitCode);
-BOOL AMHeadlessInstallerIsActive(void);
+bool AMFinishHeadlessInstaller(int exitCode);
+bool AMHeadlessInstallerIsActive(void);
 
 NSString* localize(NSString* key, NSString* comment);
 NSMutableDictionary* parseJSONFromFile(NSString *path);
@@ -124,14 +124,14 @@ void callback_LauncherViewController_installMinecraft();
 void callback_SurfaceViewController_launchMinecraft(int width, int height);
 int callback_SurfaceViewController_touchHotbar(CGFloat x, CGFloat y);
 
-void CallbackBridge_nativeSetInputReady(BOOL inputReady);
-BOOL CallbackBridge_nativeSendChar(jchar codepoint /* jint codepoint */);
-BOOL CallbackBridge_nativeSendCharMods(jchar codepoint, int mods);
-BOOL CallbackBridge_nativeSendText(NSString *text);
+void CallbackBridge_nativeSetInputReady(bool inputReady);
+bool CallbackBridge_nativeSendChar(jchar codepoint /* jint codepoint */);
+bool CallbackBridge_nativeSendCharMods(jchar codepoint, int mods);
+bool CallbackBridge_nativeSendText(NSString *text);
 void CallbackBridge_nativeSendCursorPos(char event, CGFloat x, CGFloat y);
 void CallbackBridge_nativeSendKey(int key, int scancode, int action, int mods);
 void CallbackBridge_nativeSendMouseButton(int button, int action, int mods);
 void CallbackBridge_nativeSendScreenSize(int width, int height);
 void CallbackBridge_nativeSendScroll(CGFloat xoffset, CGFloat yoffset);
-void CallbackBridge_sendKeycode(int keycode, jchar keychar, int scancode, int modifiers, BOOL isDown);
+void CallbackBridge_sendKeycode(int keycode, jchar keychar, int scancode, int modifiers, bool isDown);
 void CallbackBridge_pauseGameIfNeed();

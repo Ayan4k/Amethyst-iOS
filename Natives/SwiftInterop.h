@@ -6,6 +6,7 @@
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#include <stdbool.h>
 #include "jni.h"
 
 NS_ASSUME_NONNULL_BEGIN
@@ -19,7 +20,7 @@ NSException * _Nullable amethystTryCatch(void (^block)(void));
 extern NSString * const AMConfigType;
 extern NSString * const AMConfigBranch;
 extern NSString * const AMConfigCommit;
-extern const BOOL AMConfigRelease;
+extern const bool AMConfigRelease;
 
 // TYPE_* macros from the old MinecraftResourceUtils.h, for any remaining
 // Objective-C includer (the Swift side has same-named Swift constants).
@@ -38,7 +39,7 @@ extern const void * const PLPrefKeyAssociatedKey;
 extern const void * const PLPrefItemAssociatedKey;
 
 // Defined in input/ControllerInput.m without a header declaration.
-extern BOOL leftShiftHeld;
+extern bool leftShiftHeld;
 extern CGFloat lastXValue;
 extern CGFloat lastYValue;
 
@@ -78,13 +79,13 @@ extern CGFloat lastYValue;
 // the exact C symbols declared in utils.h / environ.h.
 
 // Defined in SwiftInterop.m; declared extern in utils.h.
-extern BOOL debugLogEnabled;
-extern BOOL isJailbroken;
+extern bool debugLogEnabled;
+extern bool isJailbroken;
 
 // environ.h appIsForeground atomic access (render bridges read it with
 // __atomic_load_n; Swift has no __atomic builtins).
-BOOL amethystAppIsForeground(void);
-void amethystSetAppIsForeground(BOOL foreground);
+bool amethystAppIsForeground(void);
+void amethystSetAppIsForeground(bool foreground);
 
 // environ.h hwRedirectOrig/hwRedirectTarget element access (C arrays
 // import into Swift as tuples; main_hook.swift needs indexed reads).
@@ -118,7 +119,7 @@ void **amethystOrigOpenSlot(void);
 const char * _Nullable amethystMcmetalPath(const char * _Nullable path);
 
 // main.m substrated check (sysctl KERN_PROC_ALL + kinfo_proc).
-BOOL amethystCheckForSubstrated(void);
+bool amethystCheckForSubstrated(void);
 
 // ptrace is not declared in the iOS SDK headers Swift sees.
 // request is PT_TRACE_ME (0) or PT_DETACH (11); pid 0 for PT_TRACE_ME.
@@ -172,14 +173,14 @@ void amethystSetExceptionPortsAllExceptBreakpoint(void);
 // utils.swift. The three notification constants are @objc globals in
 // LauncherPreferences.swift / PLProfiles.swift / DownloadQueueManager.swift
 // with the same symbols and string values as the originals.
-void loadPreferences(BOOL reset);
-void toggleIsolatedPref(BOOL forceEnable);
+void loadPreferences(bool reset);
+void toggleIsolatedPref(bool forceEnable);
 id _Nullable getPrefObject(NSString *key);
-BOOL getPrefBool(NSString *key);
+bool getPrefBool(NSString *key);
 float getPrefFloat(NSString *key);
 NSInteger getPrefInt(NSString *key);
 void setPrefObject(NSString *key, id _Nullable value);
-void setPrefBool(NSString *key, BOOL value);
+void setPrefBool(NSString *key, bool value);
 void setPrefFloat(NSString *key, float value);
 void setPrefInt(NSString *key, NSInteger value);
 void resetWarnings(void);
@@ -193,23 +194,23 @@ extern NSNotificationName const DownloadQueueDidChangeNotification;
 UIColor * _Nullable getCustomAccentColor(void);
 UIColor *getAccentColor(void);
 NSString * _Nullable getCustomBackgroundPath(void);
-BOOL hasCustomBackground(void);
+bool hasCustomBackground(void);
 UIImage * _Nullable getCustomBackgroundImage(void);
 void applyCustomTheme(void);
 void applyCustomBackgroundToViewTree(UIView * _Nullable root);
-BOOL isChristmasThemeEnabled(void);
+bool isChristmasThemeEnabled(void);
 NSString *getThemePack(void);
 void applyThemePack(NSString * _Nullable pack);
-NSArray<UIColor *> * _Nullable getThemeGradientColors(BOOL darkAppearance);
-BOOL hasThemedBackground(void);
+NSArray<UIColor *> * _Nullable getThemeGradientColors(bool darkAppearance);
+bool hasThemedBackground(void);
 NSString *getAppearanceSetting(void);
-BOOL isAnimatedBackgroundEnabled(void);
-BOOL isBackgroundBlurEnabled(void);
-BOOL isTintedGlassEnabled(void);
+bool isAnimatedBackgroundEnabled(void);
+bool isBackgroundBlurEnabled(void);
+bool isTintedGlassEnabled(void);
 UIColor * _Nullable getGlassTintColor(CGFloat alpha);
 UIColor *getPlayGlassTintColor(void);
-BOOL isBatterySaverEnabled(void);
-BOOL isBatterySaverActive(void);
+bool isBatterySaverEnabled(void);
+bool isBatterySaverActive(void);
 void presentWhatsNew(UIViewController * _Nullable presenter);
 void presentWhatsNewIfNeeded(UIViewController * _Nullable presenter);
 void showIntroAnimationIfNeeded(UIView * _Nullable hostView,
@@ -224,12 +225,12 @@ void playUIErrorHaptic(void);
 NSArray<NSDictionary *> *bundledWallpapers(void);
 UIImage * _Nullable bundledWallpaperImage(NSString *wallpaperID, CGSize size);
 NSString *getBundledWallpaperID(void);
-BOOL applyBundledWallpaper(NSString *wallpaperID);
+bool applyBundledWallpaper(NSString *wallpaperID);
 void clearCustomBackground(void);
 void fetchLatestReleaseNews(void (^ _Nullable completion)(NSDictionary *news));
 void dismissLatestReleaseNews(NSString *tag);
-NSArray *getRendererKeys(BOOL containsDefault);
-NSArray *getRendererNames(BOOL containsDefault);
+NSArray *getRendererKeys(bool containsDefault);
+NSArray *getRendererNames(bool containsDefault);
 
 NS_ASSUME_NONNULL_END
 
