@@ -62,30 +62,30 @@ private func SecTaskCopyValueForEntitlement(_ task: CFTypeRef,
 private func amCFRelease(_ cf: CFTypeRef)
 
 @_cdecl("getEntitlementValue")
-func amGetEntitlementValue(_ key: NSString) -> Bool {
-    guard let secTask = SecTaskCreateFromSelf(nil) else { return false }
+func amGetEntitlementValue(_ key: NSString) -> ObjCBool {
+    guard let secTask = SecTaskCreateFromSelf(nil) else { return ObjCBool(false) }
     let value = SecTaskCopyValueForEntitlement(secTask, key, nil)
     amCFRelease(secTask)
     guard let value = value else {
-        return false
+        return ObjCBool(false)
     }
     // read it before the release, the old order touched freed memory
     let object = value as AnyObject
     let result = !(object is NSNumber) || (object as! NSNumber).boolValue
     amCFRelease(value)
-    return result
+    return ObjCBool(result)
 }
 
 // Swift-side name for the module's callers: the old declaration lived
 // in LauncherPreferences.h, which the Swift conversion deleted, and
 // the @_cdecl above exports only the C symbol.
 func getEntitlementValue(_ key: String) -> Bool {
-    return amGetEntitlementValue(key as NSString)
+    return amGetEntitlementValue(key as NSString).boolValue
 }
 
 @_cdecl("isJITEnabled")
 func amIsJITEnabled(_ checkCSFlags: Bool) -> Bool {
-    if !checkCSFlags && (amGetEntitlementValue("dynamic-codesigning") || isJailbroken) {
+    if !checkCSFlags && (amGetEntitlementValue("dynamic-codesigning").boolValue || isJailbroken) {
         return true
     }
 
