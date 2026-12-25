@@ -32,7 +32,7 @@ private let foregroundCondition = NSCondition()
 @_cdecl("pojavSetAppForeground")
 func amPojavSetAppForeground(_ foreground: Bool) {
     foregroundCondition.lock()
-    amethystSetAppForeground(foreground)
+    amethystSetAppIsForeground(foreground)
     foregroundCondition.broadcast()
     foregroundCondition.unlock()
 }
@@ -51,30 +51,41 @@ func amPojavWaitForAppForeground() {
 // MARK: - Entitlements / JIT state
 
 @_silgen_name("SecTaskCreateFromSelf")
-private func SecTaskCreateFromSelf(_ allocator: CFAllocator?) -> UnsafeMutableRawPointer?
+private func SecTaskCreateFromSelf(_ allocator: CFAllocator?) -> CFTypeRef?
 @_silgen_name("SecTaskCopyValueForEntitlement")
-private func SecTaskCopyValueForEntitlement(_ task: UnsafeMutableRawPointer,
+private func SecTaskCopyValueForEntitlement(_ task: CFTypeRef,
                                             _ entitlement: NSString,
                                             _ error: UnsafeMutablePointer<CFError?>?) -> CFTypeRef?
+// CFRelease is unavailable in Swift (ARC); declare it directly so the
+// Create/Copy-rule references above are released exactly once.
+@_silgen_name("CFRelease")
+private func amCFRelease(_ cf: CFTypeRef)
 
 @_cdecl("getEntitlementValue")
 func amGetEntitlementValue(_ key: NSString) -> Bool {
     guard let secTask = SecTaskCreateFromSelf(nil) else { return false }
     let value = SecTaskCopyValueForEntitlement(secTask, key, nil)
-    CFRelease(secTask)
+    amCFRelease(secTask)
     guard let value = value else {
         return false
     }
     // read it before the release, the old order touched freed memory
     let object = value as AnyObject
     let result = !(object is NSNumber) || (object as! NSNumber).boolValue
-    CFRelease(value)
+    amCFRelease(value)
     return result
+}
+
+// Swift-side name for the module's callers: the old declaration lived
+// in LauncherPreferences.h, which the Swift conversion deleted, and
+// the @_cdecl above exports only the C symbol.
+func getEntitlementValue(_ key: String) -> Bool {
+    return amGetEntitlementValue(key as NSString)
 }
 
 @_cdecl("isJITEnabled")
 func amIsJITEnabled(_ checkCSFlags: Bool) -> Bool {
-    if !checkCSFlags && (getEntitlementValue("dynamic-codesigning") || isJailbroken) {
+    if !checkCSFlags && (amGetEntitlementValue("dynamic-codesigning") || isJailbroken) {
         return true
     }
 
@@ -249,7 +260,9 @@ func amSetButtonPointerInteraction(_ button: UIButton) {
 @_cdecl("JIT26SendJITScript")
 func amJIT26SendJITScript(_ script: NSString) {
     assert(script.length >= 0, "Script must not be nil")
-    BreakSendJITScript(UnsafeMutablePointer(mutating: script.utf8String), script.length)
+    (script as String).withCString { cString in
+        BreakSendJITScript(UnsafeMutablePointer(mutating: cString), script.length)
+    }
 }
 
 @_cdecl("JIT26IsLikelyDebuggerKeepAttached")
