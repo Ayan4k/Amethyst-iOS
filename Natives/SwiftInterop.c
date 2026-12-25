@@ -91,7 +91,11 @@ typedef jint JLI_Launch_func(int argc, const char **argv,
 // the original
 //     @try { block(); return nil; } @catch (NSException *e) { return e; }
 // including the NSException type-table entry (other thrown objects still
-// propagate), objc_begin_catch/objc_end_catch, and the ARC ownership of
+// propagate; the entry is _OBJC_EHTYPE_$_NSException@GOT minus a label
+// at the entry itself, exactly as clang emits it -- subtracting the
+// ttbase label after the entry is an unsupported relocation, which is
+// what failed Test build 138), objc_begin_catch/objc_end_catch, and
+// the ARC ownership of
 // the return value (retain inside the catch, autorelease-return after
 // objc_end_catch, i.e. the +0 result Swift/ARC callers expect).
 // The block argument is invoked through its invoke pointer at offset 16,
@@ -106,7 +110,7 @@ __asm__(
     "L_amethystTryCatch_begin:\n"
     "	.cfi_startproc\n"
     "	.cfi_personality 155, ___objc_personality_v0\n"
-    "	.cfi_lsda 155, L_amethystTryCatch_exception\n"
+    "	.cfi_lsda 16, L_amethystTryCatch_exception\n"
     "	stp	x29, x30, [sp, #-32]!\n"
     "	.cfi_def_cfa_offset 32\n"
     "	.cfi_offset w30, -24\n"
@@ -148,8 +152,24 @@ __asm__(
     "	.byte	1\n"	/* type index 1: NSException */
     "	.byte	0\n"	/* no further action records */
     "	.p2align	2\n"
-    "	.long	_OBJC_CLASS_$_NSException@GOT-L_amethystTryCatch_ttbase\n"
+    "L_amethystTryCatch_ttentry:\n"
+    "	.long	_OBJC_EHTYPE_$_NSException@GOT-L_amethystTryCatch_ttentry\n"
     "L_amethystTryCatch_ttbase:\n"
+    // Weak definition of the NSException ehtype, byte-for-byte what
+    // clang emits in a TU that catches NSException (no .m file is
+    // left to emit it, and Foundation does not export it). It
+    // coalesces with any other definition at link time.
+    "	.section	__TEXT,__objc_classname,cstring_literals\n"
+    "L_amethystTryCatch_classname:\n"
+    "	.asciz	\"NSException\"\n"
+    "	.section	__DATA,__data\n"
+    "	.globl	_OBJC_EHTYPE_$_NSException\n"
+    "	.weak_definition	_OBJC_EHTYPE_$_NSException\n"
+    "	.p2align	3\n"
+    "_OBJC_EHTYPE_$_NSException:\n"
+    "	.quad	_objc_ehtype_vtable+16\n"
+    "	.quad	L_amethystTryCatch_classname\n"
+    "	.quad	_OBJC_CLASS_$_NSException\n"
     "	.section	__TEXT,__text,regular,pure_instructions\n");
 #else
 #error "amethystTryCatch landing pad is arm64-only (the app target is arm64-apple-ios)"
