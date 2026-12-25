@@ -6,6 +6,7 @@
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#include "jni.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -131,8 +132,9 @@ void amethystThreadState64SetPCFPtr(void *state, uint64_t pc);
 
 // JavaLauncher.h declares pJLI_Launch with jni.h types; repeat the exact
 // declaration so main.swift can call it (identical typedef + tentative
-// declaration, merged by the linker). environ likewise.
-#include "jni.h"
+// declaration, merged by the linker). environ likewise. jni.h is
+// included at the top, before NS_ASSUME_NONNULL_BEGIN, because clang
+// forbids #include inside an assume_nonnull region.
 typedef jint JLI_Launch_func(int argc, const char **argv,
         int jargc, const char **jargv,
         int appclassc, const char **appclassv,
