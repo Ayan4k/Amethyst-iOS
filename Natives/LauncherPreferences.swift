@@ -81,8 +81,7 @@ public func resetWarnings() {
     if warnings == nil,
        let immutable = globalPref.object(forKey: "warnings")
         as? NSDictionary {
-        warnings = NSMutableDictionary(
-            dictionary: immutable as [AnyHashable: Any])
+        warnings = NSMutableDictionary(dictionary: immutable)
         globalPref.setObject(warnings!, forKey: "warnings" as NSString)
     }
     guard let warnings else { return }
@@ -147,7 +146,7 @@ public func getSelectedJavaHome(_ defaultJRETag: String,
         // Existing profiles may predate a bundled runtime or never have opened
         // Manage Runtimes; supplement the configured map with bundled runtimes.
         let available = pref.map {
-            NSMutableDictionary(dictionary: $0 as [AnyHashable: Any])
+            NSMutableDictionary(dictionary: $0)
         } ?? NSMutableDictionary()
         let root = (Bundle.main.bundlePath as NSString)
             .appendingPathComponent("java_runtimes")
