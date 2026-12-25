@@ -266,10 +266,13 @@ private typealias VTCreateFn = @convention(c) (CFAllocator?, Int32, Int32, UInt3
                                                UnsafeMutablePointer<VTCompressionSessionRef?>?) -> Int32
 private typealias VTSetFn = @convention(c) (VTCompressionSessionRef?, CFString?, CFTypeRef?) -> Int32
 private typealias VTPrepareFn = @convention(c) (VTCompressionSessionRef?) -> Int32
-private typealias VTEncodeFn = @convention(c) (VTCompressionSessionRef?, CVPixelBuffer, CMTime, CMTime,
-                                               CFDictionary?, UnsafeMutableRawPointer?,
+// CMTime is a Swift struct, so it is not C-representable in a @convention(c) type. It is 24 bytes, and on arm64 a
+// non-HFA composite larger than 16 bytes is passed indirectly, by pointer to a copy, so a raw pointer to the value
+// occupies the same argument register and the calls below pass &pts / &noTime.
+private typealias VTEncodeFn = @convention(c) (VTCompressionSessionRef?, CVPixelBuffer, UnsafeRawPointer,
+                                               UnsafeRawPointer, CFDictionary?, UnsafeMutableRawPointer?,
                                                UnsafeMutablePointer<UInt32>?) -> Int32
-private typealias VTCompleteFn = @convention(c) (VTCompressionSessionRef?, CMTime) -> Int32
+private typealias VTCompleteFn = @convention(c) (VTCompressionSessionRef?, UnsafeRawPointer) -> Int32
 private typealias VTInvalidateFn = @convention(c) (VTCompressionSessionRef?) -> Void
 private typealias CMDataFn = @convention(c) (CMSampleBufferRef?) -> CMBlockBufferRef?
 private typealias CMLengthFn = @convention(c) (CMBlockBufferRef?) -> Int
@@ -385,9 +388,12 @@ private func vtLoad(_ err: UnsafeMutablePointer<CChar>?, _ errCap: Int32) -> Int
     return 0
 }
 
-// fcntl is variadic in C, so Swift doesn't import it; same symbol, the one
-// fixed-argument form used here.
-@_silgen_name("fcntl")
+// fcntl is variadic in C, so Swift doesn't import it -- and declaring
+// the symbol itself with a fixed signature would be an ABI mismatch
+// on arm64 (variadic arguments go on the stack, fixed ones in
+// registers), so the arg might never arrive. Call the non-variadic
+// C wrapper instead (McMetalShims.c); it makes the variadic call.
+@_silgen_name("mcmetal_fcntl_int")
 private func c_fcntl(_ fd: Int32, _ cmd: Int32, _ arg: Int32) -> Int32
 
 private final class RecVT {
@@ -631,7 +637,10 @@ func mcr_vt_open(_ ctxPtr: UnsafeMutableRawPointer?, _ source: UnsafePointer<CCh
         var sa: posix_spawnattr_t?
         _ = posix_spawnattr_init(&sa)
         _ = posix_spawnattr_setflags(&sa, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT))  // only 0-2 go to the child
-        let rc = posix_spawn(&v.ffmpeg, ffmpeg, &fa, &sa, argv, environ)
+        // environ is not exposed to Swift unambiguously; read the C variable itself through dlsym.
+        let environPtr = dlsym(RTLD_DEFAULT, "environ")?
+            .assumingMemoryBound(to: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>.self).pointee
+        let rc = posix_spawn(&v.ffmpeg, ffmpeg, &fa, &sa, argv, environPtr.map { UnsafePointer($0) })
         _ = posix_spawn_file_actions_destroy(&fa)
         _ = posix_spawnattr_destroy(&sa)
         for arg in argv { free(arg) }
@@ -648,13 +657,13 @@ func mcr_vt_open(_ ctxPtr: UnsafeMutableRawPointer?, _ source: UnsafePointer<CCh
 }
 
 // (CMTime by hand: CMTimeMake and kCMTimeInvalid live in CoreMedia, which isn't linked)
-private let noTime = CMTime(value: 0, timescale: 0, flags: 0, epoch: 0)
+private var noTime = CMTime(value: 0, timescale: 0, flags: 0, epoch: 0)  // var: passed by address (see VTEncodeFn)
 
 private func vtEncode(_ v: RecVT, _ pb: CVPixelBuffer, _ frame: Int64) {
     var flags: UInt32 = 0
-    let pts = CMTime(value: frame * Int64(v.perFrame), timescale: v.timescale,
+    var pts = CMTime(value: frame * Int64(v.perFrame), timescale: v.timescale,
                      flags: kCMTimeFlags_Valid, epoch: 0)
-    if pVTEncode!(v.vt, pb, pts, noTime, nil, nil, &flags) != 0 { v.add(\.failed, 1) }
+    if pVTEncode!(v.vt, pb, &pts, &noTime, nil, nil, &flags) != 0 { v.add(\.failed, 1) }
 }
 
 // Serial queue: frame `frame` is on its pixel buffer; ticks since the last frame get the last picture again.
@@ -775,7 +784,7 @@ func mcr_vt_close(_ vPtr: UnsafeMutableRawPointer?) -> Int32 {
         i += 1
     }
     v.q.sync {}
-    pVTComplete!(v.vt, noTime)
+    pVTComplete!(v.vt, &noTime)
     pVTInvalidate!(v.vt)
     v.q.sync {
         v.last = nil

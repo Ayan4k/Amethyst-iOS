@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import Darwin
 
 // pref, env var, value it gets when the pref is on
 private func envTable() -> [[String]] {
@@ -40,7 +41,7 @@ final class MobileGLConfig: NSObject {
     @objc(activeConfigSummary)
     class func activeConfigSummary() -> String {
         var vars: [String] = []
-        var cursor = environ
+        var cursor = Darwin.environ
         while let entry = cursor.pointee {
             if strncmp(entry, "MOBILEGL_", 9) == 0 { vars.append(String(cString: entry)) }
             cursor = cursor.advanced(by: 1)

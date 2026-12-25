@@ -32,14 +32,16 @@ import GameController
 import QuartzCore
 import UIKit
 
-// Globals declared in the original SurfaceViewController.h (tentative
-// definitions there, referenced from main.m, main_hook.m,
-// PLLogOutputView.m and AppDelegate.m). @_silgen_name keeps the exact
-// C symbols so the remaining Objective-C/C code links unchanged.
-@_silgen_name("canAppendToLog") var canAppendToLog: Bool = false
-@_silgen_name("fatalExitGroup") var fatalExitGroup: DispatchGroup?
-@_silgen_name("virtualMouseFrame") var virtualMouseFrame: CGRect = .zero
-@_silgen_name("lastVirtualMousePoint") var lastVirtualMousePoint: CGPoint = .zero
+// Globals declared in the original SurfaceViewController.h. Every
+// remaining reader/writer is Swift (PLLogOutputView, AppDelegate,
+// main, main_hook, JavaGUIViewController); no C/ObjC/Java code in
+// this repo references these symbols, so they are plain Swift
+// globals (@_silgen_name cannot be applied to a var).
+var canAppendToLog: Bool = false
+var fatalExitGroup: DispatchGroup? = nil
+var virtualMouseEnabled: Bool = false
+var virtualMouseFrame: CGRect = .zero
+var lastVirtualMousePoint: CGPoint = .zero
 
 // Declared in the original .m only.
 @_silgen_name("memorystatus_control")
@@ -79,7 +81,7 @@ private func AMHudSyncDefaults(_ enabled: Bool) {
 private func AMHudDisableLayerTree(_ layer: CALayer) {
     if #available(iOS 16, tvOS 16, *) {
         if let metalLayer = layer as? CAMetalLayer {
-            if metalLayer.developerHUDProperties?["mode"] != "disabled" {
+            if metalLayer.developerHUDProperties?["mode"] as? String != "disabled" {
                 metalLayer.developerHUDProperties = ["mode": "disabled",
                                                      "MTL_HUD_ENABLED": "0"]
             }
@@ -475,7 +477,7 @@ class SurfaceViewController: UIViewController, UITextFieldDelegate, UIGestureRec
         gameDisplayLink!.add(to: .main, forMode: .common)
         for name in [
             UIApplication.willResignActiveNotification, UIApplication.didBecomeActiveNotification,
-            NSNotification.Name.NSProcessInfoPowerStateDidChange, NSNotification.Name.NSProcessInfoThermalStateDidChange
+            NSNotification.Name.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification
         ] {
             NotificationCenter.default.addObserver(self, selector: #selector(gameDisplayEnvironmentChanged(_:)),
                 name: name, object: nil)
@@ -600,11 +602,11 @@ class SurfaceViewController: UIViewController, UITextFieldDelegate, UIGestureRec
             guard let self = self else { return }
             NSLog("Input: Mouse disconnected!")
             let mouse = note.object as! GCMouse
-            mouse.mouseInput.mouseMovedHandler = nil
-            mouse.mouseInput.leftButton.pressedChangedHandler = nil
-            mouse.mouseInput.middleButton.pressedChangedHandler = nil
-            mouse.mouseInput.rightButton.pressedChangedHandler = nil
-            for button in mouse.mouseInput.auxiliaryButtons ?? [] {
+            mouse.mouseInput?.mouseMovedHandler = nil
+            mouse.mouseInput?.leftButton.pressedChangedHandler = nil
+            mouse.mouseInput?.middleButton?.pressedChangedHandler = nil
+            mouse.mouseInput?.rightButton?.pressedChangedHandler = nil
+            for button in mouse.mouseInput?.auxiliaryButtons ?? [] {
                 button.pressedChangedHandler = nil
             }
             if #available(iOS 14.0, *) {
@@ -975,7 +977,7 @@ class SurfaceViewController: UIViewController, UITextFieldDelegate, UIGestureRec
                 // on in game.
                 let want = ["mode": "main",
                             "MTL_HUD_ENABLED": "1"]
-                if layer.developerHUDProperties?["mode"] != want["mode"] {
+                if layer.developerHUDProperties?["mode"] as? String != want["mode"] {
                     layer.developerHUDProperties = want
                 }
                 if !perfHUDLogged {
@@ -1067,7 +1069,7 @@ class SurfaceViewController: UIViewController, UITextFieldDelegate, UIGestureRec
         gameDisplayEnvironmentChanged(nil)
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
             screenScale = scene.screen.scale
-            if scene.session.role != .application {
+            if scene.session.role != .windowApplication {
                 break
             }
         }
@@ -1533,27 +1535,27 @@ class SurfaceViewController: UIViewController, UITextFieldDelegate, UIGestureRec
 
     func registerMouseCallbacks(_ mouse: GCMouse) {
         NSLog("Input: Got mouse %@", mouse)
-        mouse.mouseInput.mouseMovedHandler = { [weak self] _, deltaX, deltaY in
+        mouse.mouseInput?.mouseMovedHandler = { [weak self] _, deltaX, deltaY in
             guard let self = self else { return }
-            if isGrabbing == 0 || !(self.view.window?.windowScene?.pointerLockState.isLocked ?? false) {
+            if isGrabbing == 0 || !(self.view.window?.windowScene?.pointerLockState?.isLocked ?? false) {
                 return
             }
             self.sendTouchPoint(CGPoint(x: CGFloat(deltaX), y: CGFloat(-deltaY)), withEvent: ACTION_MOVE_MOTION)
         }
 
-        mouse.mouseInput.leftButton.pressedChangedHandler = { _, _, pressed in
+        mouse.mouseInput?.leftButton.pressedChangedHandler = { _, _, pressed in
             CallbackBridge_nativeSendMouseButton(GLFW_MOUSE_BUTTON_LEFT, pressed ? 1 : 0, 0)
         }
-        mouse.mouseInput.middleButton.pressedChangedHandler = { _, _, pressed in
+        mouse.mouseInput?.middleButton?.pressedChangedHandler = { _, _, pressed in
             CallbackBridge_nativeSendMouseButton(GLFW_MOUSE_BUTTON_MIDDLE, pressed ? 1 : 0, 0)
         }
-        mouse.mouseInput.rightButton.pressedChangedHandler = { _, _, pressed in
+        mouse.mouseInput?.rightButton?.pressedChangedHandler = { _, _, pressed in
             CallbackBridge_nativeSendMouseButton(GLFW_MOUSE_BUTTON_RIGHT, pressed ? 1 : 0, 0)
         }
         // GLFW can handle up to 8 mouse buttons, the first 3 buttons are reserved for left,middle,right
-        for i in 0..<min(mouse.mouseInput.auxiliaryButtons?.count ?? 0, 5) {
+        for i in 0..<min(mouse.mouseInput?.auxiliaryButtons?.count ?? 0, 5) {
             let index = Int32(i)
-            mouse.mouseInput.auxiliaryButtons![i].pressedChangedHandler = { _, _, pressed in
+            mouse.mouseInput?.auxiliaryButtons![i].pressedChangedHandler = { _, _, pressed in
                 CallbackBridge_nativeSendMouseButton(GLFW_MOUSE_BUTTON_4 + index, pressed ? 1 : 0, 0)
             }
         }
@@ -1568,7 +1570,7 @@ class SurfaceViewController: UIViewController, UITextFieldDelegate, UIGestureRec
         // so small scrolls still add up. yAxis is positive scrolling up,
         // which is a positive GLFW/SDL yoffset (previous hotbar slot), so
         // no sign flip: iOS was reporting it reversed through the old code.
-        mouse.mouseInput.scroll.xAxis.valueChangedHandler = { _, value in
+        mouse.mouseInput?.scroll.xAxis.valueChangedHandler = { _, value in
             pendingMouseScrollX += value
             while pendingMouseScrollX >= 0.5 {
                 CallbackBridge_nativeSendScroll(1, 0)
@@ -1580,7 +1582,7 @@ class SurfaceViewController: UIViewController, UITextFieldDelegate, UIGestureRec
             }
             NSLog("[Input] mouse scroll x raw=%.3f pending=%.3f", Double(value), Double(pendingMouseScrollX))
         }
-        mouse.mouseInput.scroll.yAxis.valueChangedHandler = { _, value in
+        mouse.mouseInput?.scroll.yAxis.valueChangedHandler = { _, value in
             pendingMouseScrollY += value
             while pendingMouseScrollY >= 0.5 {
                 CallbackBridge_nativeSendScroll(0, 1)
@@ -2120,7 +2122,8 @@ class SurfaceViewController: UIViewController, UITextFieldDelegate, UIGestureRec
     }
 
     @objc class var isRunning: Bool {
-        return UIWindow.mainWindow.rootViewController is SurfaceViewController
+        // UIWindow.mainWindow is UIWindow? (UIKit+hook.swift).
+        return UIWindow.mainWindow?.rootViewController is SurfaceViewController
     }
 
     @objc class func surface() -> GameSurfaceView? {
@@ -2129,7 +2132,8 @@ class SurfaceViewController: UIViewController, UITextFieldDelegate, UIGestureRec
 }
 
 // Equals to the file-scope `int touchesMovedCount;` in the original.
-@_silgen_name("touchesMovedCount") var touchesMovedCount: Int32 = 0
+// Nothing else in the repo references it; plain Swift global.
+var touchesMovedCount: Int32 = 0
 
 // The original kept these as `static float` inside the scroll handler
 // blocks, so they persist across mouse registrations.

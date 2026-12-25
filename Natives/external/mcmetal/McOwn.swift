@@ -466,7 +466,7 @@ private func opInit(_ w: Own) {
         opOn = 0
         return
     }
-    for set in device.counterSets {
+    for set in device.counterSets ?? [] {
         if set.name != MTLCommonCounterSet.timestamp.rawValue { continue }
         for i in 0..<OP_RING {
             let d = MTLCounterSampleBufferDescriptor()
@@ -493,14 +493,15 @@ private func opNewFrame(_ w: Own) {
         w.ctx.device.sampleTimestamps(&cpu1, gpuTimestamp: &gpu1)
         let usPerTick = Double(cpu1 - opCpu0) / Double(gpu1 - opGpu0) / 1000.0
         autoreleasepool {
-            if let data = opBuf[r]!.resolveCounterRange(0..<(OP_SLOTS * 2)) {
+            if let data = try? opBuf[r]!.resolveCounterRange(0..<(OP_SLOTS * 2)) {
                 data.withUnsafeBytes { raw in
                     let ts = raw.bindMemory(to: MTLCounterResultTimestamp.self)
                     for k in 0..<OP_SLOTS {
                         if (opUsed[r] & (1 << Int32(k))) == 0 { continue }
                         let a = ts[2 * k].timestamp
                         let b = ts[2 * k + 1].timestamp
-                        if a == MTLCounterErrorValue || b == MTLCounterErrorValue || a == 0 || b < a { continue }
+                        // MTLCounterErrorValue is UINT64_MAX (the C macro isn't imported into Swift).
+                        if a == UInt64.max || b == UInt64.max || a == 0 || b < a { continue }
                         opSum[k] += Double(b - a) * usPerTick
                         opCount[k] += 1
                     }
@@ -807,7 +808,7 @@ private func ownPipeline(_ w: Own, _ enc: Enc, _ cutout: Int32, _ err: UnsafeMut
         }
         if same { return k.pso }
     }
-    return autoreleasepool {
+    return autoreleasepool { () -> MTLRenderPipelineState? in
         let pd = MTLRenderPipelineDescriptor()
         pd.label = ownLayerName(cutout)
         pd.vertexFunction = (cutout & 128) != 0 ? w.vsQuads : (cutout & 15) == 3 ? w.vsTranslucent : w.vsModes[Int((cutout >> 4) & 3)]
@@ -1278,7 +1279,7 @@ func mco_split(_ wPtr: UnsafeMutableRawPointer?, _ encPtr: UnsafeMutableRawPoint
 // terrain.metal FragFrame; lists: its list count (<= 64).
 private func ownLazyKernel(_ w: Own, _ slot: MTLComputePipelineState?, _ name: String) -> MTLComputePipelineState? {
     if slot != nil { return slot }
-    return autoreleasepool {
+    return autoreleasepool { () -> MTLComputePipelineState? in
         let fn = w.library.makeFunction(name: name)
         guard let fn else { return nil }
         return try? w.ctx.device.makeComputePipelineState(function: fn)
@@ -1330,8 +1331,19 @@ func mco_frag_a1_exact(_ wPtr: UnsafeMutableRawPointer?, _ mode: Int32, _ lists:
 
 // (mco_frag_cull) a1Exact / a2Exact's buffers for the cull's reset / cull / finish kernels (terrain.metal A1Bind; an empty mask: off).
 // Every list with a table gets a region of A1_REGION blocks (2^A1_SH quads each); a list past it draws its class draw (frag_finish).
-@_silgen_name("mco_a1_sh")
-var mco_a1_sh: Int32 = 2
+// mco_a1_sh is a real C global (McMetalShims.c, initialised to 2 in
+// the image): @_silgen_name on a Swift var would not make it one, and
+// a Swift global's lazy initialiser could overwrite a value written
+// from C/Java before the first Swift access. Swift goes through the
+// C accessors, so there is exactly one copy of the storage.
+@_silgen_name("mcmetal_mco_a1_sh_get")
+private func mcmetal_mco_a1_sh_get() -> Int32
+@_silgen_name("mcmetal_mco_a1_sh_set")
+private func mcmetal_mco_a1_sh_set(_ value: Int32)
+var mco_a1_sh: Int32 {
+    get { mcmetal_mco_a1_sh_get() }
+    set { mcmetal_mco_a1_sh_set(newValue) }
+}
 
 private func ownA1Bind(_ w: Own, _ c: MTLComputeCommandEncoder) {
     var k: [UInt32] = [0, 0, 0, A1_REGION]
@@ -1693,8 +1705,19 @@ func mco_frag_face(_ wPtr: UnsafeMutableRawPointer?, _ arenaPtr: UnsafeMutableRa
 
 // The depth pyramid of the open pass's depth into w.hiz (recreated for its size), on compute encoder c; fills the frame's
 // screen and pyramid fields (bytes 96-115, as OccFrame and QuadFrame lay them out) in frame.
-@_silgen_name("mco_hiz_tiled")
-var mco_hiz_tiled: Int32 = 0  // set from Java (-Dmcopt.own.hizTile) before the first pyramid
+// mco_hiz_tiled is a real C global (McMetalShims.c, 0 in the image),
+// set from Java (-Dmcopt.own.hizTile) before the first pyramid --
+// possibly before any Swift in this library runs, which is exactly
+// what a lazily-initialised Swift global would clobber. Swift goes
+// through the C accessors; see mco_a1_sh above.
+@_silgen_name("mcmetal_mco_hiz_tiled_get")
+private func mcmetal_mco_hiz_tiled_get() -> Int32
+@_silgen_name("mcmetal_mco_hiz_tiled_set")
+private func mcmetal_mco_hiz_tiled_set(_ value: Int32)
+var mco_hiz_tiled: Int32 {
+    get { mcmetal_mco_hiz_tiled_get() }
+    set { mcmetal_mco_hiz_tiled_set(newValue) }
+}
 private var mco_hiz_top: Int32 = 0  // -Dmcopt.own.hizTop: the tiled pyramid's levels from the first <= 32 x 32 up in one dispatch (own_hiz_top)
 private var mco_hiz_gather: Int32 = 0  // -Dmcopt.own.hizGather: own_hiz_tile_g (mip 0 by depth gathers)
 private var mco_uocc_debug: Int32 = 0  // -Dmcopt.own.frag.uoccDebug (measurement): FragTest.debug

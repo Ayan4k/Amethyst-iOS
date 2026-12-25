@@ -59,7 +59,8 @@ final class LauncherPrefGameDirViewController: UITableViewController, UITextFiel
         setPrefObject("general.game_directory", name)
         let multidirPath = "\(ameHome)/instances/\(name)"
         // @(getenv("GAME_DIR")) in the original.
-        let lasmPath = String(cString: getenv("GAME_DIR")!)
+        guard let gameDir = getenv("GAME_DIR") else { return }
+        let lasmPath = String(cString: gameDir)
         try? FileManager.default.removeItem(atPath: lasmPath)
         try? FileManager.default.createSymbolicLink(atPath: lasmPath,
                                                     withDestinationPath: multidirPath)

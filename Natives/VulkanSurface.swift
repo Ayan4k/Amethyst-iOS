@@ -31,7 +31,7 @@
 
 import Darwin
 import Foundation
-import os.lock
+import os
 import QuartzCore
 import UIKit
 
@@ -81,24 +81,20 @@ private func withSnapshotLock<T>(_ work: () -> T) -> T {
     return work()
 }
 
-@_cdecl("AMConfigureVulkanSurface")
 func AMConfigureVulkanSurface(_ enabled: Bool) {
     withSnapshotLock { sAllowed = enabled }
 }
 
-@_cdecl("AMUsesVulkanSurfaceGeometry")
 func AMUsesVulkanSurfaceGeometry() -> Bool {
     return withSnapshotLock { sEnabled }
 }
 
-@_cdecl("AMReadVulkanGeometry")
 func AMReadVulkanGeometry(_ geometry: UnsafeMutablePointer<RenderSurfaceGeometry>) -> Bool {
     if !AMUsesVulkanSurfaceGeometry() { return false }
     withSnapshotLock { geometry.pointee = sSnapshot.geometry }
     return geometry.pointee.pixelWidth != 0
 }
 
-@_cdecl("AMUpdateVulkanSurfaceGeometry")
 func AMUpdateVulkanSurfaceGeometry(_ host: UIView?) {
     guard AMUsesVulkanSurfaceGeometry(), sWindow != 0,
           let host = host, let window = host.window else { return }
@@ -164,7 +160,7 @@ func AMUpdateVulkanSurfaceGeometry(_ host: UIView?) {
             // Explicit disabled mode plus MTL_HUD_ENABLED=0 keeps
             // the HUD off this layer even if it was enabled app-wide
             // earlier in this process.
-            if layer.developerHUDProperties?["mode"] != "disabled" {
+            if layer.developerHUDProperties?["mode"] as? String != "disabled" {
                 layer.developerHUDProperties = ["mode": "disabled",
                                                 "MTL_HUD_ENABLED": "0"]
             }
@@ -174,9 +170,9 @@ func AMUpdateVulkanSurfaceGeometry(_ host: UIView?) {
         } else if layer.device != nil {
             hudNeedsApply = !sHUDAppliedWithDevice ||
                 sHUDAppliedDrawableSize != drawable ||
-                layer.developerHUDProperties?["mode"] != "main"
+                layer.developerHUDProperties?["mode"] as? String != "main"
         } else {
-            if layer.developerHUDProperties?["mode"] != "main" {
+            if layer.developerHUDProperties?["mode"] as? String != "main" {
                 layer.developerHUDProperties = ["mode": "main",
                                                 "MTL_HUD_ENABLED": "1"]
             }
@@ -263,7 +259,10 @@ func Java_org_lwjgl_sdl_SDL3Bridge_nativeBindVulkanWindow(
           dladdr(resolverPtr, &symbol) != 0,
           let fname = symbol.dli_fname else { return 0 }
     let name = strrchr(fname, Int32(UInt8(ascii: "/")))
-    let baseName = name.map { $0 + 1 } ?? fname
+    // Annotate: strrchr returns UnsafeMutablePointer<CChar>! while
+    // dli_fname is UnsafePointer<CChar>, so the coalesced type is
+    // not inferable without help.
+    let baseName: UnsafePointer<CChar> = name.map { UnsafePointer($0 + 1) } ?? fname
     if strcmp(baseName, "libMoltenVK.dylib") != 0 {
         NSLog("[Vulkan WSI] old path: SDL resolver owner is %s", baseName)
         return 0
@@ -302,6 +301,7 @@ func Java_org_lwjgl_sdl_SDL3Bridge_nativeShowVulkanWindow(
     _ env: UnsafeMutablePointer<UnsafePointer<JNINativeInterface>?>?,
     _ cls: UnsafeMutableRawPointer?,
     _ fn: Int64, _ window: Int64) -> UInt8 {
+    guard fn != 0 else { return 0 }
     var result = false
     AMOnMain {
         let host = SurfaceViewController.surface()?.window
@@ -309,12 +309,11 @@ func Java_org_lwjgl_sdl_SDL3Bridge_nativeShowVulkanWindow(
             UnsafeMutableRawPointer(bitPattern: UInt(UInt64(bitPattern: fn))),
             to: (@convention(c) (UnsafeMutableRawPointer?) -> Bool).self)
         result = show(UnsafeMutableRawPointer(bitPattern: UInt(UInt64(bitPattern: window))))
-        if host != nil && sSDLWindow?.isKeyWindow == true { host?.makeKeyWindow() }
+        if host != nil && sSDLWindow?.isKeyWindow == true { host?.makeKey() }
     }
     return result ? 1 : 0
 }
 
-@_cdecl("AMClearVulkanWindow")
 func AMClearVulkanWindow(_ window: UInt) {
     AMOnMain {
         if sWindow != window { return }
@@ -377,7 +376,7 @@ func Java_org_lwjgl_sdl_SDLVulkan_nativeCreateHostSurface(
         // with only sType and pLayer set, as the designated initializer did.
         let info = UnsafeMutableRawPointer.allocate(byteCount: 32, alignment: 8)
         defer { info.deallocate() }
-        info.initializeMemory(as: UInt8.self, count: 32, repeating: 0)
+        info.initializeMemory(as: UInt8.self, repeating: 0, count: 32)
         info.storeBytes(of: Int32(1000217000), // VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT
                         toByteOffset: 0, as: Int32.self)
         info.storeBytes(of: Unmanaged.passUnretained(sDrawableView!.layer).toOpaque(),
@@ -399,4 +398,37 @@ func Java_org_lwjgl_sdl_SDL3Bridge_nativeClearVulkanWindow(
     _ cls: UnsafeMutableRawPointer?,
     _ window: Int64) {
     AMClearVulkanWindow(UInt(UInt64(bitPattern: window)))
+}
+
+// MARK: - C entry points (VulkanSurface.h symbols)
+//
+// Plain Swift implementations above keep the names Swift callers
+// use; these @_cdecl wrappers carry the C symbols. Calling an
+// @_cdecl function from Swift in the same module is the linkage
+// failure the 122-129 builds hit.
+
+@_cdecl("AMConfigureVulkanSurface")
+func amConfigureVulkanSurface(_ enabled: Bool) {
+    AMConfigureVulkanSurface(enabled)
+}
+
+@_cdecl("AMUsesVulkanSurfaceGeometry")
+func amUsesVulkanSurfaceGeometry() -> Bool {
+    return AMUsesVulkanSurfaceGeometry()
+}
+
+@_cdecl("AMReadVulkanGeometry")
+func amReadVulkanGeometry(_ geometry: UnsafeMutablePointer<RenderSurfaceGeometry>) -> Bool {
+    return AMReadVulkanGeometry(geometry)
+}
+
+@_cdecl("AMUpdateVulkanSurfaceGeometry")
+func amUpdateVulkanSurfaceGeometry(_ host: Unmanaged<UIView>?) {
+    // Borrowed (+0) as in VulkanSurface.h; identical pointer ABI.
+    AMUpdateVulkanSurfaceGeometry(host?.takeUnretainedValue())
+}
+
+@_cdecl("AMClearVulkanWindow")
+func amClearVulkanWindow(_ window: UInt) {
+    AMClearVulkanWindow(window)
 }

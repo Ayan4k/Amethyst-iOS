@@ -429,7 +429,7 @@ private class ModrinthVersionsViewController: UITableViewController {
         // Percent, bytes, smoothed speed and ETA in one stable line.
         let detail = downloadTracker.detail(forCompleted: installation.progress.completedUnitCount,
                                             total: installation.progress.totalUnitCount)
-        downloadCell?.summary.text = detail?.isEmpty == false ? detail : "0%"
+        downloadCell?.summary.text = !detail.isEmpty ? detail : "0%"
         downloadCell?.downloadProgress.accessibilityLabel = downloadCell?.title.text
         downloadCell?.downloadProgress.accessibilityValue = downloadCell?.summary.text
     }
@@ -645,7 +645,7 @@ class ModrinthModsViewController: UITableViewController, UISearchBarDelegate {
     private var lastInstalledReload: TimeInterval = 0
     private var lastInstalledBusyState: String?
 
-    override init() {
+    init() {
         super.init(style: .insetGrouped)
         title = localize("content.title." + contentType(), nil)
         provider = "modrinth"
@@ -982,7 +982,7 @@ class ModrinthModsViewController: UITableViewController, UISearchBarDelegate {
                                               message: String(format: localize("content.open_folder_failed", nil), directory),
                                               preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: localize("OK", nil), style: .default, handler: nil))
-                if presentedViewController == nil { present(alert, animated: true, completion: nil) }
+                if self.presentedViewController == nil { self.present(alert, animated: true, completion: nil) }
             }
         }
     }
@@ -1278,11 +1278,11 @@ class ModrinthModsViewController: UITableViewController, UISearchBarDelegate {
                             : "mods.installed.not_checked", nil)
         }
         let summary = "\(version)\(version.isEmpty ? "" : " · ")\(status)"
-        var mod = tableView.dequeueReusableCell(withIdentifier: "installed-mod") as? ModrinthModCell
-        if mod == nil {
-            mod = ModrinthModCell(style: .default, reuseIdentifier: "installed-mod")
+        var reusable = tableView.dequeueReusableCell(withIdentifier: "installed-mod") as? ModrinthModCell
+        if reusable == nil {
+            reusable = ModrinthModCell(style: .default, reuseIdentifier: "installed-mod")
         }
-        let mod = mod!
+        let mod = reusable!
         mod.configure(withProject: [
             "title": cell.textLabel?.text ?? "",
             "author": summary,

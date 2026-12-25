@@ -26,11 +26,24 @@ var localVersionList: NSMutableArray?
 var remoteVersionList: NSMutableArray?
 
 private var progressObserverContext = 0
+private var downloadJobAssocKey = 0
+private var downloadTaskAssocKey = 0
+
+// Private -[UIImage _imageWithSize:] is not exposed to Swift (UIKit+hook.h
+// is not in the bridging header); call it through its IMP.
+private func amImageWithSize(_ image: UIImage?, _ size: CGSize) -> UIImage? {
+    guard let image else { return nil }
+    let sel = NSSelectorFromString("_imageWithSize:")
+    guard image.responds(to: sel), let imp = image.method(for: sel)
+    else { return image }
+    typealias Fn = @convention(c) (AnyObject, Selector, CGSize) -> UIImage?
+    return unsafeBitCast(imp, to: Fn.self)(image, sel, size)
+}
 
 // NSDebugLog macro from utils.h: logs only when debugLogEnabled is set.
 private func NSDebugLog(_ format: String, _ args: CVarArg...) {
     if debugLogEnabled {
-        NSLog(format, args)
+        withVaList(args) { NSLogv(format, $0) }
     }
 }
 
@@ -120,8 +133,15 @@ class LauncherNavigationController: UINavigationController,
 
     @objc(setupPlayBar)
     func setupPlayBar() {
-        let targetToolbar = toolbar
-        let hasLiquidGlass = _UISolariumEnabled != nil && _UISolariumEnabled!()
+        let targetToolbar: UIToolbar = toolbar
+        // _UISolariumEnabled is private UIKit (declared in UIKit+hook.h,
+        // which the bridging header imports); resolve via dlsym.
+        let hasLiquidGlass: Bool = {
+            guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2),
+                                  "_UISolariumEnabled") else { return false }
+            typealias Fn = @convention(c) () -> Bool
+            return unsafeBitCast(sym, to: Fn.self)()
+        }()
 
         if hasLiquidGlass {
             // No blur/material strip behind the bottom bar: the two glass
@@ -161,7 +181,8 @@ class LauncherNavigationController: UINavigationController,
         versionTextField.placeholder = "Specify version..."
         versionTextField.leftView = UIImageView(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
         versionTextField.rightView = UIImageView(
-            image: UIImage(named: "SpinnerArrow")?._image(withSize: CGSize(width: 30, height: 30)))
+            image: amImageWithSize(UIImage(named: "SpinnerArrow"),
+                                   CGSize(width: 30, height: 30)))
         versionTextField.rightView?.frame = CGRect(x: 0, y: 0, width: 32, height: 32)
         versionTextField.leftViewMode = .always
         versionTextField.rightViewMode = .always
@@ -174,7 +195,7 @@ class LauncherNavigationController: UINavigationController,
         reloadProfileList()
 
         versionTextField.inputView = versionPickerView
-        versionTextField.setupDoneButton(withTarget: self,
+        versionTextField.setupDoneButton(target: self,
                                          action: #selector(versionClosePicker))
 
         buttonInstall = UIButton(type: .system)
@@ -385,8 +406,9 @@ class LauncherNavigationController: UINavigationController,
 
     @objc(isVersionInstalled:)
     func isVersionInstalled(_ versionId: String) -> Bool {
-        let localPath = String(format: "%s/versions/%@",
-                               getenv("GAME_DIR"), versionId)
+        let localPath = String(format: "%@/versions/%@",
+                               getenv("GAME_DIR").map { String(cString: $0) } ?? "(null)",
+                               versionId)
         var isDirectory: ObjCBool = false
         FileManager.default.fileExists(atPath: localPath, isDirectory: &isDirectory)
         return isDirectory.boolValue
@@ -400,7 +422,7 @@ class LauncherNavigationController: UINavigationController,
         localVersionList?.removeAllObjects()
 
         let fileManager = FileManager.default
-        let versionPath = String(format: "%s/versions/", getenv("GAME_DIR"))
+        let versionPath = String(format: "%@/versions/", getenv("GAME_DIR").map { String(cString: $0) } ?? "(null)")
         let list = try? fileManager.contentsOfDirectory(atPath: versionPath)
         for versionId in list ?? [] {
             if !isVersionInstalled(versionId) { continue }
@@ -497,7 +519,7 @@ class LauncherNavigationController: UINavigationController,
         }
         invokeAfterJITEnabled { [weak self] in
             vc.modalPresentationStyle = .fullScreen
-            NSLog("[ModInstaller] launching %@", vc.filepath)
+            NSLog("[ModInstaller] launching %@", vc.filepath ?? "")
             self?.present(vc, animated: true, completion: nil)
         }
     }
@@ -542,7 +564,7 @@ class LauncherNavigationController: UINavigationController,
                 try? FileManager.default.createDirectory(
                     atPath: (jsonPath as NSString).deletingLastPathComponent,
                     withIntermediateDirectories: true, attributes: nil)
-                let saveError = saveJSONToFile(versionInfo as NSDictionary, jsonPath)
+                let saveError = saveJSONToFile(versionInfo, jsonPath)
                 if let saveError = saveError {
                     failMessage = saveError.localizedDescription
                 }
@@ -704,10 +726,10 @@ class LauncherNavigationController: UINavigationController,
     // Enabled jars in the current profile's mods folder, by lowercase name.
     @objc(enabledModJarsByToken)
     func enabledModJarsByToken() -> [String: String] {
-        let modsDir = (String(format: "%s/instances/%@/%@/mods",
-                              getenv("AME_HOME"),
+        let modsDir = (String(format: "%@/instances/%@/%@/mods",
+                              getenv("AME_HOME").map { String(cString: $0) } ?? "(null)",
                               getPrefObject("general.game_directory") as? String ?? "",
-                              PLProfiles.resolveKey(forCurrentProfile: "gameDir"))
+                              PLProfiles.resolveKey(forCurrentProfile: "gameDir") ?? "(null)")
             as NSString).standardizingPath
         // Token -> actual jar file name, so warnings name the real files.
         // Matching is by file name only, the same evidence the existing
@@ -762,10 +784,10 @@ class LauncherNavigationController: UINavigationController,
         // IMixinTransformer.couldTransformClass, absent from Essential's Mixin
         // fork). Block with a clear message instead of a cryptic crash.
         do {
-            let modsDir = (String(format: "%s/instances/%@/%@/mods",
-                                  getenv("AME_HOME"),
+            let modsDir = (String(format: "%@/instances/%@/%@/mods",
+                                  getenv("AME_HOME").map { String(cString: $0) } ?? "(null)",
                                   getPrefObject("general.game_directory") as? String ?? "",
-                                  PLProfiles.resolveKey(forCurrentProfile: "gameDir"))
+                                  PLProfiles.resolveKey(forCurrentProfile: "gameDir") ?? "(null)")
                 as NSString).standardizingPath
             var hasEssential = false, hasMixinBooter127 = false, hasIris = false
             for name in (try? FileManager.default.contentsOfDirectory(atPath: modsDir)) ?? [] {
@@ -952,10 +974,10 @@ class LauncherNavigationController: UINavigationController,
                     DispatchQueue.main.async {
                         if task.isCancelled || task.progress == nil { return }
                         objc_setAssociatedObject(
-                            task.progress!, "downloadJob", job,
+                            task.progress!, &downloadJobAssocKey, job,
                             .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
                         objc_setAssociatedObject(
-                            task.progress!, "downloadTask", task,
+                            task.progress!, &downloadTaskAssocKey, task,
                             .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
                         self?.progressViewMain.observedProgress = task.progress
                         if let self = self {
@@ -1435,9 +1457,9 @@ class LauncherNavigationController: UINavigationController,
         }
         // The progress knows its own task/job: with a queue, self.task may
         // already be a newer download waiting its turn.
-        let task = (objc_getAssociatedObject(object as Any, "downloadTask")
+        let task = (objc_getAssociatedObject(object as Any, &downloadTaskAssocKey)
             as? MinecraftResourceDownloadTask) ?? self.task
-        let job = objc_getAssociatedObject(object as Any, "downloadJob")
+        let job = objc_getAssociatedObject(object as Any, &downloadJobAssocKey)
             as? DownloadQueueJob
         guard let task = task, !task.isCancelled else {
             return
@@ -1477,8 +1499,8 @@ class LauncherNavigationController: UINavigationController,
             // NSProgress builds from throughput + estimatedTimeRemaining.
             let detail = progress.localizedAdditionalDescription
             let percent = Int(min(100.0, max(0.0, progress.fractionCompleted * 100)))
-            self.progressText.text = !(detail?.isEmpty ?? true)
-                ? String(format: "%d%% · %@", percent, detail!)
+            self.progressText.text = !detail.isEmpty
+                ? String(format: "%d%% · %@", percent, detail)
                 : String(format: "%d%%", percent)
 
             if !progress.isFinished { return }
@@ -1624,7 +1646,7 @@ class LauncherNavigationController: UINavigationController,
                 subtitle: localize("downloads.kind.modpack", nil), kind: "modpack",
                 retry: { [weak self] in self?.receiveNotification(notification) },
                 begin: { task in
-                    task.installLocalModpack(atPath: packagePath)
+                    task.installLocalModpack(atPath: packagePath ?? "")
                 })
             return
         }
@@ -1741,7 +1763,7 @@ class LauncherNavigationController: UINavigationController,
                 into: iconView,
                 size: CGSize(width: 40, height: 40))
         }
-        versionTextField.text = pickerView(pickerView, titleForRow: row,
+        versionTextField.text = self.pickerView(pickerView, titleForRow: row,
                                            forComponent: component)
         PLProfiles.current.selectedProfileName = versionTextField.text
     }

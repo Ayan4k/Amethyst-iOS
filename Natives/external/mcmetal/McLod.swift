@@ -45,7 +45,7 @@ public func mcl_buffer(_ ctxPtr: UnsafeMutableRawPointer?, _ size: UInt64) -> Un
 @_cdecl("mcl_contents")
 public func mcl_contents(_ bPtr: UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? {
     let b: MTLBuffer? = mcIdObj(bPtr)
-    return b?.contents
+    return b?.contents()
 }
 
 @_cdecl("mcl_release")
@@ -172,7 +172,7 @@ public func mcl_cols_new(_ ctxPtr: UnsafeMutableRawPointer?, _ source: UnsafePoi
         l.fsGbuffer = lib.makeFunction(name: "lod_comp_gbuffer")
         let dd = MTLDepthStencilDescriptor()
         dd.depthCompareFunction = .greaterEqual  // the game's projection is reversed Z
-        dd.depthWriteEnabled = true
+        dd.isDepthWriteEnabled = true
         l.depth = ctx.device.makeDepthStencilState(descriptor: dd)
         let sd = MTLSamplerDescriptor()
         sd.minFilter = .nearest
@@ -186,7 +186,7 @@ public func mcl_cols_new(_ ctxPtr: UnsafeMutableRawPointer?, _ source: UnsafePoi
             return nil
         }
         // the mesh (-Dmcopt.lod.render=mesh)
-        let kernels: [(String, WritableKeyPath<LodCols, MTLComputePipelineState?>)] = [
+        let kernels: [(String, ReferenceWritableKeyPath<LodCols, MTLComputePipelineState?>)] = [
             ("lod_mesh_reset", \.meshReset), ("lod_mesh_cull", \.meshCull), ("lod_mesh_finish", \.meshFinish),
             ("lod_mesh_quads", \.meshQuads), ("lod_mesh_finish2", \.meshFinish2), ("lod_mesh_hz_clear", \.hzClear),
             ("lod_mesh_hz_prefix", \.hzPrefix), ("lod_mesh_emit", \.meshEmit), ("lod_mesh_finish_list", \.meshFinishList),
@@ -256,7 +256,7 @@ private func colPipeline(_ l: LodCols, _ enc: Enc, _ gbuffer: Int32, _ kind: Int
             guard let color = enc.colors[c] else { continue }
             pd.colorAttachments[c].pixelFormat = color.pixelFormat
             let written = gbuffer != 0 ? (c >= 1 && c <= 4) : c == 0
-            pd.colorAttachments[c].writeMask = written ? .all : .none
+            pd.colorAttachments[c].writeMask = written ? .all : []
         }
         pd.depthAttachmentPixelFormat = enc.depth?.pixelFormat ?? .invalid
         pd.inputPrimitiveTopology = .triangle
@@ -475,7 +475,7 @@ public func mcl_cull_time_slot(_ lPtr: UnsafeMutableRawPointer?, _ slot: Int32) 
         let device = l.ctx.device!
         if device.supportsCounterSampling(.atStageBoundary) {
             autoreleasepool {
-                for set in device.counterSets {
+                for set in device.counterSets ?? [] {
                     if set.name != MTLCommonCounterSet.timestamp.rawValue { continue }
                     let d = MTLCounterSampleBufferDescriptor()
                     d.counterSet = set
@@ -506,13 +506,14 @@ public func mcl_cull_time_read(_ lPtr: UnsafeMutableRawPointer?, _ slot: Int32) 
     let nsPerTick = Double(cpu1 - l.cullCpu0) / Double(gpu1 - l.cullGpu0)
     var ms: Double = -1
     autoreleasepool {
-        if let data = cullTimes.resolveCounterRange(Int(2 * slot)..<Int(2 * slot + 2)),
+        if let data = try? cullTimes.resolveCounterRange(Int(2 * slot)..<Int(2 * slot + 2)),
             data.count >= 2 * MemoryLayout<MTLCounterResultTimestamp>.size {
             data.withUnsafeBytes { raw in
                 let ts = raw.bindMemory(to: MTLCounterResultTimestamp.self)
                 let a = ts[0].timestamp
                 let b = ts[1].timestamp
-                if a != MTLCounterErrorValue && b != MTLCounterErrorValue && a != 0 && b > a
+                // MTLCounterErrorValue is UINT64_MAX (the C macro isn't imported into Swift).
+                if a != UInt64.max && b != UInt64.max && a != 0 && b > a
                     && a != l.cullLast[Int(slot)] {
                     l.cullLast[Int(slot)] = a
                     ms = Double(b - a) * nsPerTick / 1e6
@@ -981,7 +982,7 @@ public func mcl_pk_vis(_ lPtr: UnsafeMutableRawPointer?, _ encPtr: UnsafeMutable
             }
             let dd = MTLDepthStencilDescriptor()
             dd.depthCompareFunction = .greaterEqual
-            dd.depthWriteEnabled = true
+            dd.isDepthWriteEnabled = true
             pkVis.depth = ctx.device.makeDepthStencilState(descriptor: dd)
             pkVis.args = ctx.device.makeBuffer(length: 128, options: .storageModePrivate)
             pkVis.cnt = ctx.device.makeBuffer(length: 16, options: .storageModePrivate)

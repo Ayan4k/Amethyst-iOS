@@ -6,23 +6,14 @@
 //  header's private-interface declarations stay). Same C symbols
 //  (via @_cdecl), category selectors, strings and behaviour.
 //
-//  The bridging header must expose LauncherPreferences.h, utils.h and
-//  a slimmed UIKit+hook.h keeping ONLY the private declarations this
-//  file and the UI call: the private categories (UIDevice
-//  buildVersion/_setActiveUserInterfaceIdiom:, UIScreen
-//  _setUserInterfaceIdiom:, UIImage _imageWithSize:, UIBarButtonItem
-//  view, UISegmentedControl _uiktest_labelsWithState:, UITextField
-//  nonEditingLinebreakMode, UIPointerInteraction drivers/driver,
-//  UIPopoverPresentationController _isDismissing,
-//  UIContextMenuInteraction _presentMenuAtLocation:,
-//  _UIContextMenuStyle, _UIPointerInteractionDriver), the weak-imported
-//  _UISolariumEnabled and
-//  UIPresentationControllerPresentationTransitionWillBeginNotification.
-//  It must NOT declare the categories implemented below (UIDevice
-//  completeOSVersion, UIImageView isSizeFixed, UIImage
-//  hook_imageWithSize:, UIBarButtonItem buttonGlassView, UIWindow
-//  mainWindow/externalWindow) or the mainWindow/externalWindow
-//  globals, which are defined here.
+//  The bridging header imports UIKit+hook.h slimmed to the private
+//  UIKit declarations only (it does not redeclare the categories
+//  implemented below: UIDevice completeOSVersion, UIImageView
+//  isSizeFixed, UIImage hook_imageWithSize:, UIBarButtonItem
+//  buttonGlassView, UIWindow mainWindow/externalWindow). The
+//  private selectors below are still reached through
+//  objc_msgSend/perform/KVC; the presentation notification comes
+//  from that header's extern NSNotificationName declaration.
 //
 //  Forced differences:
 //  - UITraitCollection horizontal/verticalSizeClass were overridden
@@ -46,22 +37,44 @@ import Foundation
 import ObjectiveC
 import UIKit
 
-@_silgen_name("mainWindow") weak var mainWindow: UIWindow?
-@_silgen_name("externalWindow") weak var externalWindow: UIWindow?
+// Swift-only globals (SceneDelegate/SceneExternalDelegate write
+// them, Swift reads them; the C bridges reach the windows through
+// the @objc UIWindow.mainWindow/externalWindow class properties
+// below, not through C symbols), so plain weak Swift globals --
+// which also keep the original __weak zeroing semantics.
+weak var mainWindow: UIWindow? = nil
+weak var externalWindow: UIWindow? = nil
 
-@_cdecl("swizzle")
+// The private selectors are reached through objc_msgSend / perform
+// (not the UIKit+hook.h category declarations), with
+// the exact argument types the header declared:
+//   UIDevice  -_setActiveUserInterfaceIdiom:(NSInteger)
+//   UIScreen  -_setUserInterfaceIdiom:(NSInteger)
+//   UIDevice  -buildVersion -> NSString *
+//   UIImage   -_imageWithSize:(CGSize) -> UIImage *
+//   UIBarButtonItem -view -> UIView *
+@_silgen_name("objc_msgSend")
+private func amMsgSendSetIdiom(_ target: AnyObject, _ selector: Selector, _ idiom: Int)
+@_silgen_name("objc_msgSend")
+private func amMsgSendImageWithSize(_ target: AnyObject, _ selector: Selector,
+                                    _ size: CGSize) -> UIImage?
+
+// UIPresentationControllerPresentationTransitionWillBeginNotification
+// is declared `extern NSNotificationName const ...` in UIKit+hook.h,
+// which the bridging header imports, so Swift sees it directly as a
+// Notification.Name constant; no @_silgen_name var (not allowed on
+// a var) and no guessed raw string are needed.
+
 func swizzle(_ cls: AnyClass, _ originalAction: Selector, _ swizzledAction: Selector) {
     method_exchangeImplementations(class_getInstanceMethod(cls, originalAction)!,
                                    class_getInstanceMethod(cls, swizzledAction)!)
 }
 
-@_cdecl("swizzleClass")
 func swizzleClass(_ cls: AnyClass, _ originalAction: Selector, _ swizzledAction: Selector) {
     method_exchangeImplementations(class_getClassMethod(cls, originalAction)!,
                                    class_getClassMethod(cls, swizzledAction)!)
 }
 
-@_cdecl("swizzleUIImageMethod")
 func swizzleUIImageMethod(_ originalAction: Selector, _ swizzledAction: Selector) {
     let cls: AnyClass = UIImage.self
     let originalMethod = class_getInstanceMethod(cls, originalAction)
@@ -76,6 +89,44 @@ func swizzleUIImageMethod(_ originalAction: Selector, _ swizzledAction: Selector
     }
 }
 
+// C-symbol wrappers for the three functions above. Swift callers in
+// this module call the plain Swift implementations; calling an
+// @_cdecl function from Swift in the same module is the linkage
+// failure the 122-129 builds hit, so the @_cdecl entry points get
+// their own Swift names and forward.
+//
+// AnyClass/Selector are not C-representable in an @_cdecl signature.
+// The class crosses as Unmanaged<AnyObject> (identical pointer ABI
+// to Class), borrowed and taken unretained -- class objects are
+// immortal, so no retain is taken or owed -- and is bit-cast back to
+// AnyClass. A Selector is not an object and is not reference-counted
+// (interned SEL pointers are immortal too), so it crosses as a raw
+// pointer, the same one-pointer ABI as SEL, bit-cast back.
+@_cdecl("swizzle")
+func amSwizzle(_ cls: Unmanaged<AnyObject>,
+               _ originalAction: UnsafeRawPointer,
+               _ swizzledAction: UnsafeRawPointer) {
+    swizzle(unsafeBitCast(cls.takeUnretainedValue(), to: AnyClass.self),
+            unsafeBitCast(originalAction, to: Selector.self),
+            unsafeBitCast(swizzledAction, to: Selector.self))
+}
+
+@_cdecl("swizzleClass")
+func amSwizzleClass(_ cls: Unmanaged<AnyObject>,
+                    _ originalAction: UnsafeRawPointer,
+                    _ swizzledAction: UnsafeRawPointer) {
+    swizzleClass(unsafeBitCast(cls.takeUnretainedValue(), to: AnyClass.self),
+                 unsafeBitCast(originalAction, to: Selector.self),
+                 unsafeBitCast(swizzledAction, to: Selector.self))
+}
+
+@_cdecl("swizzleUIImageMethod")
+func amSwizzleUIImageMethod(_ originalAction: UnsafeRawPointer,
+                            _ swizzledAction: UnsafeRawPointer) {
+    swizzleUIImageMethod(unsafeBitCast(originalAction, to: Selector.self),
+                         unsafeBitCast(swizzledAction, to: Selector.self))
+}
+
 // class_setSuperclass is deprecated and may not be imported into
 // Swift; declare it under a private name with the exact C symbol.
 @_silgen_name("class_setSuperclass")
@@ -86,8 +137,8 @@ private func amClassSetSuperclass(_ cls: AnyClass?, _ newSuper: AnyClass?) -> An
 func amInitHookUIKitConstructor() {
     let idiom: UIUserInterfaceIdiom = getPrefBool("debug.debug_ipad_ui")
         ? .pad : UIDevice.current.userInterfaceIdiom
-    UIDevice.current._setActiveUserInterfaceIdiom(idiom.rawValue)
-    UIScreen.main._setUserInterfaceIdiom(idiom.rawValue)
+    amMsgSendSetIdiom(UIDevice.current, Selector(("_setActiveUserInterfaceIdiom:")), idiom.rawValue)
+    amMsgSendSetIdiom(UIScreen.main, Selector(("_setUserInterfaceIdiom:")), idiom.rawValue)
 
     swizzle(UIImageView.self, #selector(setter: UIImageView.image),
             #selector(UIImageView.hook_setImage(_:)))
@@ -102,9 +153,9 @@ func amInitHookUIKitConstructor() {
 
     // See the header note: category overrides in the original.
     swizzle(UITraitCollection.self, #selector(getter: UITraitCollection.horizontalSizeClass),
-            #selector(UITraitCollection.hook_horizontalSizeClass))
+            #selector(getter: UITraitCollection.hook_horizontalSizeClass))
     swizzle(UITraitCollection.self, #selector(getter: UITraitCollection.verticalSizeClass),
-            #selector(UITraitCollection.hook_verticalSizeClass))
+            #selector(getter: UITraitCollection.hook_verticalSizeClass))
 
     if UIDevice.current.userInterfaceIdiom == .tv {
         if UIDevice.current.userInterfaceIdiom == .pad {
@@ -123,13 +174,17 @@ func amInitHookUIKitConstructor() {
 
 extension UIBarButtonItem {
     @objc var buttonGlassView: UIView? {
-        return view?.superview?.superview?.superview?.superview
+        // Private -[UIBarButtonItem view] (declared in UIKit+hook.h).
+        let itemView = perform(Selector(("view")))?.takeUnretainedValue() as? UIView
+        return itemView?.superview?.superview?.superview?.superview
     }
 }
 
 extension UIDevice {
     @objc var completeOSVersion: String {
-        return "\(systemName) \(systemVersion) (\(buildVersion()))"
+        // Private -[UIDevice buildVersion] (declared in UIKit+hook.h).
+        let build = perform(Selector(("buildVersion")))?.takeUnretainedValue() as? String ?? ""
+        return "\(systemName) \(systemVersion) (\(build))"
     }
 }
 
@@ -154,7 +209,11 @@ extension UIImageView {
         // cannot be devirtualized into a direct Swift call (which
         // would recurse into this method instead).
         if isSizeFixed {
-            let resizedImage = image?._image(withSize: frame.size)
+            // Private -[UIImage _imageWithSize:] (UIKit+hook.h);
+            // perform cannot pass the CGSize argument.
+            let resizedImage = image.flatMap {
+                amMsgSendImageWithSize($0, Selector(("_imageWithSize:")), frame.size)
+            }
             _ = perform(Selector(("hook_setImage:")), with: resizedImage)
         } else {
             _ = perform(Selector(("hook_setImage:")), with: image)
@@ -293,7 +352,7 @@ private var observingPresentationNotificationIvarOff: Int = 0
 extension UIPointerInteraction {
     @objc func hook__updateInteractionIsEnabled() {
         let view = self.view
-        let enabled = self.enabled // && view.traitCollection.userInterfaceIdiom == .pad
+        let enabled = self.isEnabled // && view.traitCollection.userInterfaceIdiom == .pad
         if responds(to: Selector(("drivers"))) {
             for driver in (value(forKey: "drivers") as? [NSObject]) ?? [] {
                 driver.setValue(enabled ? view : nil, forKey: "view")
@@ -319,7 +378,7 @@ extension UIPointerInteraction {
             if !enabled && observingPresentationNotification.pointee {
                 NotificationCenter.default.removeObserver(
                     self,
-                    name: UIPresentationControllerPresentationTransitionWillBeginNotification,
+                    name: NSNotification.Name.UIPresentationControllerPresentationTransitionWillBegin,
                     object: nil)
                 observingPresentationNotification.pointee = false
             }
@@ -328,7 +387,19 @@ extension UIPointerInteraction {
 }
 
 // utils.h declares currentVC(); see header note.
+// UIViewController? is not C-representable in an @_cdecl signature;
+// the raw pointer is the same one-pointer ABI as UIViewController*.
+// Ownership matches the ARC convention of that header declaration
+// (a non-Create/Copy/New return is autoreleased, the caller does not
+// own it): passRetained's +1 is handed straight to the autorelease
+// pool, so the caller receives an autoreleased pointer it must
+// retain itself if it keeps it -- neither a +1 leak from a bare
+// passRetained nor a dangling borrow from passUnretained if the
+// window hierarchy drops the controller before the pool drains.
 @_cdecl("currentVC")
-func amCurrentVC() -> UIViewController? {
-    return UIWindow.mainWindow?.visibleViewController
+func amCurrentVC() -> UnsafeRawPointer? {
+    guard let viewController = UIWindow.mainWindow?.visibleViewController else {
+        return nil
+    }
+    return Unmanaged.passRetained(viewController).autorelease().toOpaque()
 }

@@ -15,11 +15,11 @@
 
 import Foundation
 
-let TYPE_INSTALLED: Int32 = 0
-let TYPE_RELEASE: Int32 = 1
-let TYPE_SNAPSHOT: Int32 = 2
-let TYPE_OLDBETA: Int32 = 3
-let TYPE_OLDALPHA: Int32 = 4
+private let TYPE_INSTALLED: Int32 = 0
+private let TYPE_RELEASE: Int32 = 1
+private let TYPE_SNAPSHOT: Int32 = 2
+private let TYPE_OLDBETA: Int32 = 3
+private let TYPE_OLDALPHA: Int32 = 4
 
 @objc(MinecraftResourceUtils)
 final class MinecraftResourceUtils: NSObject {

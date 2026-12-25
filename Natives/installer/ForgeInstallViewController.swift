@@ -324,14 +324,14 @@ class ForgeInstallViewController: UITableViewController, XMLParserDelegate, UISe
         let indicator = UIActivityIndicatorView(style: .medium)
         navigationItem.rightBarButtonItem = UIBarButtonItem(customView: indicator)
         indicator.startAnimating()
-        navigationController?.modalInPresentation = true
+        navigationController?.isModalInPresentation = true
     }
 
     @objc func switchToReadyState() {
         let indicator = navigationItem.rightBarButtonItem?.customView as? UIActivityIndicatorView
         indicator?.stopAnimating()
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(actionClose))
-        navigationController?.modalInPresentation = false
+        navigationController?.isModalInPresentation = false
         refreshControl?.endRefreshing()
     }
 
@@ -851,7 +851,7 @@ class ForgeInstallViewController: UITableViewController, XMLParserDelegate, UISe
                 // installer runs headless in the background.
                 isInstalling = true
                 tableView.allowsSelection = false
-                navigationController?.modalInPresentation = true
+                navigationController?.isModalInPresentation = true
                 (navigationItem.titleView as? UISegmentedControl)?.isEnabled = false
                 searchController.searchBar.isUserInteractionEnabled = false
                 tableView.reloadRows(at: [indexPath], with: .none)
@@ -859,10 +859,10 @@ class ForgeInstallViewController: UITableViewController, XMLParserDelegate, UISe
                 let navVC = ((presentingViewController as? UISplitViewController)?.viewControllers[1]) as? LauncherNavigationController
                 let vendor = currentVendor
                 navVC?.installForgeHeadless(withPath: outPath, vendor: vendor,
-                                            minecraftVersion: minecraftVersion, presenter: self) { [self] success, message in
+                                            minecraftVersion: minecraftVersion ?? "", presenter: self) { [self] success, message in
                     isInstalling = false
                     tableView.allowsSelection = true
-                    navigationController?.modalInPresentation = false
+                    navigationController?.isModalInPresentation = false
                     (navigationItem.titleView as? UISegmentedControl)?.isEnabled = true
                     searchController.searchBar.isUserInteractionEnabled = true
                     resetCellAppearance(indexPath)

@@ -10,9 +10,9 @@ import UIKit
 // values below are copied from that header.
 
 // glfw_keycodes.h
-private let GLFW_KEY_BACKSPACE: Int32 = 259
-private let GLFW_KEY_DPAD_RIGHT: Int32 = 262
-private let GLFW_KEY_DPAD_LEFT: Int32 = 263
+private let amGLFW_KEY_BACKSPACE: Int32 = 259
+private let amGLFW_KEY_DPAD_RIGHT: Int32 = 262
+private let amGLFW_KEY_DPAD_LEFT: Int32 = 263
 
 @objc(TrackedTextField)
 class TrackedTextField: UITextField {
@@ -99,8 +99,8 @@ class TrackedTextField: UITextField {
     private func sendMultiBackspaces(_ times: Int) {
         for _ in 0..<times {
             // The original calls the block unguarded.
-            sendKey!(GLFW_KEY_BACKSPACE, 0, 1, 0)
-            sendKey!(GLFW_KEY_BACKSPACE, 0, 0, 0)
+            sendKey!(amGLFW_KEY_BACKSPACE, 0, 1, 0)
+            sendKey!(amGLFW_KEY_BACKSPACE, 0, 0, 0)
         }
     }
 
@@ -224,7 +224,7 @@ class TrackedTextField: UITextField {
         }
         lastPointX = point.x
 
-        let key: Int32 = (diff > 0) ? GLFW_KEY_DPAD_RIGHT : GLFW_KEY_DPAD_LEFT
+        let key: Int32 = (diff > 0) ? amGLFW_KEY_DPAD_RIGHT : amGLFW_KEY_DPAD_LEFT
         sendKey!(key, 0, 1, 0)
         sendKey!(key, 0, 0, 0)
     }
@@ -241,7 +241,7 @@ class TrackedTextField: UITextField {
         }
         let start = offset(from: beginningOfDocument, to: position)
         if start - lastTextPos != 0 {
-            let key: Int32 = (start - lastTextPos > 0) ? GLFW_KEY_DPAD_RIGHT : GLFW_KEY_DPAD_LEFT
+            let key: Int32 = (start - lastTextPos > 0) ? amGLFW_KEY_DPAD_RIGHT : amGLFW_KEY_DPAD_LEFT
             sendKey!(key, 0, 1, 0)
             sendKey!(key, 0, 0, 0)
         }

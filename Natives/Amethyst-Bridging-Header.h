@@ -1,12 +1,15 @@
 // Amethyst-Bridging-Header.h
 // Exposes the remaining Objective-C core to the Swift module.
 // Do NOT import headers of converted classes here (AppDelegate.h,
-// SurfaceViewController.h, PLProfiles.h, JavaLauncher.h, UIKit+hook.h,
-// jit/*.h, installer/modpack/*.h, input/*.h, ...): those classes now
-// live in Swift with the same @objc names, and importing their old
-// interfaces would duplicate them. utils.h/environ.h declarations stay:
-// utils.swift, main.swift and main_hook.swift provide those exact C
-// symbols via @_cdecl, and Swift callers use the imported declarations.
+// SurfaceViewController.h, PLProfiles.h, JavaLauncher.h, jit/*.h,
+// installer/modpack/*.h, input/*.h, authenticator/BaseAuthenticator.h,
+// ios_uikit_bridge.h, VulkanSurface.h, ...): those classes/functions now
+// live in Swift with the same @objc/@_cdecl names, and importing their
+// old interfaces would duplicate them. utils.h/environ.h declarations
+// stay: utils.swift, main.swift and main_hook.swift provide those exact
+// C symbols via @_cdecl under different Swift names, and Swift callers
+// use the imported declarations. UIKit+hook.h stays too, slimmed to the
+// private UIKit declarations only (see that header).
 #ifndef Amethyst_Bridging_Header_h
 #define Amethyst_Bridging_Header_h
 
@@ -15,8 +18,8 @@
 #import <QuartzCore/QuartzCore.h>
 
 // LauncherPreferences / PLBackupManager / LauncherWorldsHistory are
-// Swift now (same @objc names); the LauncherPreferences C API
-// declarations live in SwiftInterop.h for remaining ObjC callers.
+// Swift now (same @objc/@_cdecl names); no declarations for them here
+// or in SwiftInterop.h (see the note at the end of SwiftInterop.h).
 
 // Input / surface headers that stayed Objective-C/C
 #import "sdl3_hook.h"
@@ -40,6 +43,8 @@
 #import "utils.h"
 #undef NSLog
 
+#import "UIKit+hook.h"
+#import <lzma.h>
 #import "SwiftInterop.h"
 
 #endif

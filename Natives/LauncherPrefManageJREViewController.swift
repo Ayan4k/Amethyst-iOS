@@ -23,8 +23,10 @@ import Darwin
 
 // 0 is reserved for default pickers
 // INT_MAX is reserved for invalid runtimes
-private let DEFAULT_JRE = 0
-private let INVALID_JRE = Int(Int32.max)
+// Int32, matching NSNumber.intValue, so every comparison below is
+// Int32-to-Int32 with no conversions.
+private let DEFAULT_JRE: Int32 = 0
+private let INVALID_JRE: Int32 = Int32.max
 
 // https://www.gnu.org/software/tar/manual/html_node/Standard.html
 // TarHeader field offsets in the 512-byte header block:
@@ -206,10 +208,10 @@ final class LauncherPrefManageJREViewController: UITableViewController,
     }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        switch sortedJavaVersions[section].intValue {
-        case Int32(DEFAULT_JRE):
+        switch sortedJavaVersions[section].int32Value {
+        case DEFAULT_JRE:
             return localize("preference.manage_runtime.header.default", nil)
-        case Int32(INVALID_JRE):
+        case INVALID_JRE:
             return localize("preference.manage_runtime.header.invalid", nil)
         default:
             return "Java \(sortedJavaVersions[section])"
@@ -217,8 +219,8 @@ final class LauncherPrefManageJREViewController: UITableViewController,
     }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        switch sortedJavaVersions[section].intValue {
-        case Int32(DEFAULT_JRE):
+        switch sortedJavaVersions[section].int32Value {
+        case DEFAULT_JRE:
             return localize("preference.manage_runtime.footer.default", nil)
         case 8:
             return localize("preference.manage_runtime.footer.java8", nil)
@@ -324,7 +326,7 @@ final class LauncherPrefManageJREViewController: UITableViewController,
             self.tableView(tableView, openPickerAt: indexPath,
                            minVersion: indexPath.row == 1 ? 17 : 8)
             return
-        } else if sortedJavaVersions[indexPath.section].intValue == Int32(INVALID_JRE) {
+        } else if sortedJavaVersions[indexPath.section].int32Value == INVALID_JRE {
             return
         }
 
@@ -355,13 +357,13 @@ final class LauncherPrefManageJREViewController: UITableViewController,
     // MARK: - Context Menu configuration
 
     private func tableView(_ tableView: UITableView, openPickerAt indexPath: IndexPath,
-                           minVersion minVer: Int) {
+                           minVersion minVer: Int32) {
         let cell = tableView.cellForRow(at: indexPath)!
 
         var menuItems: [UIAction] = []
         for i in 1..<sortedJavaVersions.count {
-            if sortedJavaVersions[i].intValue < Int32(minVer) ||
-                sortedJavaVersions[i].intValue == Int32(INVALID_JRE) {
+            if sortedJavaVersions[i].int32Value < minVer ||
+                sortedJavaVersions[i].int32Value == INVALID_JRE {
                 continue
             }
             let version = self.tableView(tableView, titleForHeaderInSection: i)!
@@ -388,8 +390,9 @@ final class LauncherPrefManageJREViewController: UITableViewController,
         // -[UIContextMenuInteraction _presentMenuAtLocation:] (UIKit+hook.h)
         let selector = Selector(("_presentMenuAtLocation:"))
         typealias PresentMenu = @convention(c) (AnyObject, Selector, CGPoint) -> Void
-        let presentMenu = unsafeBitCast(
-            interaction.method(for: selector), to: PresentMenu.self)
+        guard interaction.responds(to: selector),
+              let imp = interaction.method(for: selector) else { return }
+        let presentMenu = unsafeBitCast(imp, to: PresentMenu.self)
         presentMenu(interaction, selector, .zero)
     }
 
@@ -622,7 +625,7 @@ final class LauncherPrefManageJREViewController: UITableViewController,
         var inbuf = [UInt8](repeating: 0, count: 1024)
         var outbuf = [UInt8](repeating: 0, count: 512)
 
-        var ret = lzma_stream_decoder(&strm, UInt64.max, LZMA_CONCATENATED)
+        var ret = lzma_stream_decoder(&strm, UInt64.max, UInt32(LZMA_CONCATENATED))
         if ret != LZMA_OK {
             return lzmaErrorDescription(forCode: ret)
         }

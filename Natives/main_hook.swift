@@ -17,13 +17,16 @@ import Darwin
 import Foundation
 import UIKit
 
-// Globals from main_hook.m, exact C symbols. orig_open and the
-// hooked_open/hooked_dlopen family live in SwiftInterop.m (see above);
-// orig_dlopen/excPort are read from there as externs.
-@_silgen_name("excPort") var excPort: mach_port_t = 0
-@_silgen_name("orig_abort") var orig_abort: (@convention(c) () -> Void)?
-@_silgen_name("orig_exit") var orig_exit: (@convention(c) (Int32) -> Void)?
-@_silgen_name("orig_dlopen") var orig_dlopen: (@convention(c) (UnsafePointer<CChar>?, Int32) -> UnsafeMutableRawPointer?)?
+// Globals from main_hook.m. orig_open and the
+// hooked_open/hooked_dlopen family live in SwiftInterop.c (see
+// above); excPort and orig_dlopen are real C globals defined there
+// (SwiftInterop.c calls orig_dlopen and uses excPort) and declared
+// in SwiftInterop.h, so orig_dlopen below is that imported global
+// and excPort needs no Swift declaration here. orig_abort/orig_exit
+// are only used in this file (fishhook writes through the pointers
+// passed in init_hookFunctions), so plain Swift globals.
+var orig_abort: (@convention(c) () -> Void)? = nil
+var orig_exit: (@convention(c) (Int32) -> Void)? = nil
 
 // MARK: - Headless installer exit interception
 
@@ -87,7 +90,6 @@ func amHandleFatalExit(_ code: Int32) {
 
 // MARK: - abort / assert / exit hooks
 
-@_cdecl("hooked_abort")
 func amHookedAbort() {
     NSLog("abort() called")
     PLProfiles.checkpointPlaytimeSession()
@@ -105,11 +107,11 @@ func amHookedAssertRtn(_ funcName: UnsafePointer<CChar>?,
                        _ line: Int32,
                        _ failedexpr: UnsafePointer<CChar>?) {
     if funcName == nil {
-        fputs(String(format: "Assertion failed: (%s), file %s, line %d.\n",
+        fputs(String(format: "Assertion failed: (%@), file %@, line %d.\n",
                      failedexpr.map { String(cString: $0) } ?? "(null)",
                      file.map { String(cString: $0) } ?? "(null)", line), stderr)
     } else {
-        fputs(String(format: "Assertion failed: (%s), function %s, file %s, line %d.\n",
+        fputs(String(format: "Assertion failed: (%@), function %@, file %@, line %d.\n",
                      failedexpr.map { String(cString: $0) } ?? "(null)",
                      String(cString: funcName!),
                      file.map { String(cString: $0) } ?? "(null)", line), stderr)
@@ -222,6 +224,10 @@ func amMcmetalPath(_ path: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
     let pathString = String(cString: path)
     let base = (pathString as NSString).lastPathComponent
     if base != "libmcmetal.dylib" { return nil }
+    // Bundled libmcmetal is built for iOS 18+ (unguarded post-14 Metal
+    // APIs); on older iOS dyld would refuse it, so keep the requested
+    // path instead of substituting ours.
+    if #available(iOS 18.0, *) {} else { return nil }
 
     mcmetalLock.lock()
     if !bundledMcmetalPathResolved {
@@ -242,11 +248,11 @@ func amMcmetalPath(_ path: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
 
     var missing = ""
     if !mcmetalOK(theirs: pathString, ours: ours, missing: &missing) {
-        NSLog("[Amethyst] mcopt: not using bundled libmcmetal, %s",
+        NSLog("[Amethyst] mcopt: not using bundled libmcmetal, %@",
               missing.isEmpty ? "couldn't read it" : missing)
         return nil
     }
-    NSLog("[Amethyst] mcopt: using bundled libmcmetal for %s", pathString)
+    NSLog("[Amethyst] mcopt: using bundled libmcmetal for %@", pathString)
     return bundledMcmetalCString.withUnsafeBufferPointer { $0.baseAddress }
 }
 
@@ -355,4 +361,9 @@ func amFinishHeadlessInstallerC(_ exitCode: Int32) -> Bool {
 @_cdecl("handle_fatal_exit")
 func amHandleFatalExitC(_ code: Int32) {
     amHandleFatalExit(code)
+}
+
+@_cdecl("hooked_abort")
+func amHookedAbortC() {
+    amHookedAbort()
 }

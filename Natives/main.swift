@@ -26,6 +26,12 @@ import Darwin
 import Foundation
 import UIKit
 
+// dyld.h is not exposed to Swift; declare the two exact C symbols.
+@_silgen_name("_dyld_image_count")
+private func _dyld_image_count() -> UInt32
+@_silgen_name("_dyld_get_image_name")
+private func _dyld_get_image_name(_ imageIndex: UInt32) -> UnsafePointer<CChar>?
+
 private let CS_PLATFORM_BINARY: UInt32 = 0x4000000
 private let PT_TRACE_ME: Int32 = 0
 private let PT_DETACH: Int32 = 11
@@ -33,7 +39,8 @@ private let PT_DETACH: Int32 = 11
 // getenv() as the original used it: AME_HOME/HOME are set by
 // init_setupHomeDirectory before any of these reads.
 private func ameEnv(_ name: String) -> String {
-    return String(cString: getenv(name)!)
+    guard let value = getenv(name) else { return "" }
+    return String(cString: value)
 }
 
 private func printEntitlementAvailability(_ key: String) {
@@ -215,7 +222,7 @@ private func init_redirectStdio() {
             }
             // Filter out Session ID here
             if !filteredSessionID {
-                let text = String(cString: buf)
+                let text = String(decoding: buf.prefix { $0 != 0 }, as: UTF8.self)
                 if let range = text.range(of: "(Session ID is ") {
                     let censored = String(text[..<range.lowerBound])
                         + "(Session ID is <censored>)\n"
@@ -229,7 +236,7 @@ private func init_redirectStdio() {
                 }
             }
             if canAppendToLog {
-                PLLogOutputView.appendToLog(String(cString: buf))
+                PLLogOutputView.appendToLog(String(decoding: buf.prefix { $0 != 0 }, as: UTF8.self))
             }
             file.write(Data(bytes: buf, count: rsize))
             file.synchronizeFile()
@@ -351,7 +358,8 @@ private func init_setupHomeDirectory() {
         setenv("AME_HOME", resolved, 1)
         free(resolved)
     } else {
-        setenv("AME_HOME", nil, 1)
+        // Keep a usable AME_HOME: later reads assume it is set.
+        setenv("AME_HOME", homeDir, 1)
     }
 }
 
@@ -363,7 +371,7 @@ private var didBecomeActiveObserver: NSObjectProtocol?
 func amMain(_ argc: Int32,
             _ argv: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) -> Int32 {
     if let pJLI_Launch = pJLI_Launch {
-        return pJLI_Launch(argc, UnsafePointer(OpaquePointer(argv)),
+        return pJLI_Launch(argc, UnsafeMutablePointer<UnsafePointer<CChar>?>(OpaquePointer(argv)),
                            0, nil, // sizeof(const_jargs) / sizeof(char *), const_jargs,
                            0, nil, // sizeof(const_appclasspath) / sizeof(char *), const_appclasspath,
                            "1.8.0-internal",
@@ -424,7 +432,7 @@ func amMain(_ argc: Int32,
         NSLog("[Pre-init] no-sandbox: YES, trying to enable JIT")
         var pid: pid_t = 0
         var spawnArgv: [UnsafeMutablePointer<CChar>?] = [argv[0], strdup(""), nil]
-        let ret = posix_spawnp(&pid, argv[0], nil, nil, &spawnArgv, environ)
+        let ret = posix_spawnp(&pid, argv[0], nil, nil, &spawnArgv, Darwin.environ)
         free(spawnArgv[1])
         if ret == 0 {
             // Cleanup child process

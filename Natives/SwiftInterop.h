@@ -1,12 +1,15 @@
 // SwiftInterop.h
 // Declarations the Swift UI needs that used to live inside .m files or
-// as preprocessor macros. Implemented in SwiftInterop.m (stays ObjC).
+// as preprocessor macros. Implemented in SwiftInterop.c (pure C).
 #ifndef SwiftInterop_h
 #define SwiftInterop_h
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <mach/mach.h> // mach_port_t for excPort below
 #include "jni.h"
 
 NS_ASSUME_NONNULL_BEGIN
@@ -22,15 +25,10 @@ extern NSString * const AMConfigBranch;
 extern NSString * const AMConfigCommit;
 extern const bool AMConfigRelease;
 
-// TYPE_* macros from the old MinecraftResourceUtils.h, for any remaining
-// Objective-C includer (the Swift side has same-named Swift constants).
-#ifndef TYPE_INSTALLED
-#define TYPE_INSTALLED 0
-#define TYPE_RELEASE 1
-#define TYPE_SNAPSHOT 2
-#define TYPE_OLDBETA 3
-#define TYPE_OLDALPHA 4
-#endif
+// TYPE_* (installed/release/snapshot/...) are Swift constants in
+// MinecraftResourceUtils.swift. They must not be macros here: object-like
+// integer macros import into Swift as constants of the same name and
+// collide with the Swift definitions.
 
 // Associated-object keys whose values are the exact string literals the
 // old Objective-C UI used, so any remaining ObjC reader finds them.
@@ -38,10 +36,32 @@ extern const void * const PLPrefSectionAssociatedKey;
 extern const void * const PLPrefKeyAssociatedKey;
 extern const void * const PLPrefItemAssociatedKey;
 
-// Defined in input/ControllerInput.m without a header declaration.
+// C globals Swift cannot define (@_silgen_name does not apply to a
+// var), defined once in SwiftInterop.c. leftShiftHeld/lastXValue/
+// lastYValue were defined in input/ControllerInput.m and are shared
+// by ControllerInput.swift and ControlJoystick.swift.
+// AMControllerPassthrough is written by sdl3_hook.c, which declares
+// it `extern volatile bool`; the definition in SwiftInterop.c is
+// volatile too. It is declared non-volatile here because Swift has
+// no volatile (the ABI is the same one byte); no C file includes
+// this header, so the two declarations never meet in one TU.
 extern bool leftShiftHeld;
 extern CGFloat lastXValue;
 extern CGFloat lastYValue;
+extern bool AMControllerPassthrough;
+
+// Declared `extern UIViewController* tmpRootVC;` in
+// ios_uikit_bridge.h for C/ObjC callers; defined in SwiftInterop.c.
+// Repeated here because ios_uikit_bridge.h is not in the bridging
+// header (its function declarations would collide with the Swift
+// @_cdecl definitions), while Swift still needs the global.
+extern UIViewController * _Nullable tmpRootVC;
+
+// main_hook.m globals used by the hooked_dlopen code in
+// SwiftInterop.c, defined there. main_hook.swift passes
+// &orig_dlopen to fishhook as the replaced-function slot.
+extern mach_port_t excPort;
+extern void * _Nullable (* _Nullable orig_dlopen)(const char * _Nullable path, int mode);
 
 // The MemoryLimit bridge interface used to be declared inside
 // LauncherPrefMemoryLimitViewController.m; the implementation is in
@@ -69,7 +89,7 @@ extern CGFloat lastYValue;
 @end
 
 // ---- utils.m / main.m / main_hook.m conversion (Swift) ----
-// The pieces below stay in SwiftInterop.m because Swift cannot express
+// The pieces below stay in SwiftInterop.c because Swift cannot express
 // them: naked-asm JIT trampolines, C-variadic functions (customNSLog,
 // hooked_open), musttail dlopen hooks (the @loader_path caller-address
 // semantics in hooked_dlopen_26_ppl depend on the tail call), the
@@ -78,9 +98,9 @@ extern CGFloat lastYValue;
 // Everything else from those three files is Swift with @_cdecl keeping
 // the exact C symbols declared in utils.h / environ.h.
 
-// Defined in SwiftInterop.m; declared extern in utils.h.
-extern bool debugLogEnabled;
-extern bool isJailbroken;
+// debugLogEnabled/isJailbroken are defined in SwiftInterop.c and
+// declared extern in utils.h (imported before this header); do not
+// redeclare them here.
 
 // environ.h appIsForeground atomic access (render bridges read it with
 // __atomic_load_n; Swift has no __atomic builtins).
@@ -108,13 +128,13 @@ int rebind_symbols(struct AMRebinding rebindings[], size_t rebindings_nel);
 
 // hooked_open is C-variadic and orig_open is a variadic function
 // pointer; neither is expressible in Swift. Both live in
-// SwiftInterop.m; Swift gets their addresses for the rebinding table.
+// SwiftInterop.c; Swift gets their addresses for the rebinding table.
 void *amethystHookedOpenPtr(void);
 void *amethystHookedDlopenPtr(void);
 void **amethystOrigOpenSlot(void);
 
 // Implemented in main_hook.swift (@_cdecl), called by the musttail
-// hooked_dlopen trampoline in SwiftInterop.m: returns the bundled
+// hooked_dlopen trampoline in SwiftInterop.c: returns the bundled
 // libmcmetal path to substitute, or NULL to keep the requested path.
 const char * _Nullable amethystMcmetalPath(const char * _Nullable path);
 
@@ -133,9 +153,12 @@ void amethystThreadState64SetPCFPtr(void *state, uint64_t pc);
 
 // JavaLauncher.h declares pJLI_Launch with jni.h types; repeat the exact
 // declaration so main.swift can call it (identical typedef + tentative
-// declaration, merged by the linker). environ likewise. jni.h is
-// included at the top, before NS_ASSUME_NONNULL_BEGIN, because clang
-// forbids #include inside an assume_nonnull region.
+// declaration, merged by the linker). jni.h is included at the top,
+// before NS_ASSUME_NONNULL_BEGIN, because clang forbids #include inside
+// an assume_nonnull region. environ is NOT declared here: Darwin already
+// exports it to Swift, and a second bridging declaration makes every
+// unqualified use ambiguous (main.swift uses Darwin.environ; the config
+// files use the Darwin one unqualified).
 typedef jint JLI_Launch_func(int argc, const char **argv,
         int jargc, const char **jargv,
         int appclassc, const char **appclassv,
@@ -148,12 +171,12 @@ typedef jint JLI_Launch_func(int argc, const char **argv,
         jboolean javaw,
         jint ergo);
 extern JLI_Launch_func * _Nullable pJLI_Launch;
-extern char **environ;
+static inline void ame_set_pJLI_Launch(void * _Nullable sym) { pJLI_Launch = (JLI_Launch_func *)sym; }
 
 
 // ---- JavaLauncher.m / ZinkConfig.m conversion (Swift) ----
 // pJLI_Launch (declared above) and ZinkPrefSection are C globals, which
-// Swift cannot export; both are defined in SwiftInterop.m with their
+// Swift cannot export; both are defined in SwiftInterop.c with their
 // exact symbols/values. JavaLauncher.swift assigns pJLI_Launch from
 // dlsym, exactly like JavaLauncher.m did.
 extern NSString *const ZinkPrefSection;
@@ -164,73 +187,17 @@ extern NSString *const ZinkPrefSection;
 void amethystSetExceptionPortsBadAccess(void);
 void amethystSetExceptionPortsAllExceptBreakpoint(void);
 
-// ---- LauncherPreferences.m / PLProfiles.m / DownloadQueueManager.m /
-// PLBackupManager.m conversion (Swift) ----
-// The LauncherPreferences C API is implemented in LauncherPreferences.swift
-// with @_cdecl under the exact C names; these declarations (verbatim from
-// the old LauncherPreferences.h, nullability annotated) are for remaining
-// Objective-C/C callers. getEntitlementValue is NOT here: it is Swift in
-// utils.swift. The three notification constants are @objc globals in
-// LauncherPreferences.swift / PLProfiles.swift / DownloadQueueManager.swift
-// with the same symbols and string values as the originals.
-void loadPreferences(bool reset);
-void toggleIsolatedPref(bool forceEnable);
-id _Nullable getPrefObject(NSString *key);
-bool getPrefBool(NSString *key);
-float getPrefFloat(NSString *key);
-NSInteger getPrefInt(NSString *key);
-void setPrefObject(NSString *key, id _Nullable value);
-void setPrefBool(NSString *key, bool value);
-void setPrefFloat(NSString *key, float value);
-void setPrefInt(NSString *key, NSInteger value);
-void resetWarnings(void);
-UIEdgeInsets getDefaultSafeArea(void);
-CGRect getSafeArea(CGRect screenBounds);
-void setSafeArea(CGSize screenSize, CGRect safeArea);
-NSString * _Nullable getSelectedJavaHome(NSString *defaultJRETag, int minVersion);
-extern NSNotificationName const LauncherThemeDidChangeNotification;
-extern NSNotificationName const PLProfilesDidChangeNotification;
-extern NSNotificationName const DownloadQueueDidChangeNotification;
-UIColor * _Nullable getCustomAccentColor(void);
-UIColor *getAccentColor(void);
-NSString * _Nullable getCustomBackgroundPath(void);
-bool hasCustomBackground(void);
-UIImage * _Nullable getCustomBackgroundImage(void);
-void applyCustomTheme(void);
-void applyCustomBackgroundToViewTree(UIView * _Nullable root);
-bool isChristmasThemeEnabled(void);
-NSString *getThemePack(void);
-void applyThemePack(NSString * _Nullable pack);
-NSArray<UIColor *> * _Nullable getThemeGradientColors(bool darkAppearance);
-bool hasThemedBackground(void);
-NSString *getAppearanceSetting(void);
-bool isAnimatedBackgroundEnabled(void);
-bool isBackgroundBlurEnabled(void);
-bool isTintedGlassEnabled(void);
-UIColor * _Nullable getGlassTintColor(CGFloat alpha);
-UIColor *getPlayGlassTintColor(void);
-bool isBatterySaverEnabled(void);
-bool isBatterySaverActive(void);
-void presentWhatsNew(UIViewController * _Nullable presenter);
-void presentWhatsNewIfNeeded(UIViewController * _Nullable presenter);
-void showIntroAnimationIfNeeded(UIView * _Nullable hostView,
-                               void (^ _Nullable completion)(void));
-void playUITapSound(void);
-void playUISuccessSound(void);
-void playUIErrorSound(void);
-void playUISelectionHaptic(void);
-void playUIPlayHaptic(void);
-void playUISuccessHaptic(void);
-void playUIErrorHaptic(void);
-NSArray<NSDictionary *> *bundledWallpapers(void);
-UIImage * _Nullable bundledWallpaperImage(NSString *wallpaperID, CGSize size);
-NSString *getBundledWallpaperID(void);
-bool applyBundledWallpaper(NSString *wallpaperID);
-void clearCustomBackground(void);
-void fetchLatestReleaseNews(void (^ _Nullable completion)(NSDictionary *news));
-void dismissLatestReleaseNews(NSString *tag);
-NSArray *getRendererKeys(bool containsDefault);
-NSArray *getRendererNames(bool containsDefault);
+// ---- LauncherPreferences / PLProfiles / DownloadQueueManager ----
+// Their C API (loadPreferences, getPrefBool, applyCustomTheme, ...) and
+// the three *DidChangeNotification constants are defined in Swift
+// (LauncherPreferences.swift / PLProfiles.swift /
+// DownloadQueueManager.swift) under those exact names via @_cdecl/@objc,
+// in the same module as every caller. They must NOT be redeclared here:
+// a bridging declaration of the same name collides with the Swift
+// definition (invalid redeclaration / ambiguous use), and no Objective-C
+// or C caller remains (the pure-C bridges do not include this header).
+// getEntitlementValue is likewise Swift-only (utils.swift wrapper over
+// the @_cdecl ObjCBool original); declaring it here would duplicate it.
 
 NS_ASSUME_NONNULL_END
 

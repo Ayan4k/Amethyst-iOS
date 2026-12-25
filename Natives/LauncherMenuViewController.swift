@@ -20,6 +20,17 @@
 import UIKit
 import GameController
 
+// Private -[UIImage _imageWithSize:] is not exposed to Swift (UIKit+hook.h
+// is not in the bridging header); call it through its IMP.
+private func amMenuImageWithSize(_ image: UIImage?, _ size: CGSize) -> UIImage? {
+    guard let image else { return nil }
+    let sel = NSSelectorFromString("_imageWithSize:")
+    guard image.responds(to: sel), let imp = image.method(for: sel)
+    else { return image }
+    typealias Fn = @convention(c) (AnyObject, Selector, CGSize) -> UIImage?
+    return unsafeBitCast(imp, to: Fn.self)(image, sel, size)
+}
+
 // MARK: - Statistics screen (main menu)
 //
 // Reads the playtime data already stored per profile in
@@ -75,7 +86,7 @@ class AMEStatisticsViewController: UITableViewController {
     }
 
     func reloadStatistics() {
-        let profiles = PLProfiles.current
+        let profiles: PLProfiles = PLProfiles.current
         var totalSeconds: TimeInterval = 0
         var totalSessions: Int64 = 0
         var mostPlayedName: String?
@@ -1244,7 +1255,7 @@ class LauncherMenuViewController: UITableViewController {
     }
 
     @objc func newsCardDismissed() {
-        dismissLatestReleaseNews(newsInfo?["tag"] as? String)
+        dismissLatestReleaseNews(newsInfo?["tag"] as? String ?? "")
         playUITapSound()
         playUISelectionHaptic()
         refreshNewsCard()
@@ -1473,8 +1484,9 @@ class LauncherMenuViewController: UITableViewController {
         } else {
             cell!.imageView?.layer.magnificationFilter = .nearest
             cell!.imageView?.layer.minificationFilter = .nearest
-            cell!.imageView?.image = UIImage(named: item.imageName ?? "")?
-                ._image(withSize: CGSize(width: 40, height: 40))
+            cell!.imageView?.image = amMenuImageWithSize(
+                UIImage(named: item.imageName ?? ""),
+                CGSize(width: 40, height: 40))
         }
         // Visible keyboard/controller focus, distinct from the selected
         // destination highlight. Only shown after arrows/D-pad are used,
@@ -1716,7 +1728,7 @@ class LauncherMenuViewController: UITableViewController {
             objc_setAssociatedObject(pad, &ameLauncherPadHandlerKey, box,
                                      .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         }
-        for controller in GCController.controllers { configure(controller) }
+        for controller in GCController.controllers() { configure(controller) }
         if controllerObserverInstalled { return }
         controllerObserverInstalled = true
         NotificationCenter.default.addObserver(
@@ -1756,7 +1768,7 @@ class LauncherMenuViewController: UITableViewController {
     @objc func selectAccount(_ sender: UIButton?) {
         let vc = AccountListViewController()
         vc.whenDelete = { name in
-            if let name,
+            if
                name == (getPrefObject("internal.selected_account") as? String) {
                 BaseAuthenticator.current = nil
                 setPrefObject("internal.selected_account", "")

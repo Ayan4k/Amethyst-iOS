@@ -82,7 +82,7 @@ public func mcl_seam_buffer(_ ctxPtr: UnsafeMutableRawPointer?, _ size: UInt64) 
     guard let b = ctx.device.makeBuffer(length: Int(size), options: .storageModeShared) else {
         return nil  // the original memset the nil buffer's contents and crashed
     }
-    memset(b.contents, 0, Int(size))
+    memset(b.contents(), 0, Int(size))
     return mcIdPtr(b)
 }
 

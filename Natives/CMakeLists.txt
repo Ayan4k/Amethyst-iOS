@@ -249,6 +249,26 @@ if("${CMAKE_HOST_SYSTEM_NAME}" MATCHES "Linux|^GNU$|Android")
   list(APPEND AME_SWIFT_SOURCES non_darwin_utils.swift)
 endif()
 
+# Every header the bridging header imports: a change to any of them must
+# rebuild the Swift module (and the JNI dylib, same bridging header).
+set(AME_BRIDGING_DEPS
+  Amethyst-Bridging-Header.h
+  SwiftInterop.h
+  UIKit+hook.h
+  utils.h
+  environ.h
+  sdl3_hook.h
+  ctxbridges/vk_bridge.h
+  ctxbridges/vk_preflight.h
+  FPSImprovements.h
+  GameRefreshRate.h
+  renderer_info.h
+  glfw_keycodes.h
+  TouchContacts.h
+  RenderSurfaceGeometry.h
+  jni.h
+  config.h)
+
 set(AME_SWIFT_ARCHIVE "${CMAKE_CURRENT_BINARY_DIR}/libAngelAuraAmethystSwift.a")
 set(AME_SWIFT_HEADER "${CMAKE_CURRENT_BINARY_DIR}/AngelAuraAmethyst-Swift.h")
 set(AME_SWIFT_MODULE "${CMAKE_CURRENT_BINARY_DIR}/AngelAuraAmethyst.swiftmodule")
@@ -278,6 +298,8 @@ add_custom_command(
     -target "arm64-apple-ios${CMAKE_OSX_DEPLOYMENT_TARGET}"
     -sdk "${CMAKE_OSX_SYSROOT}"
     -module-name AngelAuraAmethyst
+    -swift-version 5
+    -continue-building-after-errors
     -parse-as-library
     -import-objc-header "${CMAKE_CURRENT_LIST_DIR}/Amethyst-Bridging-Header.h"
     -emit-library -static
@@ -288,12 +310,7 @@ add_custom_command(
     ${AME_SWIFT_XCC_FLAGS}
     ${AME_SWIFT_SOURCES}
   WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}"
-  DEPENDS ${AME_SWIFT_SOURCES}
-    Amethyst-Bridging-Header.h
-    SwiftInterop.h
-    utils.h
-    environ.h
-    config.h
+  DEPENDS ${AME_SWIFT_SOURCES} ${AME_BRIDGING_DEPS}
   COMMENT "Compiling Swift module AngelAuraAmethyst"
   COMMAND_EXPAND_LISTS
   VERBATIM)
@@ -311,6 +328,8 @@ add_custom_command(
     -target "arm64-apple-ios${CMAKE_OSX_DEPLOYMENT_TARGET}"
     -sdk "${CMAKE_OSX_SYSROOT}"
     -module-name AmethystAccountJNI
+    -swift-version 5
+    -continue-building-after-errors
     -parse-as-library
     -import-objc-header "${CMAKE_CURRENT_LIST_DIR}/Amethyst-Bridging-Header.h"
     -emit-library
@@ -319,7 +338,7 @@ add_custom_command(
     ${AME_SWIFT_XCC_FLAGS}
     authenticator/MinecraftAccountJNI.swift
   WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}"
-  DEPENDS authenticator/MinecraftAccountJNI.swift Amethyst-Bridging-Header.h
+  DEPENDS authenticator/MinecraftAccountJNI.swift ${AME_BRIDGING_DEPS}
   COMMENT "Compiling Swift AmethystAccountJNI"
   COMMAND_EXPAND_LISTS
   VERBATIM)
@@ -337,13 +356,19 @@ set_source_files_properties(
   dyld_patch_platform.c
   sdl3_hook.c
   sdl3_gl_layer.c
+  jit/wg_loopback.c
+  external/fishhook/fishhook.c
   ctxbridges/gl_bridge.c
   ctxbridges/osm_bridge.c
   ctxbridges/vk_bridge.c
+  ctxbridges/vk_preflight.c
+  external/mach/mach_excServer.c
   egl_bridge.c
   input_bridge_v3.c
   awt_xawt/empty.c
   awt_xawt/xawt_fake.c
+  external/gl4es/string_utils.c
+  external/gl4es/tinygl4angle.c
   PROPERTIES COMPILE_OPTIONS "-x;c;-fno-objc-arc")
 
 # force_load: classes reached only by name (SceneDelegate from

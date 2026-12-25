@@ -61,7 +61,6 @@ private func SecTaskCopyValueForEntitlement(_ task: CFTypeRef,
 @_silgen_name("CFRelease")
 private func amCFRelease(_ cf: CFTypeRef)
 
-@_cdecl("getEntitlementValue")
 func amGetEntitlementValue(_ key: NSString) -> ObjCBool {
     guard let secTask = SecTaskCreateFromSelf(nil) else { return ObjCBool(false) }
     let value = SecTaskCopyValueForEntitlement(secTask, key, nil)
@@ -104,8 +103,18 @@ func amIsJITEnabled(_ checkCSFlags: Bool) -> Bool {
 
 // MARK: - Links
 
+// @_cdecl signatures must be C-representable, so Objective-C objects
+// cross as Unmanaged<T> (identical pointer ABI) here and in the
+// functions below. Parameters keep the original ARC convention:
+// borrowed (+0), taken unretained, so no ownership is transferred.
+// Object returns keep the +0 convention too: passRetained's +1 is
+// handed straight to the autorelease pool, exactly as ARC returned
+// it, so callers must not release it.
 @_cdecl("openLink")
-func amOpenLink(_ sender: UIViewController, _ link: NSURL) {
+func amOpenLink(_ sender: Unmanaged<UIViewController>,
+                _ link: Unmanaged<NSURL>) {
+    let sender = sender.takeUnretainedValue()
+    let link = link.takeUnretainedValue()
     if NSClassFromString("SFSafariViewController") == nil {
         let data = (link.absoluteString ?? "").data(using: .utf8)
         let filter = CIFilter(name: "CIQRCodeGenerator")
@@ -140,7 +149,9 @@ func amOpenLink(_ sender: UIViewController, _ link: NSURL) {
 // MARK: - JSON files
 
 @_cdecl("parseJSONFromFile")
-func amParseJSONFromFile(_ path: NSString) -> NSMutableDictionary {
+func amParseJSONFromFile(_ path: Unmanaged<NSString>)
+    -> Unmanaged<NSMutableDictionary> {
+    let path = path.takeUnretainedValue()
     var error: NSError?
     let content: String?
     do {
@@ -151,7 +162,9 @@ func amParseJSONFromFile(_ path: NSString) -> NSMutableDictionary {
     }
     guard let content = content else {
         NSLog("[ParseJSON] Error: could not read %@: %@", path, error?.localizedDescription ?? "(null)")
-        return NSMutableDictionary(dictionary: ["NSErrorObject": error as Any])
+        return Unmanaged.passRetained(
+            NSMutableDictionary(dictionary: ["NSErrorObject": error as Any])
+        ).autorelease()
     }
 
     let data = content.data(using: .utf8) ?? Data()
@@ -163,24 +176,29 @@ func amParseJSONFromFile(_ path: NSString) -> NSMutableDictionary {
     }
     if let error = error {
         NSLog("[ParseJSON] Error: could not parse JSON: %@", error.localizedDescription)
-        return NSMutableDictionary(dictionary: ["NSErrorObject": error])
+        return Unmanaged.passRetained(
+            NSMutableDictionary(dictionary: ["NSErrorObject": error])
+        ).autorelease()
     }
-    return dict ?? NSMutableDictionary()
+    return Unmanaged.passRetained(dict ?? NSMutableDictionary()).autorelease()
 }
 
 @_cdecl("saveJSONToFile")
-func amSaveJSONToFile(_ dict: NSDictionary, _ path: NSString) -> NSError? {
+func amSaveJSONToFile(_ dict: Unmanaged<NSDictionary>,
+                      _ path: Unmanaged<NSString>) -> Unmanaged<NSError>? {
+    let dict = dict.takeUnretainedValue()
+    let path = path.takeUnretainedValue()
     // TODO: handle rename
     let jsonData: Data
     do {
         jsonData = try JSONSerialization.data(withJSONObject: dict, options: .prettyPrinted)
     } catch let error as NSError {
-        return error
+        return Unmanaged.passRetained(error).autorelease()
     }
     do {
         try jsonData.write(to: URL(fileURLWithPath: path as String), options: .atomic)
     } catch let error as NSError {
-        return error
+        return Unmanaged.passRetained(error).autorelease()
     }
     return nil
 }
@@ -233,7 +251,8 @@ func amPxToDp(_ px: CGFloat) -> CGFloat {
 }
 
 @_cdecl("setButtonPointerInteraction")
-func amSetButtonPointerInteraction(_ button: UIButton) {
+func amSetButtonPointerInteraction(_ button: Unmanaged<UIButton>) {
+    let button = button.takeUnretainedValue()
     button.isPointerInteractionEnabled = true
     button.pointerStyleProvider = { button, proposedEffect, proposedShape in
         let preview = UITargetedPreview(view: button)
@@ -257,10 +276,14 @@ func amSetButtonPointerInteraction(_ button: UIButton) {
 // note); these two wrappers were plain C in utils.m.
 
 @_cdecl("JIT26SendJITScript")
-func amJIT26SendJITScript(_ script: NSString) {
-    assert(script.length >= 0, "Script must not be nil")
+func amJIT26SendJITScript(_ script: Unmanaged<NSString>?) {
+    guard let script = script?.takeUnretainedValue() else { return }
     (script as String).withCString { cString in
-        BreakSendJITScript(UnsafeMutablePointer(mutating: cString), script.length)
+        // BreakSendJITScript reads len bytes from the UTF-8 C string;
+        // NSString.length is UTF-16 code units, which truncates any
+        // non-ASCII script.
+        BreakSendJITScript(UnsafeMutablePointer(mutating: cString),
+                           strlen(cString))
     }
 }
 
@@ -271,26 +294,26 @@ func amJIT26IsLikelyDebuggerKeepAttached() -> Bool {
 
 // MARK: - Device JIT flags
 
-@_cdecl("DeviceCanCreateRXMap")
 func amDeviceCanCreateRXMap() -> Bool {
     // This is only guaranteed to be accurate when JIT is already enabled. Obviously this is only useful for vphone and similar internal environments where JIT is always enabled.
     let pageSize = getpagesize()
     let map = mmap(nil, Int(pageSize), PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0)
-    assert(map != MAP_FAILED)
-    map?.assumingMemoryBound(to: UInt32.self).pointee = 0xFFFFFFFF
-    let ret = mprotect(map, Int(pageSize), PROT_READ | PROT_EXEC) | mprotect(map, Int(pageSize), PROT_READ | PROT_EXEC)
+    guard let map, map != MAP_FAILED else { return false }
+    map.assumingMemoryBound(to: UInt32.self).pointee = 0xFFFFFFFF
+    let ret = mprotect(map, Int(pageSize), PROT_READ | PROT_EXEC)
     munmap(map, Int(pageSize))
     return ret == 0
 }
 
-@_cdecl("DeviceHasTXMReal")
 func amDeviceHasTXMReal() -> Bool {
     guard let dir = opendir("/private/preboot") else {
         // /private/preboot is not accessible in 27.0 and 26.6?, fallback to speculation
-        typealias MGGetSInt64AnswerFunc = @convention(c) (NSString) -> UInt
-        let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "MGGetSInt64Answer") // RTLD_DEFAULT
+        // MGGetSInt64Answer(CFStringRef question, SInt64 defaultValue)
+        typealias MGGetSInt64AnswerFunc = @convention(c) (CFString, Int64) -> Int64
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "MGGetSInt64Answer") // RTLD_DEFAULT
+        else { return false }
         let mgGetSInt64Answer = unsafeBitCast(symbol, to: MGGetSInt64AnswerFunc.self)
-        let chipID = mgGetSInt64Answer("ChipID")
+        let chipID = mgGetSInt64Answer("ChipID" as CFString, 0)
         switch chipID {
         case 0x8020: // A12
             return false
@@ -382,8 +405,15 @@ func amDeviceHasJITFlags(_ flags: JITFlags) -> Bool {
 // same file (wrong linkage), so the implementations above stay plain
 // Swift and these wrappers export the C symbols.
 @_cdecl("localize")
-func amLocalizeC(_ key: NSString, _ comment: NSString?) -> NSString {
-    return amLocalize(key, comment)
+func amLocalizeC(_ key: Unmanaged<NSString>?,
+                 _ comment: Unmanaged<NSString>?) -> Unmanaged<NSString> {
+    guard let key = key else {
+        return Unmanaged.passRetained("" as NSString).autorelease()
+    }
+    return Unmanaged.passRetained(
+        amLocalize(key.takeUnretainedValue(),
+                   comment?.takeUnretainedValue())
+    ).autorelease()
 }
 
 @_cdecl("JIT26IsLikelyDebuggerKeepAttached")
@@ -399,4 +429,28 @@ func amDeviceGetJITFlagsC(_ refresh: Bool) -> JITFlags {
 @_cdecl("DeviceHasJITFlags")
 func amDeviceHasJITFlagsC(_ flags: JITFlags) -> Bool {
     return amDeviceHasJITFlags(flags)
+}
+
+// NSString/ObjCBool are not C-representable in an @_cdecl signature.
+// The raw pointer is the same one-pointer ABI as NSString*, and Int8
+// is BOOL's signed-char ABI on arm64 (YES == 1, NO == 0). The key is
+// borrowed from the caller exactly as before: takeUnretainedValue
+// does not consume a retain, and the strong local it feeds is
+// retained/released in balance around the call, so no ownership is
+// transferred in either direction.
+@_cdecl("getEntitlementValue")
+func amGetEntitlementValueC(_ key: UnsafeRawPointer?) -> Int8 {
+    guard let key else { return 0 }
+    let keyString = Unmanaged<NSString>.fromOpaque(key).takeUnretainedValue()
+    return amGetEntitlementValue(keyString).boolValue ? 1 : 0
+}
+
+@_cdecl("DeviceCanCreateRXMap")
+func amDeviceCanCreateRXMapC() -> Bool {
+    return amDeviceCanCreateRXMap()
+}
+
+@_cdecl("DeviceHasTXMReal")
+func amDeviceHasTXMRealC() -> Bool {
+    return amDeviceHasTXMReal()
 }

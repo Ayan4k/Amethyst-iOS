@@ -42,6 +42,7 @@
 #include <mach/thread_status.h>
 
 #include "config.h"
+#include "jni.h" // jint/jboolean for the JLI_Launch_func typedef below
 // environ.h is pure C once BOOL/bool/uint64_t are defined (above). Keeping
 // the include preserves this translation unit's tentative definitions of
 // the environ globals (appIsForeground, hwRedirectOrig/Target, events, ...)
@@ -53,6 +54,7 @@
 // C ABI stand-ins for the Foundation types used in SwiftInterop.h.
 typedef struct objc_object NSString;
 typedef struct objc_object NSException;
+typedef struct objc_object UIViewController;
 
 // Pieces of utils.h / SwiftInterop.h this file needs, repeated in C form
 // (utils.h itself imports UIKit and cannot be included from C).
@@ -61,8 +63,8 @@ typedef enum {
     JIT_FLAG_FORCE_MIRRORED = 1 << 1,
     JIT_FLAG_HAS_TXM = 1 << 2,
 } JITFlags;
-BOOL DeviceHasJITFlags(JITFlags flags);
-BOOL PLPatchMachOPlatformForFile(const char *path);
+bool DeviceHasJITFlags(JITFlags flags); // utils.h / Swift Bool
+bool PLPatchMachOPlatformForFile(const char *path); // utils.h (definition returns BOOL; same 1-byte ABI)
 const char *amethystMcmetalPath(const char *path);
 
 // JavaLauncher.h / SwiftInterop.h typedef, verbatim (jni.h types).
@@ -166,7 +168,7 @@ const void *const PLPrefSectionAssociatedKey = (const void *)CFSTR("section");
 const void *const PLPrefKeyAssociatedKey = (const void *)CFSTR("key");
 const void *const PLPrefItemAssociatedKey = (const void *)CFSTR("item");
 
-const BOOL AMConfigRelease = CONFIG_RELEASE;
+const bool AMConfigRelease = CONFIG_RELEASE; // SwiftInterop.h: extern const bool
 
 // ---- utils.m / main.m / main_hook.m pieces ----
 // Bodies verbatim from SwiftInterop.m (which took them verbatim from
@@ -176,13 +178,25 @@ const BOOL AMConfigRelease = CONFIG_RELEASE;
 
 // Tentative definitions used to live in utils.h (merged via -fcommon);
 // utils.h now declares them extern and this is the one definition.
-BOOL debugLogEnabled, isJailbroken;
+bool debugLogEnabled, isJailbroken; // utils.h/Swift: bool/Bool, not BOOL
 
-BOOL amethystAppIsForeground(void) {
+// C globals Swift cannot define, declared for Swift in SwiftInterop.h
+// (and, for tmpRootVC, in ios_uikit_bridge.h). Types are the exact C
+// ABI equivalents of the SwiftInterop.h declarations: CGFloat is
+// double on arm64, UIViewController * is an object pointer (Swift
+// retains/releases it on assignment through the imported global,
+// as the original ARC __strong global did).
+bool leftShiftHeld;
+double lastXValue; // CGFloat in SwiftInterop.h
+double lastYValue; // CGFloat in SwiftInterop.h
+volatile bool AMControllerPassthrough; // sdl3_hook.c: extern volatile bool
+UIViewController *tmpRootVC;
+
+bool amethystAppIsForeground(void) {
     return __atomic_load_n(&appIsForeground, __ATOMIC_ACQUIRE);
 }
 
-void amethystSetAppIsForeground(BOOL foreground) {
+void amethystSetAppIsForeground(bool foreground) {
     __atomic_store_n(&appIsForeground, foreground, __ATOMIC_RELEASE);
 }
 
@@ -245,7 +259,7 @@ void BreakSendJITScript(char* script, size_t len) {
        "ret");
 }
 __attribute__((noinline,optnone,naked))
-void JIT26SetDetachAfterFirstBr(BOOL value) {
+void JIT26SetDetachAfterFirstBr(bool value) { // utils.h: bool
    asm("mov x16, #3 \n"
        "brk #0xf00d \n"
        "ret");
@@ -297,10 +311,11 @@ void **amethystOrigOpenSlot(void) {
 // for @loader_path resolution and which hooked_dlopen_26_ppl reads via
 // __builtin_return_address(0). Swift cannot express musttail, so these
 // two stay here verbatim; the libmcmetal decision is Swift
-// (amethystMcmetalPath in main_hook.swift). orig_dlopen and excPort are
-// defined in main_hook.swift with their exact C symbols.
-extern void* (*orig_dlopen)(const char* path, int mode);
-extern mach_port_t excPort;
+// (amethystMcmetalPath in main_hook.swift). orig_dlopen and excPort
+// are defined here (declared for Swift in SwiftInterop.h;
+// main_hook.swift passes &orig_dlopen to fishhook).
+void* (*orig_dlopen)(const char* path, int mode);
+mach_port_t excPort;
 void *hooked_dlopen_26_ppl(const char *path, int mode);
 
 void* hooked_dlopen(const char* path, int mode) {
@@ -393,12 +408,17 @@ void amethystThreadState64SetPCFPtr(void *state, uint64_t pc) {
 
 // init_checkForsubstrated (main.m): sysctl/kinfo_proc are not exposed
 // to Swift. Verbatim body (return nil becomes return NO).
-BOOL amethystCheckForSubstrated(void) {
+bool amethystCheckForSubstrated(void) {
     // Please kindly tell pwn20wnd that he sucks
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
     size_t miblen = 4;
-    size_t size;
+    size_t size = 0;
     int st = sysctl(mib, miblen, NULL, &size, NULL, 0);
+    if (st != 0) {
+        // size is not valid when the sizing call fails; the loop
+        // below would grow an uninitialized value.
+        return false;
+    }
     struct kinfo_proc * process = NULL;
     struct kinfo_proc * newprocess = NULL;
     do {
@@ -408,7 +428,7 @@ BOOL amethystCheckForSubstrated(void) {
             if (process){
                 free(process);
             }
-            return NO;
+            return false;
         }
         process = newprocess;
         st = sysctl(mib, miblen, process, &size, NULL, 0);
@@ -419,12 +439,14 @@ BOOL amethystCheckForSubstrated(void) {
             if (nprocess){
                 for (int i = nprocess - 1; i >= 0; i--){
                     if(strcmp(process[i].kp_proc.p_comm,"substrated") == 0) {
+                        free(process);
                         return true;
                     }
                 }
             }
         }
     }
+    free(process);
     return false;
 }
 

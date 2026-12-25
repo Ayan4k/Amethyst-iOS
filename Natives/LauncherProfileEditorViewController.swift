@@ -275,7 +275,7 @@ final class LauncherProfileEditorViewController: PLPrefTableViewController,
             barButtonSystemItem: .done, target: self, action: #selector(actionDone))
         navigationItem.rightBarButtonItem = UIBarButtonItem(
             barButtonSystemItem: .close, target: self, action: #selector(actionClose))
-        navigationController?.modalInPresentation = true
+        navigationController?.isModalInPresentation = true
         prefSectionsVisible = true
 
         // Setup preference getter and setter
@@ -328,7 +328,7 @@ final class LauncherProfileEditorViewController: PLPrefTableViewController,
         // Captures self strongly, as the original block did.
         let typeVersionPicker: CreateView = { cell, section, key, item in
             self.typeTextField(cell, section, key, item)
-            let textField = cell.accessoryView as? PickTextField
+            let textField = cell?.accessoryView as? PickTextField
             self.versionTextField = textField
             textField?.inputAccessoryView = self.versionPickerToolbar
             textField?.inputView = self.versionPickerView
@@ -355,6 +355,7 @@ final class LauncherProfileEditorViewController: PLPrefTableViewController,
         }
 
         let typeProfileIcon: CreateView = { [weak self] cell, _, _, _ in
+            guard let cell else { return }
             cell.selectionStyle = .gray
             let accessory = UIView(frame: CGRect(x: 0, y: 0, width: 150, height: 44))
             let valueLabel = UILabel(frame: CGRect(x: 0, y: 0, width: 92, height: 44))
@@ -390,6 +391,7 @@ final class LauncherProfileEditorViewController: PLPrefTableViewController,
         // Profile folder size with a mods/worlds/cache breakdown, computed off
         // the main thread so opening the editor never stalls on a big folder.
         let typeProfileStorage: CreateView = { [weak self] cell, _, _, _ in
+            guard let cell else { return }
             cell.selectionStyle = .none
             let valueLabel = UILabel(frame: CGRect(x: 0, y: 0, width: 230, height: 44))
             valueLabel.textAlignment = .right
@@ -417,6 +419,7 @@ final class LauncherProfileEditorViewController: PLPrefTableViewController,
         }
 
         let typeCleanCache: CreateView = { cell, _, _, _ in
+            guard let cell else { return }
             cell.selectionStyle = .gray
             cell.accessoryType = .disclosureIndicator
         }
@@ -741,8 +744,17 @@ final class LauncherProfileEditorViewController: PLPrefTableViewController,
         versionTypeControl.addTarget(
             self, action: #selector(changeVersionType(_:)), for: .valueChanged)
         // here we go some random private apis I found
-        for case let label as UILabel
-            in versionTypeControl._uiktest_labels(withState: 0) ?? [] {
+        // Private -[UISegmentedControl _uiktest_labelsWithState:] is not
+        // exposed to Swift; call it through its IMP.
+        let segmentLabels: NSArray? = {
+            let sel = NSSelectorFromString("_uiktest_labelsWithState:")
+            guard versionTypeControl.responds(to: sel),
+                  let imp = versionTypeControl.method(for: sel)
+            else { return nil }
+            typealias Fn = @convention(c) (AnyObject, Selector, UInt) -> NSArray?
+            return unsafeBitCast(imp, to: Fn.self)(versionTypeControl, sel, 0)
+        }()
+        for case let label as UILabel in segmentLabels ?? [] {
             label.numberOfLines = 0
         }
         versionPickerToolbar.addSubview(versionTypeControl)

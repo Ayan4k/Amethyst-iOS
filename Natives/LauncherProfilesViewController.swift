@@ -354,7 +354,7 @@ final class LauncherProfilesViewController: UITableViewController,
     }
 
     private func sizeString(forProfile profile: NSDictionary?) -> String? {
-        let gameDir = PLProfiles.gameDirectory(forProfile: profile)!
+        let gameDir = PLProfiles.gameDirectory(forProfile: profile)
         if let cached = sizeCache[gameDir] {
             return cached
         }
@@ -583,14 +583,51 @@ final class LauncherProfilesViewController: UITableViewController,
 
         let isSelected = name != nil && name == PLProfiles.current.selectedProfileName
         let selectButton = UIButton(type: .system)
-        var config = UIButton.Configuration.filled()
-        config.title = isSelected ? localize("Selected", nil) : localize("Select", nil)
-        config.image = UIImage(systemName: isSelected ? "checkmark" : "play.fill")
-        config.imagePadding = 6
-        config.cornerStyle = .capsule
-        selectButton.configuration = config
+        let selectTitle = isSelected ? localize("Selected", nil) : localize("Select", nil)
+        let selectImage = UIImage(systemName: isSelected ? "checkmark" : "play.fill")
+        var needsLegacyCapsuleRadius = false
+        if #available(iOS 15.0, *) {
+            var config = UIButton.Configuration.filled()
+            config.title = selectTitle
+            config.image = selectImage
+            config.imagePadding = 6
+            config.cornerStyle = .capsule
+            selectButton.configuration = config
+        } else {
+            // iOS 14 fallback for the filled capsule above: tint-filled
+            // background, white title/image, 6pt image padding and the
+            // filled configuration's default 8/16 content insets, with
+            // the capsule radius applied after sizeToFit below.
+            let filledColor = selectButton.tintColor ?? .systemBlue
+            selectButton.setTitle(selectTitle, for: .normal)
+            selectButton.setTitle(selectTitle, for: .disabled)
+            selectButton.setImage(selectImage, for: .normal)
+            selectButton.setImage(selectImage, for: .disabled)
+            selectButton.setTitleColor(.white, for: .normal)
+            selectButton.setTitleColor(UIColor.white.withAlphaComponent(0.6),
+                                       for: .disabled)
+            selectButton.tintColor = .white
+            // The filled configuration dims its background when disabled.
+            selectButton.backgroundColor = isSelected
+                ? filledColor.withAlphaComponent(0.5) : filledColor
+            selectButton.titleLabel?.font = UIFont.preferredFont(forTextStyle: .body)
+            selectButton.titleLabel?.adjustsFontForContentSizeCategory = true
+            // titleEdgeInsets only offsets the title, so the extra 6pt of
+            // image padding is added to the trailing content inset.
+            let isRTL = selectButton.effectiveUserInterfaceLayoutDirection
+                == .rightToLeft
+            selectButton.contentEdgeInsets = UIEdgeInsets(
+                top: 8, left: isRTL ? 22 : 16, bottom: 8, right: isRTL ? 16 : 22)
+            selectButton.titleEdgeInsets = UIEdgeInsets(
+                top: 0, left: isRTL ? -6 : 6, bottom: 0, right: 0)
+            needsLegacyCapsuleRadius = true
+        }
         selectButton.isEnabled = !isSelected
         selectButton.sizeToFit()
+        if needsLegacyCapsuleRadius {
+            selectButton.layer.cornerRadius = selectButton.bounds.height / 2
+            selectButton.clipsToBounds = true
+        }
         selectButton.addTarget(
             self, action: #selector(actionSelectRecentlyPlayed(_:)),
             for: .touchUpInside)
@@ -940,6 +977,7 @@ final class LauncherProfilesViewController: UITableViewController,
             style: .normal,
             title: localize("backup.profile.share_action", nil)
         ) { [weak self] _, sourceView, completion in
+            guard let self else { completion(true); return }
             PLBackupManager.shareProfile(
                 named: name,
                 from: self,
@@ -1077,7 +1115,7 @@ final class LauncherProfilesViewController: UITableViewController,
             tableView.performBatchUpdates {
                 self.tableView(tableView, moveRowAt: source, to: destination)
                 tableView.moveRow(at: source, to: destination)
-            } completion: nil
+            }
             coordinator.drop(dropItem.dragItem, toRowAt: destination)
         }
     }

@@ -4,9 +4,9 @@
 
 #include <stdbool.h>
 #include <string.h>
-#include "environ.h"
-#include "renderer_info.h"
-#include "jni.h"
+#import "environ.h"
+#import "renderer_info.h"
+#import "jni.h"
 
 // Remove date + time from NSLog, unneeded
 #define NSLog(args...) customNSLog(__FILE__,__LINE__,__PRETTY_FUNCTION__,args);
@@ -81,14 +81,14 @@ void pojavSetAppForeground(bool foreground);
 void pojavWaitForAppForeground(void);
 
 // Init functions
-void init_bypassDyldLibValidation();
-void init_hookFunctions();
-void init_hookUIKitConstructor();
-void init_setupMultiDir();
+void init_bypassDyldLibValidation(void);
+void init_hookFunctions(void);
+void init_hookUIKitConstructor(void);
+void init_setupMultiDir(void);
 
 bool PLPatchMachOPlatformForFile(const char *path);
 
-UIViewController* currentVC();
+UIViewController* currentVC(void);
 void openLink(UIViewController* sender, NSURL* link);
 void handle_fatal_exit(int code);
 
@@ -99,7 +99,7 @@ void AMBeginHeadlessInstaller(void (^completion)(int exitCode));
 bool AMFinishHeadlessInstaller(int exitCode);
 bool AMHeadlessInstallerIsActive(void);
 
-NSString* localize(NSString* key, NSString* comment);
+NSString* _Nonnull localize(NSString* _Null_unspecified key, NSString* _Null_unspecified comment);
 NSMutableDictionary* parseJSONFromFile(NSString *path);
 NSError* saveJSONToFile(NSDictionary *dict, NSString *path);
 void customNSLog(const char *file, int lineNumber, const char *functionName, NSString *format, ...);
@@ -119,8 +119,8 @@ jboolean attachThread(bool isAndroid, JNIEnv** secondJNIEnvPtr);
 void sendData(short type, int i1, int i2, short i3, short i4);
 void sendDataFloat(short type, float i1, float i2, short i3, short i4);
 
-void closeGLFWWindow();
-void callback_LauncherViewController_installMinecraft();
+void closeGLFWWindow(void);
+void callback_LauncherViewController_installMinecraft(void);
 void callback_SurfaceViewController_launchMinecraft(int width, int height);
 int callback_SurfaceViewController_touchHotbar(CGFloat x, CGFloat y);
 
@@ -134,4 +134,4 @@ void CallbackBridge_nativeSendMouseButton(int button, int action, int mods);
 void CallbackBridge_nativeSendScreenSize(int width, int height);
 void CallbackBridge_nativeSendScroll(CGFloat xoffset, CGFloat yoffset);
 void CallbackBridge_sendKeycode(int keycode, jchar keychar, int scancode, int modifiers, bool isDown);
-void CallbackBridge_pauseGameIfNeed();
+void CallbackBridge_pauseGameIfNeed(void);

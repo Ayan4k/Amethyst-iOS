@@ -35,7 +35,7 @@ private var retainedHelpers: [AnyObject] = []
 // can rewrite its bundle identifier together with the containing application.
 @objc protocol AmethystJITExtensionClass {
     @objc(extensionWithIdentifier:error:)
-    static func extensionWithIdentifier(_ identifier: String?) throws -> NSObject?
+    static func extensionWithIdentifier(_ identifier: String?) throws -> NSObject
 }
 
 @objc protocol AmethystJITExtension {
@@ -64,12 +64,6 @@ protocol AmethystPairingSession {
     @objc(cancel)
     func cancel()
 }
-
-// utils.h declares DeviceHasJITFlags(JITFlags); the plain C enum does not
-// import into Swift with usable bitwise-or, so call the same symbol with
-// the raw flag bits (JIT_FLAG_FORCE_MIRRORED = 1<<1, JIT_FLAG_HAS_TXM = 1<<2).
-@_silgen_name("DeviceHasJITFlags")
-private func deviceHasJITFlags(_ flags: Int32) -> Bool
 
 @objc(BuiltinJIT)
 final class BuiltinJIT: NSObject {
@@ -506,7 +500,7 @@ final class BuiltinJIT: NSObject {
             request["scriptBase64"] = script.base64EncodedString(options: [])
             // Respect the same JIT_FLAGS overrides as the existing Java launcher.
             request["forceScript"] = getPrefBool("jit.force_script") ||
-                deviceHasJITFlags((1 << 1) | (1 << 2))
+                DeviceHasJITFlags(JITFlags(rawValue: JIT_FLAG_FORCE_MIRRORED.rawValue | JIT_FLAG_HAS_TXM.rawValue))
         }
 
         var extensionClass = NSClassFromString("NSExtension")

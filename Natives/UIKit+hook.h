@@ -1,24 +1,22 @@
 #import <UIKit/UIKit.h>
 #include <stdbool.h>
 
+// Private UIKit declarations only. This header IS imported by the
+// bridging header (Swift callers use _setActiveUserInterfaceIdiom:,
+// buildVersion, _imageWithSize:, UIBarButtonItem view,
+// _uiktest_labelsWithState:, _UISolariumEnabled and the presentation
+// notification below), so it must not redeclare the categories Swift
+// implements in UIKit+hook.swift (UIDevice completeOSVersion,
+// UIImageView isSizeFixed, UIImage hook_imageWithSize:, UIBarButtonItem
+// buttonGlassView, UIWindow mainWindow/externalWindow): a bridging
+// category declaration of the same name collides with the Swift
+// extension and makes every use ambiguous.
+
 #define realUIIdiom UIDevice.currentDevice.userInterfaceIdiom
-extern NSNotificationName UIPresentationControllerPresentationTransitionWillBeginNotification;
-
-@interface UIDevice(hook)
-- (NSString *)completeOSVersion;
-@end
-
-@interface UIImageView(hook)
-@property(nonatomic) BOOL isSizeFixed;
-@end
-
-@interface UIImage(hook)
-- (UIImage *)hook_imageWithSize:(CGSize)size;
-@end
-
-@interface UIBarButtonItem(addition)
-- (UIView *)buttonGlassView;
-@end
+// Private UIKit notification. This header is in the bridging header,
+// so Swift imports this as a Notification.Name constant of the same
+// name (UIKit+hook.swift uses it directly).
+extern NSNotificationName const UIPresentationControllerPresentationTransitionWillBeginNotification;
 
 // private functions
 extern bool _UISolariumEnabled(void) __attribute__((weak_import));
@@ -56,11 +54,6 @@ extern bool _UISolariumEnabled(void) __attribute__((weak_import));
 @property(assign, nonatomic) NSInteger nonEditingLinebreakMode;
 @end
 
-@interface UIWindow(global)
-+ (UIWindow *)mainWindow;
-+ (UIWindow *)externalWindow;
-@end
-
 @protocol _UIPointerInteractionDriver<NSObject>
 @property (assign, nonatomic) UIView *view;
 @end
@@ -73,9 +66,3 @@ extern bool _UISolariumEnabled(void) __attribute__((weak_import));
 @interface UIPopoverPresentationController(private)
 - (BOOL)_isDismissing;
 @end
-
-/*
-@interface WFTextTokenTextView : UITextField
-@property(nonatomic) NSString* placeholder
-@end
-*/

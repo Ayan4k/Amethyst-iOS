@@ -14,7 +14,7 @@
 import Foundation
 import UIKit
 
-@objc public let DownloadQueueDidChangeNotification =
+public let DownloadQueueDidChangeNotification =
     Notification.Name(rawValue: "DownloadQueueDidChange")
 
 @objc enum DownloadQueueJobState: Int {
@@ -419,7 +419,7 @@ final class DownloadQueueManager: NSObject {
                 "payload": payload,
             ])
         }
-        saved.write(toFile: persistencePath, atomically: true)
+        _ = saved.write(toFile: persistencePath, atomically: true)
     }
 
     private func restorePersistedJobs() {

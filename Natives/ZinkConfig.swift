@@ -25,19 +25,19 @@ import Foundation
     case ultra = 5
 }
 
-@objc struct ZinkAPIFeatures: OptionSet {
+struct ZinkAPIFeatures: OptionSet {
     let rawValue: UInt
     init(rawValue: UInt) { self.rawValue = rawValue }
 
-    @objc(ZinkAPIFeatureNone) static let none = ZinkAPIFeatures([])
-    @objc(ZinkAPIFeatureTransformFeedback) static let transformFeedback = ZinkAPIFeatures(rawValue: 1 << 0)
-    @objc(ZinkAPIFeatureComputeShader) static let computeShader = ZinkAPIFeatures(rawValue: 1 << 1)
-    @objc(ZinkAPIFeatureTessellationShader) static let tessellationShader = ZinkAPIFeatures(rawValue: 1 << 2)
-    @objc(ZinkAPIFeatureGeometryShader) static let geometryShader = ZinkAPIFeatures(rawValue: 1 << 3)
-    @objc(ZinkAPIFeatureMultiDrawIndirect) static let multiDrawIndirect = ZinkAPIFeatures(rawValue: 1 << 4)
-    @objc(ZinkAPIFeatureDirectStateAccess) static let directStateAccess = ZinkAPIFeatures(rawValue: 1 << 5)
-    @objc(ZinkAPIFeatureTextureAnisotropic) static let textureAnisotropic = ZinkAPIFeatures(rawValue: 1 << 6)
-    @objc(ZinkAPIFeatureMax) static let max = ZinkAPIFeatures(rawValue: 1 << 7)
+    static let none = ZinkAPIFeatures([])
+    static let transformFeedback = ZinkAPIFeatures(rawValue: 1 << 0)
+    static let computeShader = ZinkAPIFeatures(rawValue: 1 << 1)
+    static let tessellationShader = ZinkAPIFeatures(rawValue: 1 << 2)
+    static let geometryShader = ZinkAPIFeatures(rawValue: 1 << 3)
+    static let multiDrawIndirect = ZinkAPIFeatures(rawValue: 1 << 4)
+    static let directStateAccess = ZinkAPIFeatures(rawValue: 1 << 5)
+    static let textureAnisotropic = ZinkAPIFeatures(rawValue: 1 << 6)
+    static let max = ZinkAPIFeatures(rawValue: 1 << 7)
 }
 
 @objc enum AppleGPUGeneration: Int {
@@ -253,7 +253,6 @@ final class ZinkConfig: NSObject {
 
     // MARK: - API Support
 
-    @objc(supportedAPIFeaturesForGPUGeneration:)
     class func supportedAPIFeatures(forGPUGeneration gen: AppleGPUGeneration) -> ZinkAPIFeatures {
         var features = ZinkAPIFeatures.none
 
@@ -298,7 +297,6 @@ final class ZinkConfig: NSObject {
         return features
     }
 
-    @objc(supportedAPIFeatures)
     class func supportedAPIFeatures() -> ZinkAPIFeatures {
         return supportedAPIFeatures(forGPUGeneration: deviceGPUGeneration())
     }
@@ -409,7 +407,6 @@ final class ZinkConfig: NSObject {
         setenv("MESA_GLSL_CACHE_MAX_SIZE", String(format: "%d", glslCacheSize), 1)
     }
 
-    @objc(applyZinkAPIFeatureOverride:)
     class func applyZinkAPIFeatureOverride(_ enabledFeatures: ZinkAPIFeatures) {
         setenv("MESA_EXTENSION_OVERRIDE",
                extensionDisableString(forLevel: enabledFeatures), 1)
@@ -561,7 +558,7 @@ final class ZinkConfig: NSObject {
         if let zinkDescriptors = getenv("ZINK_DESCRIPTORS") {
             NSLog("[FPS] ZINK_DESCRIPTORS=%s", zinkDescriptors)
         } else {
-            NSLog("[FPS] ZINK_DESCRIPTORS=%s", ("(auto)" as NSString).utf8String)
+            NSLog("[FPS] ZINK_DESCRIPTORS=%@", "(auto)")
         }
 
         // Shader disk cache in a versioned dir so a stale cache from an older
@@ -617,9 +614,8 @@ final class ZinkConfig: NSObject {
         }
     }
 
-    // Not in ZinkConfig.h, but it was a class method in the .m, so the
-    // selector is kept for any dynamic caller.
-    @objc(extensionDisableStringForLevel:)
+    // Not in ZinkConfig.h; Swift-only like the other ZinkAPIFeatures
+    // functions above (no Objective-C/C caller remains).
     class func extensionDisableString(forLevel enabledFeatures: ZinkAPIFeatures) -> String {
         var disableExts: [String] = []
 

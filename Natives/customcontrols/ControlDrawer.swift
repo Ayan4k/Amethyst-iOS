@@ -58,7 +58,7 @@ class ControlDrawer: ControlButton {
                 button.properties.ccSet("dynamicY", generateDynamicY(frame.origin.y + (properties.ccFloat("height") + 2.0) * CGFloat(i + 1)) as NSString)
                 button.properties.ccSet("dynamicX", generateDynamicX(frame.origin.x) as NSString)
             } else {
-                NSLog("DEBUG: %s: Unsupported button orientation %@", #file, orientation)
+                NSLog("DEBUG: %@: Unsupported button orientation %@", #file, orientation)
             }
             button.update()
         }

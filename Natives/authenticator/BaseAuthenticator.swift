@@ -180,7 +180,7 @@ class BaseAuthenticator: NSObject {
 
         authData.removeObject(forKey: "oldusername")
 
-        let error = saveJSONToFile(authData, newPath)
+        let error = saveJSONToFile(authData as? [AnyHashable: Any] ?? [:], newPath)
         if let error = error {
             showDialog("Error while saving file", error.localizedDescription)
         }

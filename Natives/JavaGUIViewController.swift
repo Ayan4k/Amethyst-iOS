@@ -17,8 +17,8 @@ import QuartzCore
 private let SPECIALBTN_LOGOUTPUT: Int32 = -100
 
 // utils.h
-private let ACTION_DOWN: Int32 = 0
-private let ACTION_UP: Int32 = 1
+private let amACTION_DOWN: Int32 = 0
+private let amACTION_UP: Int32 = 1
 private let BUTTON1_DOWN_MASK: Int32 = 1 << 10 // left btn
 private let BUTTON2_DOWN_MASK: Int32 = 1 << 11 // mid btn
 private let BUTTON3_DOWN_MASK: Int32 = 1 << 12 // right btn
@@ -33,10 +33,10 @@ private let SPECIALBTN_VIRTUALMOUSE: Int32 = -5
 private let SPECIALBTN_MOUSEMID: Int32 = -6
 
 // glfw_keycodes.h
-private let GLFW_KEY_ENTER: Int32 = 257
-private let GLFW_KEY_BACKSPACE: Int32 = 259
-private let GLFW_KEY_DPAD_RIGHT: Int32 = 262
-private let GLFW_KEY_DPAD_LEFT: Int32 = 263
+private let amGLFW_KEY_ENTER: Int32 = 257
+private let amGLFW_KEY_BACKSPACE: Int32 = 259
+private let amGLFW_KEY_DPAD_RIGHT: Int32 = 262
+private let amGLFW_KEY_DPAD_LEFT: Int32 = 263
 
 private var shouldHitEnterAfterWindowShown = false
 private var surfaceView: SurfaceView?
@@ -45,19 +45,19 @@ private var class_CTCAndroidInput: jclass?
 private var method_ReceiveInput: jmethodID?
 
 @_cdecl("AWTInputBridge_nativeSendData")
-func AWTInputBridge_nativeSendData(_ type: Int32, _ i1: Int32, _ i2: Int32, _ i3: Int32, _ i4: Int32) {
+func amAWTInputBridge_nativeSendData(_ type: Int32, _ i1: Int32, _ i2: Int32, _ i3: Int32, _ i4: Int32) {
     guard let env = runtimeJNIEnvPtr else {
         return
     }
 
     if method_ReceiveInput == nil {
-        class_CTCAndroidInput = env.pointee.pointee.FindClass!(env, "net/java/openjdk/cacio/ctc/CTCAndroidInput")
-        if env.pointee.pointee.ExceptionCheck!(env) == 1 /* JNI_TRUE */ {
-            env.pointee.pointee.ExceptionClear!(env)
-            class_CTCAndroidInput = env.pointee.pointee.FindClass!(env, "com/github/caciocavallosilano/cacio/ctc/CTCAndroidInput")
+        class_CTCAndroidInput = env.pointee!.pointee.FindClass!(env, "net/java/openjdk/cacio/ctc/CTCAndroidInput")
+        if env.pointee!.pointee.ExceptionCheck!(env) == 1 /* JNI_TRUE */ {
+            env.pointee!.pointee.ExceptionClear!(env)
+            class_CTCAndroidInput = env.pointee!.pointee.FindClass!(env, "com/github/caciocavallosilano/cacio/ctc/CTCAndroidInput")
         }
         assert(class_CTCAndroidInput != nil)
-        method_ReceiveInput = env.pointee.pointee.GetStaticMethodID!(env, class_CTCAndroidInput, "receiveData", "(IIIII)V")
+        method_ReceiveInput = env.pointee!.pointee.GetStaticMethodID!(env, class_CTCAndroidInput, "receiveData", "(IIIII)V")
         assert(method_ReceiveInput != nil)
     }
 
@@ -67,19 +67,19 @@ func AWTInputBridge_nativeSendData(_ type: Int32, _ i1: Int32, _ i2: Int32, _ i3
     args[2].i = i2
     args[3].i = i3
     args[4].i = i4
-    env.pointee.pointee.CallStaticVoidMethodA!(env, class_CTCAndroidInput, method_ReceiveInput, args)
+    env.pointee!.pointee.CallStaticVoidMethodA!(env, class_CTCAndroidInput, method_ReceiveInput, args)
 }
 
 @_cdecl("AWTInputBridge_sendChar")
-func AWTInputBridge_sendChar(_ keychar: UInt16) {
-    AWTInputBridge_nativeSendData(EVENT_TYPE_CHAR, Int32(keychar), 0, 0, 0)
+func amAWTInputBridge_sendChar(_ keychar: UInt16) {
+    amAWTInputBridge_nativeSendData(EVENT_TYPE_CHAR, Int32(keychar), 0, 0, 0)
 }
 
 @_cdecl("AWTInputBridge_sendKey")
-func AWTInputBridge_sendKey(_ keycode: Int32) {
+func amAWTInputBridge_sendKey(_ keycode: Int32) {
     // iOS -> AWT keycode mapping is not implemented in the original either.
-    AWTInputBridge_nativeSendData(EVENT_TYPE_KEY, Int32(UInt8(ascii: " ")), keycode, 1, 0)
-    AWTInputBridge_nativeSendData(EVENT_TYPE_KEY, Int32(UInt8(ascii: " ")), keycode, 0, 0)
+    amAWTInputBridge_nativeSendData(EVENT_TYPE_KEY, Int32(UInt8(ascii: " ")), keycode, 1, 0)
+    amAWTInputBridge_nativeSendData(EVENT_TYPE_KEY, Int32(UInt8(ascii: " ")), keycode, 0, 0)
 }
 
 @objc(SurfaceView)
@@ -95,36 +95,41 @@ class SurfaceView: UIView {
         guard let vm = runtimeJavaVMPtr else {
             // JVM is not ready yet
             return
-        } else if surfaceJNIEnv == nil {
+        }
+        if surfaceJNIEnv == nil {
             // Obtain JNIEnvs
-            _ = vm.pointee.pointee.AttachCurrentThread!(vm, &surfaceJNIEnv, nil)
+            var rawSurfaceEnv: UnsafeMutablePointer<JNIEnv?>?
+            _ = vm.pointee!.pointee.AttachCurrentThread!(vm, &rawSurfaceEnv, nil)
+            surfaceJNIEnv = rawSurfaceEnv
             assert(surfaceJNIEnv != nil)
             DispatchQueue.main.async {
-                _ = vm.pointee.pointee.AttachCurrentThread!(vm, &runtimeJNIEnvPtr, nil)
+                var rawRuntimeEnv: UnsafeMutablePointer<JNIEnv?>?
+                _ = vm.pointee!.pointee.AttachCurrentThread!(vm, &rawRuntimeEnv, nil)
+                runtimeJNIEnvPtr = rawRuntimeEnv
                 assert(runtimeJNIEnvPtr != nil)
             }
 
             // Obtain CTCScreen.getCurrentScreenRGB()
             let env = surfaceJNIEnv!
-            class_CTCScreen = env.pointee.pointee.FindClass!(env, "net/java/openjdk/cacio/ctc/CTCScreen")
-            if env.pointee.pointee.ExceptionCheck!(env) == 1 /* JNI_TRUE */ {
-                env.pointee.pointee.ExceptionClear!(env)
-                class_CTCScreen = env.pointee.pointee.FindClass!(env, "com/github/caciocavallosilano/cacio/ctc/CTCScreen")
+            class_CTCScreen = env.pointee!.pointee.FindClass!(env, "net/java/openjdk/cacio/ctc/CTCScreen")
+            if env.pointee!.pointee.ExceptionCheck!(env) == 1 /* JNI_TRUE */ {
+                env.pointee!.pointee.ExceptionClear!(env)
+                class_CTCScreen = env.pointee!.pointee.FindClass!(env, "com/github/caciocavallosilano/cacio/ctc/CTCScreen")
             }
             assert(class_CTCScreen != nil)
-            method_GetRGB = env.pointee.pointee.GetStaticMethodID!(env, class_CTCScreen, "getCurrentScreenRGB", "()[I")
+            method_GetRGB = env.pointee!.pointee.GetStaticMethodID!(env, class_CTCScreen, "getCurrentScreenRGB", "()[I")
             assert(method_GetRGB != nil)
             rgbArray = calloc(4, Int(windowWidth * windowHeight))!.assumingMemoryBound(to: Int32.self)
         }
 
         let env = surfaceJNIEnv!
-        let jreRgbArray = env.pointee.pointee.CallStaticObjectMethodA!(env, class_CTCScreen, method_GetRGB, nil)
+        let jreRgbArray = env.pointee!.pointee.CallStaticObjectMethodA!(env, class_CTCScreen, method_GetRGB, nil)
         guard let jreRgbArray = jreRgbArray else {
             return
         }
-        let tmpArray = env.pointee.pointee.GetIntArrayElements!(env, jreRgbArray, nil)
-        memcpy(rgbArray, tmpArray, Int(windowWidth * windowHeight * 4))
-        env.pointee.pointee.ReleaseIntArrayElements!(env, jreRgbArray, tmpArray, 2 /* JNI_ABORT */)
+        let tmpArray = env.pointee!.pointee.GetIntArrayElements!(env, jreRgbArray, nil)
+        memcpy(rgbArray!, tmpArray!, Int(windowWidth * windowHeight * 4))
+        env.pointee!.pointee.ReleaseIntArrayElements!(env, jreRgbArray, tmpArray, 2 /* JNI_ABORT */)
         DispatchQueue.main.async {
             surfaceView?.displayLayer()
         }
@@ -135,14 +140,14 @@ class SurfaceView: UIView {
             shouldHitEnterAfterWindowShown = false
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                 // Auto hit Enter to install immediately
-                AWTInputBridge_sendKey(Int32(UInt8(ascii: "\n")))
+                amAWTInputBridge_sendKey(Int32(UInt8(ascii: "\n")))
             }
         }
     }
 
     @objc func displayLayer() {
         let bitmapProvider = CGDataProvider(dataInfo: nil, data: rgbArray!,
-            size: Int(windowWidth * windowHeight * 4), releaseData: nil)
+            size: Int(windowWidth * windowHeight * 4), releaseData: { _, _, _ in })
         let bitmap = CGImage(width: Int(windowWidth), height: Int(windowHeight),
             bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: Int(4 * windowWidth),
             space: colorSpace,
@@ -232,7 +237,7 @@ class ScrollableSurfaceView: UIScrollView, UIScrollViewDelegate {
 
         // Send cursor position to AWT
         let screenScale = UIScreen.main.scale * CGFloat(getPrefFloat("video.resolution")) / 100.0
-        AWTInputBridge_nativeSendData(EVENT_TYPE_CURSOR_POS, Int32(location.x * screenScale), Int32(location.y * screenScale), 0, 0)
+        amAWTInputBridge_nativeSendData(EVENT_TYPE_CURSOR_POS, Int32(location.x * screenScale), Int32(location.y * screenScale), 0, 0)
     }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
@@ -243,7 +248,7 @@ class ScrollableSurfaceView: UIScrollView, UIScrollViewDelegate {
             mousePointerView.frame = virtualMouseFrame
             // Send cursor position to AWT
             let screenScale = UIScreen.main.scale * CGFloat(getPrefFloat("video.resolution")) / 100.0
-            AWTInputBridge_nativeSendData(EVENT_TYPE_CURSOR_POS, Int32(virtualMouseFrame.origin.x * screenScale), Int32(virtualMouseFrame.origin.y * screenScale), 0, 0)
+            amAWTInputBridge_nativeSendData(EVENT_TYPE_CURSOR_POS, Int32(virtualMouseFrame.origin.x * screenScale), Int32(virtualMouseFrame.origin.y * screenScale), 0, 0)
         }
     }
 
@@ -255,7 +260,7 @@ class ScrollableSurfaceView: UIScrollView, UIScrollViewDelegate {
 @objc(JavaGUIViewController)
 class JavaGUIViewController: UIViewController, UIGestureRecognizerDelegate, UITextFieldDelegate {
 
-    @objc var filepath: String!
+    @objc var filepath: String?
 
     private var _requiredJavaVersion: Int32 = 0
 
@@ -266,7 +271,7 @@ class JavaGUIViewController: UIViewController, UIGestureRecognizerDelegate, UITe
 
         let archive: UZKArchive
         do {
-            archive = try UZKArchive(path: filepath)
+            archive = try UZKArchive(path: filepath ?? "")
         } catch {
             showErrorMessage(error.localizedDescription)
             _requiredJavaVersion = 0
@@ -293,7 +298,7 @@ class JavaGUIViewController: UIViewController, UIGestureRecognizerDelegate, UITe
         }
         guard var mainClass = mainClass else {
             showErrorMessage(String(format:
-                localize("java.error.missing_main_class", nil), (filepath as NSString).lastPathComponent))
+                localize("java.error.missing_main_class", nil), ((filepath ?? "") as NSString).lastPathComponent))
             _requiredJavaVersion = 0
             return _requiredJavaVersion
         }
@@ -375,19 +380,19 @@ class JavaGUIViewController: UIViewController, UIGestureRecognizerDelegate, UITe
         inputTextField.clearsOnBeginEditing = true
         inputTextField.textAlignment = .center
         inputTextField.sendChar = { keychar in
-            AWTInputBridge_sendChar(keychar)
+            amAWTInputBridge_sendChar(keychar)
         }
         inputTextField.sendKey = { key, _, action, _ in
             if action == 0 { return }
             switch key {
-            case GLFW_KEY_BACKSPACE:
-                AWTInputBridge_sendKey(Int32(UInt8(ascii: "\u{08}"))) // VK_BACK_SPACE
-            case GLFW_KEY_ENTER:
-                AWTInputBridge_sendKey(Int32(UInt8(ascii: "\n"))) // VK_ENTER;
-            case GLFW_KEY_DPAD_LEFT:
-                AWTInputBridge_sendKey(0xE2) // VK_KP_LEFT;
-            case GLFW_KEY_DPAD_RIGHT:
-                AWTInputBridge_sendKey(0xE3) // VK_KP_RIGHT;
+            case amGLFW_KEY_BACKSPACE:
+                amAWTInputBridge_sendKey(Int32(UInt8(ascii: "\u{08}"))) // VK_BACK_SPACE
+            case amGLFW_KEY_ENTER:
+                amAWTInputBridge_sendKey(Int32(UInt8(ascii: "\n"))) // VK_ENTER;
+            case amGLFW_KEY_DPAD_LEFT:
+                amAWTInputBridge_sendKey(0xE2) // VK_KP_LEFT;
+            case amGLFW_KEY_DPAD_RIGHT:
+                amAWTInputBridge_sendKey(0xE3) // VK_KP_RIGHT;
             default:
                 break
             }
@@ -449,7 +454,7 @@ class JavaGUIViewController: UIViewController, UIGestureRecognizerDelegate, UITe
             80.0, 30.0
         ))
         var logOutputKeycodes: [Int32] = [SPECIALBTN_LOGOUTPUT, 0, 0, 0]
-        controlDataList.add(createButton(localize("game.menu.log_output", nil),
+        controlDataList.add(createButton(localize("game.menu.log_output", nil) as NSString,
             &logOutputKeycodes,
             "${right} - ${margin}", "${margin}",
             80.0, 30.0
@@ -492,7 +497,7 @@ class JavaGUIViewController: UIViewController, UIGestureRecognizerDelegate, UITe
     }
 
     private func executebtn(_ sender: ControlButton, withAction action: Int32) {
-        let held = action == ACTION_DOWN
+        let held = action == amACTION_DOWN
         for i in 0..<4 {
             let keycode = ((sender.properties["keycodes"] as! [NSNumber])[i]).int32Value
             if keycode < 0 {
@@ -502,13 +507,13 @@ class JavaGUIViewController: UIViewController, UIGestureRecognizerDelegate, UITe
                     toggleSoftKeyboard()
 
                 case SPECIALBTN_MOUSEPRI:
-                    AWTInputBridge_nativeSendData(EVENT_TYPE_MOUSE_BUTTON, BUTTON1_DOWN_MASK, held ? 1 : 0, 0, 0)
+                    amAWTInputBridge_nativeSendData(EVENT_TYPE_MOUSE_BUTTON, BUTTON1_DOWN_MASK, held ? 1 : 0, 0, 0)
 
                 case SPECIALBTN_MOUSEMID:
-                    AWTInputBridge_nativeSendData(EVENT_TYPE_MOUSE_BUTTON, BUTTON2_DOWN_MASK, held ? 1 : 0, 0, 0)
+                    amAWTInputBridge_nativeSendData(EVENT_TYPE_MOUSE_BUTTON, BUTTON2_DOWN_MASK, held ? 1 : 0, 0, 0)
 
                 case SPECIALBTN_MOUSESEC:
-                    AWTInputBridge_nativeSendData(EVENT_TYPE_MOUSE_BUTTON, BUTTON3_DOWN_MASK, held ? 1 : 0, 0, 0)
+                    amAWTInputBridge_nativeSendData(EVENT_TYPE_MOUSE_BUTTON, BUTTON3_DOWN_MASK, held ? 1 : 0, 0, 0)
 
                 case SPECIALBTN_VIRTUALMOUSE:
                     if held { break }
@@ -531,12 +536,12 @@ class JavaGUIViewController: UIViewController, UIGestureRecognizerDelegate, UITe
 
     @objc(executebtn_down:)
     private func executebtn_down(_ button: ControlButton) {
-        executebtn(button, withAction: ACTION_DOWN)
+        executebtn(button, withAction: amACTION_DOWN)
     }
 
     @objc(executebtn_up:)
     private func executebtn_up(_ button: ControlButton) {
-        executebtn(button, withAction: ACTION_UP)
+        executebtn(button, withAction: amACTION_UP)
     }
 
     @objc private func surfaceOnClick(_ sender: UITapGestureRecognizer) {
@@ -548,9 +553,9 @@ class JavaGUIViewController: UIViewController, UIGestureRecognizerDelegate, UITe
                 sender.location(in: sender.view)
             let x = location.x * screenScale
             let y = location.y * screenScale
-            AWTInputBridge_nativeSendData(EVENT_TYPE_CURSOR_POS, Int32(x), Int32(y), 0, 0)
-            AWTInputBridge_nativeSendData(EVENT_TYPE_MOUSE_BUTTON, BUTTON1_DOWN_MASK, 1, 0, 0)
-            AWTInputBridge_nativeSendData(EVENT_TYPE_MOUSE_BUTTON, BUTTON1_DOWN_MASK, 0, 0, 0)
+            amAWTInputBridge_nativeSendData(EVENT_TYPE_CURSOR_POS, Int32(x), Int32(y), 0, 0)
+            amAWTInputBridge_nativeSendData(EVENT_TYPE_MOUSE_BUTTON, BUTTON1_DOWN_MASK, 1, 0, 0)
+            amAWTInputBridge_nativeSendData(EVENT_TYPE_MOUSE_BUTTON, BUTTON1_DOWN_MASK, 0, 0, 0)
         }
     }
 
@@ -559,8 +564,8 @@ class JavaGUIViewController: UIViewController, UIGestureRecognizerDelegate, UITe
     }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-        inputTextField.sendKey!(GLFW_KEY_ENTER, 0, 1, 0)
-        // inputTextField.sendKey!(GLFW_KEY_ENTER, 0, 0, 0)
+        inputTextField.sendKey!(amGLFW_KEY_ENTER, 0, 1, 0)
+        // inputTextField.sendKey!(amGLFW_KEY_ENTER, 0, 0, 0)
         textField.text = ""
         return true
     }

@@ -37,7 +37,7 @@ private let RENDERER_NAME_VK_ZINK = "libOSMesa.8.dylib"
 // NSDebugLog macro from utils.h: logs only when debugLogEnabled is set.
 private func NSDebugLog(_ format: String, _ args: CVarArg...) {
     if debugLogEnabled {
-        NSLog(format, args)
+        withVaList(args) { NSLogv(format, $0) }
     }
 }
 
@@ -50,8 +50,7 @@ private func amIntValue(_ value: Any?) -> Int32 {
     return 0
 }
 
-@_cdecl("validateVirtualMemorySpace")
-func validateVirtualMemorySpace(_ size: UInt) -> Bool {
+func amValidateVirtualMemorySpace(_ size: UInt) -> Bool {
     let size = size &<< 20 // convert to MB
     let map = mmap(nil, Int(bitPattern: size), PROT_READ | PROT_WRITE,
                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0)
@@ -63,8 +62,7 @@ func validateVirtualMemorySpace(_ size: UInt) -> Bool {
     return true
 }
 
-@_cdecl("init_loadDefaultEnv")
-func init_loadDefaultEnv() {
+func amInitLoadDefaultEnv() {
     /* Define default env */
 
     // Silent Caciocavallo NPE error in locating Android-only lib
@@ -99,8 +97,7 @@ func init_loadDefaultEnv() {
     setenv("HACK_IGNORE_START_ON_FIRST_THREAD", "1", 1)
 }
 
-@_cdecl("init_loadCustomEnv")
-func init_loadCustomEnv() {
+func amInitLoadCustomEnv() {
     guard let envvars = getPrefObject("java.env_variables") as? String else { return }
     NSLog("[JavaLauncher] Reading custom environment variables")
     for line in envvars.components(separatedBy: .whitespaces) {
@@ -122,8 +119,7 @@ func init_loadCustomEnv() {
 // retained here for the life of the process (one launch per process).
 private var retainedCustomJvmFlagStrings: [NSString] = []
 
-@_cdecl("init_loadCustomJvmFlags")
-func init_loadCustomJvmFlags(_ argc: UnsafeMutablePointer<Int32>,
+func amInitLoadCustomJvmFlags(_ argc: UnsafeMutablePointer<Int32>,
                              _ argv: UnsafeMutablePointer<UnsafePointer<CChar>?>) {
     guard var jvmargs = PLProfiles.resolveKey(forCurrentProfile: "javaArgs") else { return }
     // Make the separator happy
@@ -239,17 +235,19 @@ private func AMMainClassForJar(_ path: String?,
         }
     }
     errorMessage?.pointee = String(format: localize("java.error.missing_main_class", nil),
-                                   (path ?? "") as NSString).lastPathComponent as NSString
+                                   ((path ?? "") as NSString).lastPathComponent) as NSString
     return nil
 }
 
-@_cdecl("AMRequiredJavaVersionForJar")
-func AMRequiredJavaVersionForJar(_ path: NSString?,
+// Plain Swift entry point for Swift callers (LauncherNavigationController);
+// the @_cdecl wrapper below exports the C symbol under a different Swift
+// name, since @_cdecl functions cannot be called from Swift in this module.
+func AMRequiredJavaVersionForJar(_ path: String?,
                                  _ errorMessage: UnsafeMutablePointer<NSString?>?) -> Int32 {
-    guard let mainClass = AMMainClassForJar(path as String?, errorMessage) else { return 0 }
+    guard let mainClass = AMMainClassForJar(path, errorMessage) else { return 0 }
     let archive: UZKArchive
     do {
-        archive = try UZKArchive(path: (path as String?) ?? "")
+        archive = try UZKArchive(path: path ?? "")
     } catch {
         errorMessage?.pointee = error.localizedDescription as NSString
         return 0
@@ -282,9 +280,30 @@ func AMRequiredJavaVersionForJar(_ path: NSString?,
     return max(2, Int32(majorVersion) - 44)
 }
 
-@_cdecl("AMRequiredJavaVersionForMinecraftVersion")
-func AMRequiredJavaVersionForMinecraftVersion(_ minecraftVersion: NSString?) -> Int32 {
-    let minecraftVersion = minecraftVersion as String?
+// NSString? and UnsafeMutablePointer<NSString?> are not
+// C-representable in an @_cdecl signature; raw pointers are the same
+// one-pointer / pointer-to-pointer ABI (NSString* / NSString**).
+// path is borrowed from the caller: takeUnretainedValue consumes no
+// retain, and the strong String it bridges to is retained/released
+// in balance around the call. The error out-pointer is rebound to
+// the exact slot type the Swift implementation already wrote
+// through, so its pointee assignment keeps the identical ownership
+// semantics as before: the previous value in the slot is released
+// and the new error string is retained (+1) into the caller's slot,
+// with no extra retain, release or autorelease added here.
+@_cdecl("AMRequiredJavaVersionForJar")
+func AMRequiredJavaVersionForJarC(_ path: UnsafeRawPointer?,
+                                  _ errorMessage: UnsafeMutablePointer<UnsafeRawPointer?>?) -> Int32 {
+    let pathString = path.map {
+        Unmanaged<NSString>.fromOpaque($0).takeUnretainedValue() as String
+    }
+    let errorSlot = errorMessage.map {
+        UnsafeMutableRawPointer($0).assumingMemoryBound(to: NSString?.self)
+    }
+    return AMRequiredJavaVersionForJar(pathString, errorSlot)
+}
+
+func AMRequiredJavaVersionForMinecraftVersion(_ minecraftVersion: String?) -> Int32 {
     if (minecraftVersion ?? "").isEmpty { return 0 }
     let version = minecraftVersion!
 
@@ -320,6 +339,17 @@ func AMRequiredJavaVersionForMinecraftVersion(_ minecraftVersion: NSString?) -> 
     return 21
 }
 
+// Raw pointer for the NSString* ABI; the version string is borrowed
+// (takeUnretainedValue, strong local retained/released in balance),
+// so no ownership is transferred, exactly as with NSString? before.
+@_cdecl("AMRequiredJavaVersionForMinecraftVersion")
+func AMRequiredJavaVersionForMinecraftVersionC(_ minecraftVersion: UnsafeRawPointer?) -> Int32 {
+    let versionString = minecraftVersion.map {
+        Unmanaged<NSString>.fromOpaque($0).takeUnretainedValue() as String
+    }
+    return AMRequiredJavaVersionForMinecraftVersion(versionString)
+}
+
 // The TXM legacy-region probe result; the original kept it in a
 // function-static so the region is only created once.
 private var jit26LegacyResult: UnsafeMutableRawPointer?
@@ -330,8 +360,8 @@ private func launchJVMInternal(username: NSString?, launchTarget: Any?,
     var minVersion = minVersion
     NSLog("[JavaLauncher] Beginning JVM launch")
 
-    init_loadDefaultEnv()
-    init_loadCustomEnv()
+    amInitLoadDefaultEnv()
+    amInitLoadCustomEnv()
 
     _ = DeviceGetJITFlags(true) // refresh JIT flags right after loading env
     let requiresTXMWorkaround = DeviceHasJITFlags(
@@ -365,16 +395,18 @@ private func launchJVMInternal(username: NSString?, launchTarget: Any?,
             }
             try? FileManager.default.copyItem(
                 atPath: inBundleScriptPath ?? "",
-                toPath: String(format: "%s/UniversalJIT26.js",
-                               getenv("AME_HOME") ?? ("(null)" as NSString).utf8String))
+                toPath: String(format: "%@/UniversalJIT26.js",
+                               getenv("AME_HOME").map { String(cString: $0) } ?? "(null)"))
             showDialog(localize("Error", nil), "Support for legacy script has been removed. Please switch to Universal JIT script. To import it, long-press on Amethyst when enabling JIT in StikDebug and tap \"Assign Script\", then go to Amethyst's Documents directory and pick it. (on sideloaded StikDebug, the builtin script is named Amethyst-MeloNX.js)")
             _ = PLLogOutputView.handleExitCode(1)
             return 1
         }
         let extensionScriptPath = Bundle.main.path(forResource: "UniversalJIT26Extension", ofType: "js")
-        JIT26SendJITScript(extensionScriptPath.flatMap {
-            try? String(contentsOfFile: $0, encoding: .utf8)
-        })
+        if let extensionScriptPath,
+           let extensionScript = try? String(contentsOfFile: extensionScriptPath,
+                                             encoding: .utf8) {
+            JIT26SendJITScript(extensionScript)
+        }
         JIT26SetDetachAfterFirstBr(!jit26AlwaysAttached)
         // make sure we don't get stuck in EXC_BAD_ACCESS
         // task_set_exception_ports(mach_task_self(), EXC_MASK_BAD_ACCESS, 0,
@@ -617,8 +649,8 @@ private func launchJVMInternal(username: NSString?, launchTarget: Any?,
             let iconPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
             let iconData = Data(base64Encoded: iconPNG, options: [])
             let iconDirs = [
-                String(format: "%s/instances/%@/%@/assets/icons",
-                       getenv("AME_HOME") ?? ("(null)" as NSString).utf8String,
+                String(format: "%@/instances/%@/%@/assets/icons",
+                       getenv("AME_HOME").map { String(cString: $0) } ?? "(null)",
                        getPrefObject("general.game_directory") as? String ?? "(null)",
                        PLProfiles.resolveKey(forCurrentProfile: "gameDir") ?? "(null)"),
                 (NSHomeDirectory() as NSString)
@@ -639,8 +671,8 @@ private func launchJVMInternal(username: NSString?, launchTarget: Any?,
         }
 
         // Setup gameDir
-        gameDir = (String(format: "%s/instances/%@/%@",
-                          getenv("AME_HOME") ?? ("(null)" as NSString).utf8String,
+        gameDir = (String(format: "%@/instances/%@/%@",
+                          getenv("AME_HOME").map { String(cString: $0) } ?? "(null)",
                           getPrefObject("general.game_directory") as? String ?? "(null)",
                           PLProfiles.resolveKey(forCurrentProfile: "gameDir") ?? "(null)")
             as NSString).standardizingPath
@@ -714,7 +746,7 @@ private func launchJVMInternal(username: NSString?, launchTarget: Any?,
         allocmem = Int32(truncatingIfNeeded: getPrefInt("java.allocated_memory"))
     }
     NSLog("[JavaLauncher] Max RAM allocation is set to %d MB", allocmem)
-    if !validateVirtualMemorySpace(UInt(bitPattern: Int(allocmem))) {
+    if !amValidateVirtualMemorySpace(UInt(bitPattern: Int(allocmem))) {
         if !headlessJar { UIKit_returnToSplitView() }
         if getEntitlementValue("com.apple.developer.kernel.increased-memory-limit") {
             showDialog(localize("Error", nil), "Insufficient contiguous virtual memory space. Lower memory allocation and try again.")
@@ -898,8 +930,8 @@ private func launchJVMInternal(username: NSString?, launchTarget: Any?,
         pushArg(String(format: "-Dpojav.lwjglVersion=%@", lwjgl?.folder ?? "(null)"))
     }
     pushArg(String(format: "-Duser.dir=%@", gameDir ?? "(null)"))
-    pushArg(String(format: "-Duser.home=%s",
-                   getenv("AME_HOME") ?? ("(null)" as NSString).utf8String))
+    pushArg(String(format: "-Duser.home=%@",
+                   getenv("AME_HOME").map { String(cString: $0) } ?? "(null)"))
     pushArg(String(format: "-Duser.timezone=%@", TimeZone.current.identifier))
     if !headlessJar {
         pushArg(String(format: "-DUIScreen.maximumFramesPerSecond=%d",
@@ -912,8 +944,8 @@ private func launchJVMInternal(username: NSString?, launchTarget: Any?,
 
     // minecraft runs with no log4j config here so everything under ERROR vanishes, give it a plain console one
     do {
-        let logCfg = String(format: "%s/log4j2-ame.xml",
-                            getenv("AME_HOME") ?? ("(null)" as NSString).utf8String)
+        let logCfg = String(format: "%@/log4j2-ame.xml",
+                            getenv("AME_HOME").map { String(cString: $0) } ?? "(null)")
         let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
             + "<Configuration status=\"WARN\">\n"
             + "<Appenders><Console name=\"Console\" target=\"SYSTEM_OUT\" direct=\"true\">\n"
@@ -937,8 +969,7 @@ private func launchJVMInternal(username: NSString?, launchTarget: Any?,
             // workaround only applies to 1.20.2+, MoltenVK games that ask for GL land here too
             glLibName = RENDERER_NAME_MTL_ANGLE
         }
-        pushArg(String(format: "-Dorg.lwjgl.opengl.libname=%s",
-                       (glLibName! as NSString).utf8String))
+        pushArg(String(format: "-Dorg.lwjgl.opengl.libname=%@", glLibName!))
     }
 
     // DEFAULT can select Vulkan at runtime. The bridge also checks the SDL
@@ -1231,11 +1262,10 @@ private func launchJVMInternal(username: NSString?, launchTarget: Any?,
 
     if !headlessJar {
         // Add Caciocavallo bootclasspath
-        var cacioClasspath = String(format: "-Xbootclasspath/%s",
-                                    ((isJava8 ? "p" : "a") as NSString).utf8String)
-        let cacioLibsPath = String(format: "%@/libs_caciocavallo%s",
+        var cacioClasspath = String(format: "-Xbootclasspath/%@", isJava8 ? "p" : "a")
+        let cacioLibsPath = String(format: "%@/libs_caciocavallo%@",
                                    Bundle.main.bundlePath,
-                                   ((isJava8 ? "" : "17") as NSString).utf8String)
+                                   isJava8 ? "" : "17")
         let files = (try? FileManager.default.contentsOfDirectory(atPath: cacioLibsPath)) ?? []
         for file in files {
             if file.hasSuffix(".jar") {
@@ -1266,7 +1296,7 @@ private func launchJVMInternal(username: NSString?, launchTarget: Any?,
         NSLog("[ForgeInstaller] skipping custom JVM flags for headless install")
     } else {
         margv.withUnsafeMutableBufferPointer { buffer in
-            init_loadCustomJvmFlags(&margc, buffer.baseAddress!)
+            amInitLoadCustomJvmFlags(&margc, buffer.baseAddress!)
         }
     }
     // Fabric 0.20.1 filters disabled IDs before discovering nested mods.
@@ -1346,9 +1376,7 @@ private func launchJVMInternal(username: NSString?, launchTarget: Any?,
     }
     //pushArg(cString: "ghidra.GhidraRun")
 
-    pJLI_Launch = dlsym(libjli, "JLI_Launch").map {
-        unsafeBitCast($0, to: JLI_Launch_func.self)
-    }
+    ame_set_pJLI_Launch(dlsym(libjli, "JLI_Launch"))
 
     if pJLI_Launch == nil {
         NSLog("[Init] JLI_Launch = NULL")
@@ -1373,7 +1401,7 @@ private func launchJVMInternal(username: NSString?, launchTarget: Any?,
         margv.withUnsafeMutableBufferPointer { buffer in
             // These values are ignored in Java 17, so keep it anyways.
             // JNI_FALSE = 0, JNI_TRUE = 1 (jni.h).
-            pJLI_Launch!(margc, buffer.baseAddress.map { UnsafePointer(OpaquePointer($0)) },
+            pJLI_Launch!(margc, buffer.baseAddress.map { UnsafeMutablePointer<UnsafePointer<CChar>?>(OpaquePointer($0)) },
                          0, nil, // sizeof(const_jargs) / sizeof(char *), const_jargs,
                          0, nil, // sizeof(const_appclasspath) / sizeof(char *), const_appclasspath,
                          "1.8.0-internal",
@@ -1385,26 +1413,91 @@ private func launchJVMInternal(username: NSString?, launchTarget: Any?,
     }
 }
 
-@_cdecl("launchJVM")
-func launchJVM(_ username: NSString?, _ launchTarget: AnyObject?,
+// Plain Swift entry point for Swift callers (SurfaceViewController passes
+// a version NSDictionary, JavaGUIViewController passes the jar filepath);
+// the @_cdecl wrapper below exports the C symbol under a different Swift
+// name, since @_cdecl functions cannot be called from Swift in this module.
+func launchJVM(_ username: String?, _ launchTarget: Any?,
                _ width: Int32, _ height: Int32, _ minVersion: Int32) -> Int32 {
-    return launchJVMInternal(username: username, launchTarget: launchTarget,
+    return launchJVMInternal(username: username as NSString?,
+                             launchTarget: launchTarget,
                              width: width, height: height, minVersion: minVersion,
                              jarArguments: nil, headlessJar: false)
 }
 
-@_cdecl("launchHeadlessInstallerJVM")
-func launchHeadlessInstallerJVM(_ jarPath: NSString?,
-                                _ arguments: NSArray?,
+// Raw pointers for the NSString* / id ABI. Both objects are borrowed
+// from the caller: takeUnretainedValue consumes no retain, and the
+// strong locals below retain them for exactly the duration of the
+// (blocking) launch and release them in balance on return, so the
+// caller keeps ownership just as it did with NSString?/AnyObject?.
+@_cdecl("launchJVM")
+func launchJVMC(_ username: UnsafeRawPointer?, _ launchTarget: UnsafeRawPointer?,
+                _ width: Int32, _ height: Int32, _ minVersion: Int32) -> Int32 {
+    let usernameString = username.map {
+        Unmanaged<NSString>.fromOpaque($0).takeUnretainedValue() as String
+    }
+    let target: AnyObject? = launchTarget.map {
+        Unmanaged<AnyObject>.fromOpaque($0).takeUnretainedValue()
+    }
+    return launchJVM(usernameString, target,
+                     width, height, minVersion)
+}
+
+func launchHeadlessInstallerJVM(_ jarPath: String?,
+                                _ arguments: [String]?,
                                 _ minVersion: Int32) -> Int32 {
     NSLog("[ForgeInstaller] headless install starting: %@ %@",
-          (jarPath as String?) ?? "(null)",
+          jarPath ?? "(null)",
           arguments.map { "\($0)" } ?? "(null)")
     // AME_SKIP_JNI_GLFW is set by JavaGUIViewController for the GUI path;
     // the headless path never presents it, so set it here instead.
     setenv("AME_SKIP_JNI_GLFW", "1", 1)
-    let jarArguments = (arguments as? [Any])?.compactMap { $0 as? String }
-    return launchJVMInternal(username: nil, launchTarget: jarPath,
+    return launchJVMInternal(username: nil, launchTarget: jarPath as NSString?,
                              width: 0, height: 0, minVersion: minVersion,
-                             jarArguments: jarArguments, headlessJar: true)
+                             jarArguments: arguments, headlessJar: true)
+}
+
+// Raw pointers for the NSString* / NSArray* ABI. Both objects are
+// borrowed from the caller: takeUnretainedValue consumes no retain,
+// and the strong locals retain them only until the bridged
+// String/[String] values are built and the launch returns, then
+// release in balance -- no ownership is transferred.
+@_cdecl("launchHeadlessInstallerJVM")
+func launchHeadlessInstallerJVMC(_ jarPath: UnsafeRawPointer?,
+                                 _ arguments: UnsafeRawPointer?,
+                                 _ minVersion: Int32) -> Int32 {
+    let jarPathString = jarPath.map {
+        Unmanaged<NSString>.fromOpaque($0).takeUnretainedValue() as String
+    }
+    let argumentsArray: NSArray? = arguments.map {
+        Unmanaged<NSArray>.fromOpaque($0).takeUnretainedValue()
+    }
+    let jarArguments = (argumentsArray as? [Any])?.compactMap { $0 as? String }
+    return launchHeadlessInstallerJVM(jarPathString, jarArguments,
+                                      minVersion)
+}
+
+
+// C entry points: @_cdecl functions cannot be called from Swift in the
+// same file (wrong linkage), so the implementations above stay plain
+// Swift and these wrappers export the C symbols.
+@_cdecl("validateVirtualMemorySpace")
+func amValidateVirtualMemorySpaceC(_ size: UInt) -> Bool {
+    return amValidateVirtualMemorySpace(size)
+}
+
+@_cdecl("init_loadDefaultEnv")
+func amInitLoadDefaultEnvC() {
+    amInitLoadDefaultEnv()
+}
+
+@_cdecl("init_loadCustomEnv")
+func amInitLoadCustomEnvC() {
+    amInitLoadCustomEnv()
+}
+
+@_cdecl("init_loadCustomJvmFlags")
+func amInitLoadCustomJvmFlagsC(_ argc: UnsafeMutablePointer<Int32>,
+                               _ argv: UnsafeMutablePointer<UnsafePointer<CChar>?>) {
+    amInitLoadCustomJvmFlags(argc, argv)
 }

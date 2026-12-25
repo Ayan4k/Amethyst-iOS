@@ -1,6 +1,36 @@
 import UIKit
 import Darwin
 
+// WFWorkflowProgressView is a private class (its header is not in the
+// bridging header), so it is held as UIControl and driven through
+// KVC / IMP casts, as in LauncherPrefManageJREViewController.
+private func wfSetFractionCompleted(_ view: UIControl?, _ value: CGFloat) {
+    view?.setValue(NSNumber(value: Double(value)), forKey: "fractionCompleted")
+}
+private func wfTransitionCompleted(_ view: UIControl?, toVisible visible: Bool,
+                                   animated: Bool, haptic: Bool) {
+    guard let view else { return }
+    let sel = NSSelectorFromString("transitionCompletedLayerToVisible:animated:haptic:")
+    guard view.responds(to: sel), let imp = view.method(for: sel) else { return }
+    typealias Fn = @convention(c) (AnyObject, Selector, Bool, Bool, Bool) -> Void
+    unsafeBitCast(imp, to: Fn.self)(view, sel, visible, animated, haptic)
+}
+private func wfTransitionRunning(_ view: UIControl?, toVisible visible: Bool,
+                                 animated: Bool) {
+    guard let view else { return }
+    let sel = NSSelectorFromString("transitionRunningLayerToVisible:animated:")
+    guard view.responds(to: sel), let imp = view.method(for: sel) else { return }
+    typealias Fn = @convention(c) (AnyObject, Selector, Bool, Bool) -> Void
+    unsafeBitCast(imp, to: Fn.self)(view, sel, visible, animated)
+}
+private func wfReset(_ view: UIControl?) {
+    guard let view else { return }
+    let sel = NSSelectorFromString("reset")
+    guard view.responds(to: sel), let imp = view.method(for: sel) else { return }
+    typealias Fn = @convention(c) (AnyObject, Selector) -> Void
+    unsafeBitCast(imp, to: Fn.self)(view, sel)
+}
+
 // Converted from DownloadProgressViewController.h/.m (Objective-C) to
 // Swift/UIKit, preserving layout, behaviour, ordering, strings and
 // constants exactly. Assumes the bridging header exposes the existing
@@ -101,25 +131,20 @@ class DownloadProgressViewController: UITableViewController {
     private var speedTracker: DownloadSpeedTracker!
 
     // KVO contexts; the original used the addresses of two statics.
+    // The address of each storage variable is passed directly at every
+    // use site (&...Storage below): a pointer formed from &variable in a
+    // computed getter would escape the inout conversion that produced it,
+    // while the static storage itself lives for the whole process, so its
+    // address is a stable identity. The pointers are never dereferenced,
+    // only compared / used as keys.
     private static var cellProgressObserverContextStorage: UInt8 = 0
     private static var totalProgressObserverContextStorage: UInt8 = 0
-    private static var cellProgressObserverContext: UnsafeMutableRawPointer {
-        return UnsafeMutableRawPointer(&cellProgressObserverContextStorage)
-    }
-    private static var totalProgressObserverContext: UnsafeMutableRawPointer {
-        return UnsafeMutableRawPointer(&totalProgressObserverContextStorage)
-    }
 
     // Associated-object keys; the original used the @"cell" / @"progress"
-    // string literals as keys, only ever within this file.
+    // string literals as keys, only ever within this file. Same direct
+    // &...Storage addressing as the KVO contexts above.
     private static var cellAssociatedKeyStorage: UInt8 = 0
     private static var progressAssociatedKeyStorage: UInt8 = 0
-    private static var cellAssociatedKey: UnsafeRawPointer {
-        return UnsafeRawPointer(&cellAssociatedKeyStorage)
-    }
-    private static var progressAssociatedKey: UnsafeRawPointer {
-        return UnsafeRawPointer(&progressAssociatedKeyStorage)
-    }
 
     @objc(initWithTask:)
     init(task: MinecraftResourceDownloadTask) {
@@ -205,7 +230,7 @@ class DownloadProgressViewController: UITableViewController {
         task.textProgress.addObserver(self,
             forKeyPath: "fractionCompleted",
             options: [.initial],
-            context: DownloadProgressViewController.totalProgressObserverContext)
+            context: &DownloadProgressViewController.totalProgressObserverContextStorage)
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -226,19 +251,24 @@ class DownloadProgressViewController: UITableViewController {
 
     override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
         let progress = object as! Progress
-        if context == DownloadProgressViewController.cellProgressObserverContext {
-            guard let cell = objc_getAssociatedObject(progress, DownloadProgressViewController.cellAssociatedKey) as? UITableViewCell else {
+        if context == withUnsafeMutablePointer(
+            to: &DownloadProgressViewController.cellProgressObserverContextStorage,
+            { UnsafeMutableRawPointer($0) }) {
+            guard let cell = objc_getAssociatedObject(
+                progress, &DownloadProgressViewController.cellAssociatedKeyStorage) as? UITableViewCell else {
                 return
             }
             DispatchQueue.main.async {
                 cell.detailTextLabel?.text = self.cellDetail(for: progress)
-                let progressView = cell.accessoryView as? WFWorkflowProgressView
-                progressView?.fractionCompleted = CGFloat(progress.fractionCompleted)
+                let progressView = cell.accessoryView as? UIControl
+                wfSetFractionCompleted(progressView, CGFloat(progress.fractionCompleted))
                 if progress.isFinished {
-                    progressView?.transitionCompletedLayer(toVisible: true, animated: false, haptic: false)
+                    wfTransitionCompleted(progressView, toVisible: true, animated: false, haptic: false)
                 }
             }
-        } else if context == DownloadProgressViewController.totalProgressObserverContext {
+        } else if context == withUnsafeMutablePointer(
+            to: &DownloadProgressViewController.totalProgressObserverContextStorage,
+            { UnsafeMutableRawPointer($0) }) {
             DispatchQueue.main.async {
                 self.updateSummary()
                 self.title = progress.localizedDescription
@@ -256,7 +286,7 @@ class DownloadProgressViewController: UITableViewController {
     }
 
     private func cellDetail(for progress: Progress) -> String {
-        let detail = progress.localizedAdditionalDescription
+        let detail: String = progress.localizedAdditionalDescription
         if progress.totalUnitCount <= 0 { return detail }
         let percent = Int(min(100.0, max(0.0, progress.fractionCompleted * 100)))
         return !detail.isEmpty
@@ -275,38 +305,38 @@ class DownloadProgressViewController: UITableViewController {
             cell = UITableViewCell(style: .subtitle, reuseIdentifier: "cell")
             // The original allocates through NSClassFromString after the
             // dlopen in loadView; messaging a nil class was a no-op there.
-            if let progressViewClass = NSClassFromString("WFWorkflowProgressView") as? WFWorkflowProgressView.Type {
+            if let progressViewClass = NSClassFromString("WFWorkflowProgressView") as? UIControl.Type {
                 let progressView = progressViewClass.init(frame: CGRect(x: 0, y: 0, width: 30, height: 30))
-                progressView.resolvedTintColor = view.tintColor
-                progressView.stopSize = 0
+                progressView.setValue(view.tintColor, forKey: "resolvedTintColor")
+                progressView.setValue(NSNumber(value: 0), forKey: "stopSize")
                 cell!.accessoryView = progressView
             }
         }
 
         // Unset the last cell displaying the progress
-        let lastProgress = objc_getAssociatedObject(cell!, DownloadProgressViewController.progressAssociatedKey) as? Progress
+        let lastProgress = objc_getAssociatedObject(cell!, &DownloadProgressViewController.progressAssociatedKeyStorage) as? Progress
         if let lastProgress = lastProgress {
-            objc_setAssociatedObject(lastProgress, DownloadProgressViewController.cellAssociatedKey, nil, .OBJC_ASSOCIATION_ASSIGN)
+            objc_setAssociatedObject(lastProgress, &DownloadProgressViewController.cellAssociatedKeyStorage, nil, .OBJC_ASSOCIATION_ASSIGN)
             // The original wraps this in @try/@catch; Swift cannot catch
             // the exception removeObserver raises for a missing observer.
             lastProgress.removeObserver(self, forKeyPath: "fractionCompleted")
         }
 
         let progress = task.progressList[indexPath.row] as! Progress
-        objc_setAssociatedObject(cell!, DownloadProgressViewController.progressAssociatedKey, progress, .OBJC_ASSOCIATION_ASSIGN)
-        objc_setAssociatedObject(progress, DownloadProgressViewController.cellAssociatedKey, cell!, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        objc_setAssociatedObject(cell!, &DownloadProgressViewController.progressAssociatedKeyStorage, progress, .OBJC_ASSOCIATION_ASSIGN)
+        objc_setAssociatedObject(progress, &DownloadProgressViewController.cellAssociatedKeyStorage, cell!, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         progress.addObserver(self,
             forKeyPath: "fractionCompleted",
             options: [.initial],
-            context: DownloadProgressViewController.cellProgressObserverContext)
+            context: &DownloadProgressViewController.cellProgressObserverContextStorage)
 
-        let progressView = cell!.accessoryView as? WFWorkflowProgressView
+        let progressView = cell!.accessoryView as? UIControl
         if lastProgress?.isFinished == true {
-            progressView?.reset()
+            wfReset(progressView)
         }
-        progressView?.fractionCompleted = CGFloat(progress.fractionCompleted)
-        progressView?.transitionCompletedLayer(toVisible: progress.isFinished, animated: false, haptic: false)
-        progressView?.transitionRunningLayer(toVisible: !progress.isFinished, animated: false)
+        wfSetFractionCompleted(progressView, CGFloat(progress.fractionCompleted))
+        wfTransitionCompleted(progressView, toVisible: progress.isFinished, animated: false, haptic: false)
+        wfTransitionRunning(progressView, toVisible: !progress.isFinished, animated: false)
 
         cell!.textLabel?.text = task.fileList[indexPath.row] as? String
         cell!.detailTextLabel?.text = cellDetail(for: progress)

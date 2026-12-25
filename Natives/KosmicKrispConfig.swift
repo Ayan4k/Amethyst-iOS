@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import Darwin
 
 // Kosmic Krisp is Mesa code, so its knobs are MESA_* variables. The MVK_CONFIG_* toggles
 // in MoltenVKConfig do nothing for this driver, so there is no matching preference here.
@@ -40,7 +41,7 @@ final class KosmicKrispConfig: NSObject {
     @objc(activeConfigSummary)
     class func activeConfigSummary() -> String {
         var vars: [String] = []
-        var cursor = environ
+        var cursor = Darwin.environ
         while let entry = cursor.pointee {
             if strncmp(entry, "MESA_", 5) == 0 { vars.append(String(cString: entry)) }
             cursor = cursor.advanced(by: 1)

@@ -843,13 +843,10 @@ final class PLBackupManager: NSObject, UIDocumentPickerDelegate {
         }
         if ok {
             let profilesError = PLProfilesPath().flatMap {
-                saveJSONToFile(profiles as? NSMutableDictionary
-                               ?? NSMutableDictionary(
-                                dictionary: profiles
-                                    as [AnyHashable: Any]), $0)
+                saveJSONToFile(profiles as? [AnyHashable: Any] ?? [:], $0)
             }
             ok = profilesError == nil
-            if !ok { error = profilesError }
+            if !ok { error = profilesError as NSError? }
         }
         if !ok {
             // Roll back from the safety copies.
@@ -1066,7 +1063,7 @@ final class PLBackupManager: NSObject, UIDocumentPickerDelegate {
                 let available = (try? home.resourceValues(forKeys: [
                     .volumeAvailableCapacityForImportantUsageKey,
                 ]))?.volumeAvailableCapacityForImportantUsage
-                if let available, UInt64(available) < totalBytes {
+                if let available, available >= 0, UInt64(available) < totalBytes {
                     error = PLBackupError(String(
                         format: localize("backup.worlds.no_space", nil),
                         ByteCountFormatter.string(

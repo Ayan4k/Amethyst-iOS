@@ -5,6 +5,12 @@ import UIKit
 // and signatures via @_cdecl, so existing Objective-C callers
 // (main.m, JavaGUIViewController, ...) link unchanged.
 
+// Set by CustomControlsViewController (true while the editor is
+// open), read by the control views and SurfaceViewController.
+// Swift-only (no C/ObjC/Java reference in this repo), so a plain
+// Swift global.
+var isControlModifiable: Bool = false
+
 // #define BTN_RECT 80.0, 30.0 / BTN_SQUARE 50.0, 50.0 in the original header;
 // comma macros are not imported into Swift, so they are spelled out here.
 let BTN_RECT: (CGFloat, CGFloat) = (80.0, 30.0)
@@ -81,12 +87,12 @@ extension NSMutableDictionary {
 
 // getenv("AME_HOME"), as used all over the original code.
 func ameHome() -> String {
-    return String(cString: getenv("AME_HOME")!)
+    guard let value = getenv("AME_HOME") else { return "" }
+    return String(cString: value)
 }
 
 // MARK: - Button creation
 
-@_cdecl("createButton")
 func createButton(_ name: NSString, _ keycodes: UnsafeMutablePointer<Int32>, _ dynamicX: NSString, _ dynamicY: NSString, _ width: CGFloat, _ height: CGFloat) -> NSMutableDictionary {
     let dict = NSMutableDictionary()
     dict.ccSet("name", name)
@@ -119,7 +125,6 @@ private func createDefaultControlButton(_ name: NSString, _ keycodes: UnsafeMuta
     return dict
 }
 
-@_cdecl("createGamepadButton")
 func createGamepadButton(_ name: NSString, _ gamepad_button: Int32, _ keycode: Int32) -> NSMutableDictionary {
     let dict = NSMutableDictionary()
     dict.ccSet("name", name)
@@ -130,7 +135,6 @@ func createGamepadButton(_ name: NSString, _ gamepad_button: Int32, _ keycode: I
 
 // MARK: - Color conversion
 
-@_cdecl("convertARGB2UIColor")
 func convertARGB2UIColor(_ argb: Int32) -> UIColor {
     return UIColor(
         red: CGFloat((argb >> 16) & 0xFF) / 255.0,
@@ -139,7 +143,6 @@ func convertARGB2UIColor(_ argb: Int32) -> UIColor {
         alpha: CGFloat((argb >> 24) & 0xFF) / 255.0)
 }
 
-@_cdecl("convertUIColor2ARGB")
 func convertUIColor2ARGB(_ color: UIColor) -> Int32 {
     let rgba = color.cgColor.components!
     let a = Int32(rgba[3] * 255)
@@ -149,13 +152,13 @@ func convertUIColor2ARGB(_ color: UIColor) -> Int32 {
     return (a << 24) | (r << 16) | (g << 8) | (b << 0)
 }
 
-@_cdecl("convertUIColor2RGB")
 func convertUIColor2RGB(_ color: UIColor) -> Int32 {
     let rgb = color.cgColor.components!
     let r = Int32(rgb[0] * 255)
     let g = Int32(rgb[1] * 255)
     let b = Int32(rgb[2] * 255)
-    return (0xFF << 24) | (r << 16) | (g << 8) | (b << 0)
+    // 0xFF << 24 does not fit in Int32 (compile-time overflow).
+    return Int32(bitPattern: 0xFF000000) | (r << 16) | (g << 8) | (b << 0)
 }
 
 private func computeStrokeWidth(_ widthInPercent: Float, _ width: Float, _ height: Float) -> Int32 {
@@ -286,7 +289,6 @@ private func convertV1Layout(_ dict: NSMutableDictionary) {
     convertV2Layout(dict)
 }
 
-@_cdecl("convertLayoutIfNecessary")
 func convertLayoutIfNecessary(_ dict: NSMutableDictionary) -> Bool {
     let version = dict.ccInt32("version")
     switch version {
@@ -311,7 +313,6 @@ func convertLayoutIfNecessary(_ dict: NSMutableDictionary) -> Bool {
 
 // MARK: - Default layouts
 
-@_cdecl("generateTouchShortcuts")
 func generateTouchShortcuts() {
     let path = (ameHome() as NSString).appendingPathComponent("controlmap/TouchController.json")
     if FileManager.default.fileExists(atPath: path) { return }
@@ -330,7 +331,6 @@ func generateTouchShortcuts() {
     }
 }
 
-@_cdecl("generateAndSaveDefaultControl")
 func generateAndSaveDefaultControl() {
     let defaultPath = String(format: "%@/controlmap/default.json", ameHome())
     if FileManager.default.fileExists(atPath: defaultPath) {
@@ -348,6 +348,10 @@ func generateAndSaveDefaultControl() {
         error = parseError
         dict = nil
     }
+    // Two calls on purpose, not a duplicate: the built-in layout is
+    // version 5, one convertLayoutIfNecessary step takes it to
+    // version 7 (convertV3_4Layout), the second to version 8
+    // (convertV6_7Layout). Removing one would ship a v7 layout.
     guard let dict = dict, convertLayoutIfNecessary(dict), convertLayoutIfNecessary(dict) else {
         NSLog("Failed to load built-in default control layout: %@", error?.localizedDescription ?? "")
         return
@@ -362,7 +366,6 @@ func generateAndSaveDefaultControl() {
     }
 }
 
-@_cdecl("generateAndSaveDefaultControlForGamepad")
 func generateAndSaveDefaultControlForGamepad() {
     let gamepadPath = String(format: "%@/controlmap/gamepads/default.json", ameHome())
     if FileManager.default.fileExists(atPath: gamepadPath) {
@@ -434,7 +437,6 @@ func generateAndSaveDefaultControlForGamepad() {
 
 // MARK: - Loading a layout into a view
 
-@_cdecl("loadControlObject")
 func loadControlObject(_ targetView: UIView, _ controlDictionary: NSMutableDictionary) {
     let errorString = NSMutableString()
 
@@ -448,7 +450,7 @@ func loadControlObject(_ targetView: UIView, _ controlDictionary: NSMutableDicti
                 targetView.addSubview(button)
                 button.update()
             }) {
-                errorString.appendFormat("%@: %@\n", buttonDict.ccString("name"), exception.reason ?? "")
+                errorString.append("\(buttonDict.ccString("name")): \(exception.reason ?? "")\n")
             }
             //NSLog(@"DBG Added button=%@", button);
         }
@@ -459,7 +461,7 @@ func loadControlObject(_ targetView: UIView, _ controlDictionary: NSMutableDicti
             if let exception = amethystTryCatch({
                 drawer = ControlDrawer.button(withData: drawerData)
             }) {
-                errorString.appendFormat("%@: %@\n", drawerData.ccString("name"), exception.reason ?? "")
+                errorString.append("\(drawerData.ccString("name")): \(exception.reason ?? "")\n")
             }
             if isControlModifiable { drawer.areButtonsVisible = true }
             targetView.addSubview(drawer)
@@ -484,7 +486,7 @@ func loadControlObject(_ targetView: UIView, _ controlDictionary: NSMutableDicti
                 targetView.addSubview(button)
                 button.update()
             }) {
-                errorString.appendFormat("%@: %@\n", "ControlJoystick", exception.reason ?? "")
+                errorString.append("ControlJoystick: \(exception.reason ?? "")\n")
             }
         }
 
@@ -498,7 +500,6 @@ func loadControlObject(_ targetView: UIView, _ controlDictionary: NSMutableDicti
 
 // MARK: - Keycode table
 
-@_cdecl("initKeycodeTable")
 func initKeycodeTable(_ keyCodeMap: NSMutableArray, _ keyValueMap: NSMutableArray) {
     // #define GLFW_KEY_NONE 0 in the original .m
     func addkey(_ name: String, _ value: Int32) {
@@ -602,4 +603,102 @@ func initKeycodeTable(_ keyCodeMap: NSMutableArray, _ keyValueMap: NSMutableArra
     //addkey(PRINT_SCREEN)
     //addkey(LEFT_SUPER) addkey(RIGHT_ENTER)
     //addkey(MENU)
+}
+
+// MARK: - C entry points (CustomControlsUtils.h symbols)
+//
+// Plain Swift implementations above keep the names Swift callers
+// use; these @_cdecl wrappers carry the C symbols. Calling an
+// @_cdecl function from Swift in the same module is the linkage
+// failure the 122-129 builds hit.
+//
+// @_cdecl signatures must be C-representable, so Objective-C objects
+// cross as Unmanaged<T> (identical pointer ABI). Parameters keep the
+// original ARC convention: borrowed (+0), taken unretained. The
+// create* returns keep the Create rule (+1, caller releases);
+// convertARGB2UIColor keeps the original +0 convention by
+// autoreleasing the retained reference.
+@_silgen_name("objc_autorelease")
+private func amObjcAutorelease(_ value: UnsafeMutableRawPointer?)
+    -> UnsafeMutableRawPointer?
+
+private func amAutoreleasedNonNil<T: AnyObject>(_ object: T)
+    -> Unmanaged<T> {
+    let ptr = Unmanaged.passRetained(object).toOpaque()
+    _ = amObjcAutorelease(ptr)
+    return Unmanaged<T>.fromOpaque(ptr)
+}
+
+@_cdecl("createButton")
+func amCreateButton(_ name: Unmanaged<NSString>,
+                    _ keycodes: UnsafeMutablePointer<Int32>,
+                    _ dynamicX: Unmanaged<NSString>,
+                    _ dynamicY: Unmanaged<NSString>,
+                    _ width: CGFloat, _ height: CGFloat)
+    -> Unmanaged<NSMutableDictionary> {
+    // Create rule: +1, the caller releases.
+    return Unmanaged.passRetained(createButton(
+        name.takeUnretainedValue(), keycodes,
+        dynamicX.takeUnretainedValue(), dynamicY.takeUnretainedValue(),
+        width, height))
+}
+
+@_cdecl("createGamepadButton")
+func amCreateGamepadButton(_ name: Unmanaged<NSString>,
+                           _ gamepad_button: Int32,
+                           _ keycode: Int32)
+    -> Unmanaged<NSMutableDictionary> {
+    // Create rule: +1, the caller releases.
+    return Unmanaged.passRetained(createGamepadButton(
+        name.takeUnretainedValue(), gamepad_button, keycode))
+}
+
+@_cdecl("convertARGB2UIColor")
+func amConvertARGB2UIColor(_ argb: Int32) -> Unmanaged<UIColor> {
+    return amAutoreleasedNonNil(convertARGB2UIColor(argb))
+}
+
+@_cdecl("convertUIColor2ARGB")
+func amConvertUIColor2ARGB(_ color: Unmanaged<UIColor>) -> Int32 {
+    return convertUIColor2ARGB(color.takeUnretainedValue())
+}
+
+@_cdecl("convertUIColor2RGB")
+func amConvertUIColor2RGB(_ color: Unmanaged<UIColor>) -> Int32 {
+    return convertUIColor2RGB(color.takeUnretainedValue())
+}
+
+@_cdecl("convertLayoutIfNecessary")
+func amConvertLayoutIfNecessary(_ dict: Unmanaged<NSMutableDictionary>)
+    -> Bool {
+    return convertLayoutIfNecessary(dict.takeUnretainedValue())
+}
+
+@_cdecl("generateTouchShortcuts")
+func amGenerateTouchShortcuts() {
+    generateTouchShortcuts()
+}
+
+@_cdecl("generateAndSaveDefaultControl")
+func amGenerateAndSaveDefaultControl() {
+    generateAndSaveDefaultControl()
+}
+
+@_cdecl("generateAndSaveDefaultControlForGamepad")
+func amGenerateAndSaveDefaultControlForGamepad() {
+    generateAndSaveDefaultControlForGamepad()
+}
+
+@_cdecl("loadControlObject")
+func amLoadControlObject(_ targetView: Unmanaged<UIView>,
+                         _ controlDictionary: Unmanaged<NSMutableDictionary>) {
+    loadControlObject(targetView.takeUnretainedValue(),
+                      controlDictionary.takeUnretainedValue())
+}
+
+@_cdecl("initKeycodeTable")
+func amInitKeycodeTable(_ keyCodeMap: Unmanaged<NSMutableArray>,
+                        _ keyValueMap: Unmanaged<NSMutableArray>) {
+    initKeycodeTable(keyCodeMap.takeUnretainedValue(),
+                     keyValueMap.takeUnretainedValue())
 }

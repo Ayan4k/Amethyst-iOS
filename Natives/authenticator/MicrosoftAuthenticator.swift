@@ -13,7 +13,7 @@ import Security
 private func msDebugLog(_ format: String, _ args: CVarArg...) {
     // NSDebugLog macro from utils.h: logs only when debugLogEnabled is set.
     if debugLogEnabled {
-        NSLog(format, args)
+        withVaList(args) { NSLogv(format, $0) }
     }
 }
 

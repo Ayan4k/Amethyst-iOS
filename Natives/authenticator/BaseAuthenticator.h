@@ -1,4 +1,4 @@
-#import "Foundation/Foundation.h"
+#import <Foundation/Foundation.h>
 
 typedef void(^Callback)(id status, BOOL success);
 
@@ -19,16 +19,20 @@ typedef void(^Callback)(id status, BOOL success);
 + (NSDictionary *)tokenDataOfProfile:(NSString *)profile;
 
 - (id)initWithInput:(NSString *)string;
+- (id)initWithData:(NSMutableDictionary *)data;
 - (void)loginWithCallback:(Callback)callback;
 - (void)refreshTokenWithCallback:(Callback)callback;
 - (BOOL)saveChanges;
 
 @end
 
-// LocalAuthenticator is Swift now (authenticator/LocalAuthenticator.swift,
-// same @objc name); its interface comes from AngelAuraAmethyst-Swift.h,
-// so it must not be redeclared here (this header is in the bridging
-// header).
+// BaseAuthenticator/LocalAuthenticator/MicrosoftAuthenticator are Swift
+// now (same @objc names); this header is declaration-only for any
+// remaining Objective-C caller and must NOT be added to the bridging
+// header, where it would duplicate the Swift classes.
+
+@interface LocalAuthenticator : BaseAuthenticator
+@end
 
 @interface MicrosoftAuthenticator : BaseAuthenticator
 

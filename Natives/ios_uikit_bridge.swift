@@ -31,25 +31,44 @@ import UIKit
 private let CLIPBOARD_COPY: Int32 = 2000
 private let CLIPBOARD_PASTE: Int32 = 2001
 
-@_silgen_name("tmpRootVC") var tmpRootVC: UIViewController?
+// tmpRootVC is a real C global: ios_uikit_bridge.h declares it
+// `extern UIViewController* tmpRootVC;` for C/ObjC callers, so it
+// is defined in SwiftInterop.c and declared for Swift in
+// SwiftInterop.h (bridging header); the uses below are that global.
 
 // Associated-object key for the alert's window; the original used
 // @selector(alertWindow), which Swift cannot form as a pointer. The
 // object is only kept alive by this association, never looked up.
 private var alertWindowKey: UInt8 = 0
 
-@_cdecl("internal_showDialog")
-func internal_showDialog(_ title: NSString, _ message: NSString) {
-    NSLog("[UI] Dialog shown: %@: %@", title, message)
+// Plain Swift implementations keep the names Swift callers use; the
+// @_cdecl wrappers at the bottom of this file carry the C symbols.
+// Calling an @_cdecl function from Swift in the same module is the
+// linkage failure the 122-129 builds hit. The parameters are
+// optional because the original header is unannotated
+// (NSString *title) and Swift callers pass String?/String! values
+// (e.g. showDialog(info["title"] as? String, ...)), which a
+// non-optional NSString parameter rejects.
+func internal_showDialog(_ title: NSString?, _ message: NSString?) {
+    NSLog("[UI] Dialog shown: %@: %@", title ?? "(null)" as NSString,
+          message ?? "(null)" as NSString)
 
-    let alert = UIAlertController(title: title as String,
-                                  message: message as String,
+    let alert = UIAlertController(title: title as String?,
+                                  message: message as String?,
                                   preferredStyle: .alert)
     //text.dataDetectorTypes = UIDataDetectorTypeLink;
     let okAction = UIAlertAction(title: localize("OK", nil), style: .default, handler: nil)
     alert.addAction(okAction)
 
-    let alertWindow = UIWindow(windowScene: UIWindow.mainWindow!.windowScene!)
+    guard let windowScene = UIWindow.mainWindow?.windowScene
+        ?? UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene }).first else {
+        NSLog("[UI] Dialog not shown, no window scene: %@: %@",
+              title ?? "(null)" as NSString,
+              message ?? "(null)" as NSString)
+        return
+    }
+    let alertWindow = UIWindow(windowScene: windowScene)
     alertWindow.frame = UIScreen.main.bounds
     alertWindow.rootViewController = UIViewController()
     alertWindow.windowLevel = UIWindow.Level(rawValue: 1000)
@@ -60,10 +79,9 @@ func internal_showDialog(_ title: NSString, _ message: NSString) {
     alertWindow.rootViewController?.present(alert, animated: true, completion: nil)
 }
 
-@_cdecl("showDialog")
-func showDialog(_ title: NSString, _ message: NSString) {
+func showDialog(_ title: String?, _ message: String?) {
     DispatchQueue.main.async {
-        internal_showDialog(title, message)
+        internal_showDialog(title as NSString?, message as NSString?)
     }
 }
 
@@ -156,7 +174,6 @@ func UIKit_accessClipboard(
     }
 }
 
-@_cdecl("UIKit_launchMinecraftSurfaceVC")
 func UIKit_launchMinecraftSurfaceVC(_ window: UIWindow?, _ metadata: NSDictionary?) {
     // Leave this pref, might be useful later for launching with Quick Actions/Shortcuts/URL Scheme
     //setPrefObject("internal_launch_on_boot", getPreference("restart_before_launch"))
@@ -175,7 +192,6 @@ func UIKit_launchMinecraftSurfaceVC(_ window: UIWindow?, _ metadata: NSDictionar
     }
 }
 
-@_cdecl("UIKit_returnToSplitView")
 func UIKit_returnToSplitView() {
     // Researching memory-safe ways to return from SurfaceViewController to the split view
     // so that the app doesn't close when quitting the game (similar behaviour to Android)
@@ -213,7 +229,6 @@ private var AmethystTmpRootVC: UIViewController? {
     set { tmpRootVC = newValue }
 }
 
-@_cdecl("launchInitialViewController")
 func launchInitialViewController(_ window: UIWindow?) {
     // Already showing the launcher (scene reconnect on reopen from
     // LiveContainer): keep the existing hierarchy instead of stacking
@@ -228,4 +243,40 @@ func launchInitialViewController(_ window: UIWindow?) {
     // } else {
     //     window?.rootViewController = LauncherSplitViewController(style: .doubleColumn)
     // }
+}
+
+// MARK: - C entry points (ios_uikit_bridge.h symbols)
+//
+// @_cdecl signatures must be C-representable, so Objective-C objects
+// cross as Unmanaged<T> (identical pointer ABI), borrowed (+0) as in
+// the original ARC declarations and taken unretained.
+
+@_cdecl("internal_showDialog")
+func amInternalShowDialog(_ title: Unmanaged<NSString>?,
+                          _ message: Unmanaged<NSString>?) {
+    internal_showDialog(title?.takeUnretainedValue(),
+                        message?.takeUnretainedValue())
+}
+
+@_cdecl("showDialog")
+func amShowDialog(_ title: Unmanaged<NSString>?,
+                  _ message: Unmanaged<NSString>?) {
+    showDialog(title?.takeUnretainedValue() as String?, message?.takeUnretainedValue() as String?)
+}
+
+@_cdecl("UIKit_launchMinecraftSurfaceVC")
+func amUIKitLaunchMinecraftSurfaceVC(_ window: Unmanaged<UIWindow>?,
+                                     _ metadata: Unmanaged<NSDictionary>?) {
+    UIKit_launchMinecraftSurfaceVC(window?.takeUnretainedValue(),
+                                   metadata?.takeUnretainedValue())
+}
+
+@_cdecl("UIKit_returnToSplitView")
+func amUIKitReturnToSplitView() {
+    UIKit_returnToSplitView()
+}
+
+@_cdecl("launchInitialViewController")
+func amLaunchInitialViewController(_ window: Unmanaged<UIWindow>?) {
+    launchInitialViewController(window?.takeUnretainedValue())
 }

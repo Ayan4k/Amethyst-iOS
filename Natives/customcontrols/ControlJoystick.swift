@@ -121,7 +121,7 @@ class ControlJoystick: ControlButton {
             ControlJoystick.debugLabel?.lineBreakMode = .byWordWrapping
             ControlJoystick.debugLabel?.numberOfLines = 0
             ControlJoystick.debugLabel?.isUserInteractionEnabled = false
-            UIWindow.mainWindow.addSubview(ControlJoystick.debugLabel!)
+            UIWindow.mainWindow?.addSubview(ControlJoystick.debugLabel!)
         }
         #endif
 

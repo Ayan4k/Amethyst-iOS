@@ -77,7 +77,7 @@ final class PLPreferences: NSObject {
             ]),
             "control": NSMutableDictionary(dictionary: [
                 "default_ctrl": "default.json",
-                "control_safe_area": NSStringFromUIEdgeInsets(getDefaultSafeArea()),
+                "control_safe_area": NSCoder.string(for: getDefaultSafeArea()),
                 "default_gamepad_ctrl": "default.json",
                 "controller_type": "xbox",
                 "hardware_hide": true,
@@ -231,8 +231,8 @@ final class PLPreferences: NSObject {
         saveGlobalPref()
     }
 
-    @objc(initWithAutomaticMigrator)
-    convenience init(automaticMigrator: Bool = true) {
+    @objc(initWithAutomaticMigrator:)
+    convenience init(automaticMigrator: Bool) {
         self.init()
         let ameHome = getenv("AME_HOME").map { String(cString: $0) } ?? "(null)"
         globalPath = (ameHome as NSString)

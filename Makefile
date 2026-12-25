@@ -451,7 +451,22 @@ dep_mobilegl_real:
 
 # mcopt's metal lib for ios, main_hook swaps it in. Swift port of the
 # old Objective-C mcmetal; same exported mc_*/mcl_*/mcc_*/mcr_*/mco_*
-# C symbols. lodmesh.c/lodnoise.c stay pure C.
+# C symbols. lodmesh.c/lodnoise.c stay pure C, and McMetalShims.c
+# holds the real C globals (mco_a1_sh/mco_hiz_tiled) plus the
+# non-variadic fcntl wrapper Swift calls.
+#
+# iOS 18 target, deliberately NOT the app's 14.0: the Swift sources
+# use post-14 Metal APIs unguarded (e.g. MTLCompileOptions.mathMode
+# and .version3_1), so lowering the target to 14.0 would not make
+# this loadable on iOS 14-17, it would only turn a clean dyld
+# refusal into missing-symbol/API failures. The consequence to keep
+# in mind: on iOS < 18 the bundled libmcmetal.dylib cannot load, so
+# the substitution site must not hand it out there -- that guard
+# belongs in amethystMcmetalPath (Natives/main_hook.swift), called
+# from hooked_dlopen (Natives/SwiftInterop.c), not here; this
+# Makefile only builds and bundles the library. CoreGraphics is
+# linked explicitly because McMetal.swift imports it (CGSize /
+# CGMainDisplayID) instead of relying on a transitive link.
 dep_mcmetal:
 	@if python3 $(SOURCEDIR)/scripts/check-cached-artifact.py $(WORKINGDIR)/libmcmetal.dylib; then echo '[Amethyst] dep_mcmetal cached, skipping'; else $(MAKE) dep_mcmetal_real || { echo '[Amethyst] dep_mcmetal FAILED'; exit 1; }; fi
 
@@ -461,14 +476,15 @@ dep_mcmetal_real:
 	cd $(SOURCEDIR)/Natives/external/mcmetal && \
 	xcrun --sdk iphoneos clang -O2 -Wall -arch arm64 -isysroot "$(SDKPATH)" -miphoneos-version-min=18.0 -c lodmesh.c -o $(WORKINGDIR)/lodmesh.o && \
 	xcrun --sdk iphoneos clang -O2 -Wall -arch arm64 -isysroot "$(SDKPATH)" -miphoneos-version-min=18.0 -c lodnoise.c -o $(WORKINGDIR)/lodnoise.o && \
+	xcrun --sdk iphoneos clang -O2 -Wall -arch arm64 -isysroot "$(SDKPATH)" -miphoneos-version-min=18.0 -c McMetalShims.c -o $(WORKINGDIR)/McMetalShims.o && \
 	xcrun --sdk iphoneos swiftc \
-		-target arm64-apple-ios18.0 -sdk "$(SDKPATH)" -O -parse-as-library \
+		-target arm64-apple-ios18.0 -sdk "$(SDKPATH)" -O -swift-version 5 -parse-as-library \
 		-module-name McMetal \
 		-emit-library -o $(WORKINGDIR)/libmcmetal.dylib \
 		-Xlinker -install_name -Xlinker @rpath/libmcmetal.dylib \
-		-framework Foundation -framework Metal -framework QuartzCore -framework CoreVideo \
+		-framework Foundation -framework Metal -framework QuartzCore -framework CoreVideo -framework CoreGraphics \
 		McMetalTypes.swift McMetal.swift McOwn.swift McLod.swift LodSeam.swift McCap.swift Rec.swift \
-		$(WORKINGDIR)/lodmesh.o $(WORKINGDIR)/lodnoise.o || exit 1
+		$(WORKINGDIR)/lodmesh.o $(WORKINGDIR)/lodnoise.o $(WORKINGDIR)/McMetalShims.o || exit 1
 	echo '[Amethyst v$(VERSION)] dep_mcmetal - end'
 
 dep_ame_vulkan:
@@ -734,8 +750,6 @@ endif
 		$(call METHOD_MACHO,$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app,$(call METHOD_CHANGE_PLAT,$(PLATFORM),$$file)); \
 		$(call METHOD_MACHO,$(OUTPUTDIR)/java_runtimes,$(call METHOD_CHANGE_PLAT,$(PLATFORM),$$file)); \
 	fi
-	python3 $(SOURCEDIR)/scripts/check-bundle-deps.py '$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app' || exit 1
-	python3 $(SOURCEDIR)/scripts/check-bundle-deps.py '$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app' || exit 1
 	python3 $(SOURCEDIR)/scripts/check-bundle-deps.py '$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app' || exit 1
 	echo '[Amethyst v$(VERSION)] payload - end'
 

@@ -439,7 +439,7 @@ func mc_texture_buffer(_ ctx: Ctx, _ buffer: MTLBuffer?, _ format: Int32, _ offs
     autoreleasepool {
         let texels = length / UInt64(texelSize)
         let d = MTLTextureDescriptor.textureBufferDescriptor(
-            pixelFormat: mcEnum(format, .invalid), width: Int(texels),
+            with: mcEnum(format, .invalid), width: Int(texels),
             resourceOptions: .storageModeShared, usage: .shaderRead)
         return buffer?.makeTexture(descriptor: d, offset: Int(offset), bytesPerRow: Int(texels) * Int(texelSize))
     }
@@ -642,7 +642,7 @@ private var gcGroups: Int32 = 1  // a new visibility slot at each debug group pu
 private let gcLock = NSLock()
 private let GC_SLOTS = 2048
 
-private struct GcPso { var pso: AnyObject?; var draws: Int = 0; var prims: Double = 0 }
+fileprivate struct GcPso { var pso: AnyObject?; var draws: Int = 0; var prims: Double = 0 }
 private struct GcInd { var buf: MTLBuffer?; var off: UInt64; var indexed: Int32; var pso: Int; var type: MTLPrimitiveType }
 
 private func gcPrims(_ t: MTLPrimitiveType, _ n: Double) -> Double {
@@ -660,8 +660,8 @@ final class McGcSeg: NSObject {
     var group: String = ""
     var draws: Int = 0, indirect: Int = 0, icb: Int = 0
     var prims: Double = 0
-    var pso: [GcPso] = []
-    var ind: [GcInd] = []
+    fileprivate var pso: [GcPso] = []
+    fileprivate var ind: [GcInd] = []
     var args: MTLBuffer?  // the indirect draws' arguments, copied back (20 bytes each)
 }
 
@@ -739,7 +739,7 @@ final class McGcEnc: NSObject {
     }
     @objc func executeCommandsInBuffer(_ icb: MTLIndirectCommandBuffer, withRange r: NSRange) {
         seg.icb += r.length  // counts unknown on the CPU: reported as icb draws
-        real.executeCommands(in: icb, with: r.location..<(r.location + r.length))
+        real.executeCommandsInBuffer(icb, range: r.location..<(r.location + r.length))
     }
     @objc func pushDebugGroup(_ g: String) {
         real.pushDebugGroup(g)
@@ -835,14 +835,21 @@ private func gcReport(_ g: McGcCB, _ done: MTLCommandBuffer) {
         for i in 0..<s.pso.count {
             let p = s.pso[i].pso as? MTLRenderPipelineState
             let label = p?.label ?? (p != nil
-                ? String(format: "pso@%p", Unmanaged.passUnretained(s.pso[i].pso!).toOpaque())
+                ? String(format: "pso@%p", OpaquePointer(Unmanaged.passUnretained(s.pso[i].pso!).toOpaque()))
                 : "none")
             let pso = gcEscape(256, label)
+            // The address as text: a nil pso has no pointer to print,
+            // and UnsafeMutableRawPointer(bitPattern: 0) is nil, so
+            // force-unwrapping it as the %p argument crashed here.
+            let psoAddr = s.pso[i].pso.map {
+                String(describing: Unmanaged.passUnretained($0).toOpaque())
+            } ?? "0x0"
             (i != 0 ? "," : "").withCString { commaPtr in
                 pso.withCString { psoPtr in
-                    mcFprintf(gcOut, "%s[\"%s\",%ld,%.0f,\"%p\"]", commaPtr, psoPtr, s.pso[i].draws, s.pso[i].prims,
-                            s.pso[i].pso.map { Unmanaged.passUnretained($0).toOpaque() }
-                                ?? UnsafeMutableRawPointer(bitPattern: 0)!)
+                    psoAddr.withCString { addrPtr in
+                        mcFprintf(gcOut, "%s[\"%s\",%ld,%.0f,\"%s\"]", commaPtr, psoPtr, s.pso[i].draws, s.pso[i].prims,
+                                addrPtr)
+                    }
                 }
             }
         }
@@ -1219,7 +1226,7 @@ func mc_profile_begin(_ enc: Enc, _ maxEncoders: Int32) -> Int32 {
             // calibrated once: the rate in mc_profile_read only gets better with a longer baseline, and the encoder log's absolute times
             // (mc_profile_read_abs) stay comparable across submits
             if profileGpu0 == 0 {
-                device.sampleTimestamps(cpuTimestamp: &profileCpu0, gpuTimestamp: &profileGpu0)
+                device.sampleTimestamps(&profileCpu0, gpuTimestamp: &profileGpu0)
             }
             return enc.samples != nil ? 1 : 0
         }
@@ -1240,12 +1247,12 @@ func mc_profile_end(_ enc: Enc, _ count: UnsafeMutablePointer<Int32>?) -> MTLCou
 func mc_profile_read(_ ctx: Ctx, _ s: MTLCounterSampleBuffer?, _ count: Int32,
                      _ out: UnsafeMutablePointer<Double>?) {
     var cpu1: UInt64 = 0, gpu1: UInt64 = 0
-    ctx.device.sampleTimestamps(cpuTimestamp: &cpu1, gpuTimestamp: &gpu1)
+    ctx.device.sampleTimestamps(&cpu1, gpuTimestamp: &gpu1)
     // Timestamps are in GPU ticks; the CPU side of the calibration pair is in nanoseconds.
     let usPerTick = Double(cpu1 &- profileCpu0) / Double(gpu1 &- profileGpu0) / 1000.0
     autoreleasepool {
         guard let s, let out, count > 0 else { return }
-        let data = s.resolveCounterRange(0..<Int(count))
+        guard let data = try? s.resolveCounterRange(0..<Int(count)) else { return }
         data.withUnsafeBytes { raw in
             let ts = raw.bindMemory(to: MTLCounterResultTimestamp.self)
             var origin = UInt64.max
@@ -1268,11 +1275,11 @@ func mc_profile_read(_ ctx: Ctx, _ s: MTLCounterSampleBuffer?, _ count: Int32,
 func mc_profile_read_abs(_ ctx: Ctx, _ s: MTLCounterSampleBuffer?, _ count: Int32,
                          _ out: UnsafeMutablePointer<Double>?) {
     var cpu1: UInt64 = 0, gpu1: UInt64 = 0
-    ctx.device.sampleTimestamps(cpuTimestamp: &cpu1, gpuTimestamp: &gpu1)
+    ctx.device.sampleTimestamps(&cpu1, gpuTimestamp: &gpu1)
     let usPerTick = Double(cpu1 &- profileCpu0) / Double(gpu1 &- profileGpu0) / 1000.0
     autoreleasepool {
         guard let s, let out, count > 0 else { return }
-        let data = s.resolveCounterRange(0..<Int(count))
+        guard let data = try? s.resolveCounterRange(0..<Int(count)) else { return }
         data.withUnsafeBytes { raw in
             let ts = raw.bindMemory(to: MTLCounterResultTimestamp.self)
             for i in 0..<Int(count) {
@@ -1475,7 +1482,7 @@ private func foldDepthClear(_ enc: Enc, _ depthValue: Float, _ width: Int32, _ h
 // Opens `render` on rp (with the profiling timestamps, while profiling) at enc's viewport size.
 private func openRender(_ enc: Enc, _ rp: MTLRenderPassDescriptor) {
     if let samples = enc.samples, enc.sampleCount + 4 <= Int32(samples.sampleCount) {
-        let s = rp.sampleBufferAttachments[0]
+        let s = rp.sampleBufferAttachments[0]!
         s.sampleBuffer = samples
         s.startOfVertexSampleIndex = Int(enc.sampleCount)
         s.endOfVertexSampleIndex = Int(enc.sampleCount) + 1
@@ -1600,7 +1607,7 @@ private func keptPass(_ enc: Enc, _ count: Int32, _ colors: [MTLTexture?],
     }
     enc.cpuPassColors = count
     if depth == nil {
-        let d = rp.depthAttachment
+        let d = rp.depthAttachment!
         d.texture = nil
         d.loadAction = .dontCare
         d.storeAction = .dontCare
@@ -1610,7 +1617,7 @@ private func keptPass(_ enc: Enc, _ count: Int32, _ colors: [MTLTexture?],
     rp.renderTargetHeight = 0
     rp.defaultRasterSampleCount = 0
     if enc.cpuPassSampled != 0 {
-        let sb = rp.sampleBufferAttachments[0]
+        let sb = rp.sampleBufferAttachments[0]!
         sb.sampleBuffer = nil
         // MTLCounterDontSample: all-ones, -1 as the signed Swift index.
         sb.startOfVertexSampleIndex = -1

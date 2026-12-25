@@ -5,13 +5,13 @@
 //  Swift conversion of input/ControllerInput.h/.m. Same class name,
 //  selectors, constants and behaviour; no redesign.
 //
-//  The bridging header must expose (as the original .m imported):
-//  LauncherPreferences.h, PLProfiles.h, utils.h (which pulls environ.h
-//  and jni.h) and glfw_keycodes.h. It must NOT import
-//  input/ControllerInput.h (this file now defines the class) and must
-//  NOT redeclare the C globals below (SwiftInterop.h currently
-//  declares leftShiftHeld/lastXValue/lastYValue extern; those three
-//  declarations have to go, the definitions live here now).
+//  The bridging header exposes utils.h (which pulls environ.h and
+//  jni.h), glfw_keycodes.h and SwiftInterop.h. The C globals
+//  AMControllerPassthrough (written by sdl3_hook.c) and
+//  leftShiftHeld/lastXValue/lastYValue (also used by
+//  ControlJoystick) are defined in SwiftInterop.c and declared
+//  extern in SwiftInterop.h; this file uses those imported
+//  declarations directly, under their real names.
 //
 
 import Foundation
@@ -30,22 +30,16 @@ private let DIRECTION_SOUTH_WEST: Int8 = 5
 private let DIRECTION_SOUTH_EAST: Int8 = 7
 private let MOUSE_MAX_ACCELERATION: Double = 2
 
-// C globals from the original .m, exact symbols kept via @_silgen_name.
-// AMControllerPassthrough was `volatile bool` (written from
-// sdl3_hook.m); Swift has no volatile, every read below is a plain
-// load of the global, same as the original reads.
-@_silgen_name("AMControllerPassthrough") var AMControllerPassthrough: Bool = false
-
-@_silgen_name("lastFrameTime") var lastFrameTime: CFAbsoluteTime = 0
-@_silgen_name("lastXValue") var lastXValue: CGFloat = 0 // lastHorizontalValue
-@_silgen_name("lastYValue") var lastYValue: CGFloat = 0 // lastVerticalValue
-
-// Declared inside @implementation in the original, i.e. file-scope C
-// globals. The mapping lists are JSON arrays of dictionaries at
-// runtime (typed NSMutableDictionary* in the original).
-@_silgen_name("gameMap") var gameMap: NSArray?
-@_silgen_name("menuMap") var menuMap: NSArray?
-@_silgen_name("leftShiftHeld") var leftShiftHeld: Bool = false
+// AMControllerPassthrough / lastXValue / lastYValue / leftShiftHeld
+// are the C globals defined in SwiftInterop.c (declared in
+// SwiftInterop.h, in the bridging header); see the header note.
+// The globals below are Swift-only (no C/ObjC/Java reference in
+// this repo), so plain Swift globals. The mapping lists are JSON
+// arrays of dictionaries at runtime (typed NSMutableDictionary* in
+// the original).
+var lastFrameTime: CFAbsoluteTime = 0
+var gameMap: NSArray? = nil
+var menuMap: NSArray? = nil
 
 // static char lastLThumbDirection inside the left-thumbstick block.
 private var lastLThumbDirection: Int8 = -2
@@ -130,19 +124,23 @@ class ControllerInput: NSObject {
             sendKeyEvent(GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER, pressed: pressed)
         }
 
+        // GLFW_GAMEPAD_BUTTON_LEFT_TRIGGER / _RIGHT_TRIGGER are
+        // GLFW_KEY_LAST+1 / +2 in glfw_keycodes.h (expression macros,
+        // so they are not imported into Swift); GLFW_KEY_MENU is
+        // GLFW_KEY_LAST. Same spelling as CustomControlsUtils.
         gamepad.leftTrigger.pressedChangedHandler = { _, _, pressed in
-            sendKeyEvent(GLFW_GAMEPAD_BUTTON_LEFT_TRIGGER, pressed: pressed)
+            sendKeyEvent(GLFW_KEY_MENU + 1, pressed: pressed)
         }
         gamepad.rightTrigger.pressedChangedHandler = { _, _, pressed in
-            sendKeyEvent(GLFW_GAMEPAD_BUTTON_RIGHT_TRIGGER, pressed: pressed)
+            sendKeyEvent(GLFW_KEY_MENU + 2, pressed: pressed)
         }
-        gamepad.buttonOptions.pressedChangedHandler = { _, _, pressed in
+        gamepad.buttonOptions?.pressedChangedHandler = { _, _, pressed in
             sendKeyEvent(GLFW_GAMEPAD_BUTTON_BACK, pressed: pressed)
         }
         gamepad.buttonMenu.pressedChangedHandler = { _, _, pressed in
             sendKeyEvent(GLFW_GAMEPAD_BUTTON_START, pressed: pressed)
         }
-        gamepad.buttonHome.pressedChangedHandler = { _, _, pressed in
+        gamepad.buttonHome?.pressedChangedHandler = { _, _, pressed in
             sendKeyEvent(GLFW_GAMEPAD_BUTTON_GUIDE, pressed: pressed)
         }
 
@@ -270,9 +268,9 @@ class ControllerInput: NSObject {
         gamepad.rightShoulder.pressedChangedHandler = nil
         gamepad.leftTrigger.pressedChangedHandler = nil
         gamepad.rightTrigger.pressedChangedHandler = nil
-        gamepad.buttonOptions.pressedChangedHandler = nil
+        gamepad.buttonOptions?.pressedChangedHandler = nil
         gamepad.buttonMenu.pressedChangedHandler = nil
-        gamepad.buttonHome.pressedChangedHandler = nil
+        gamepad.buttonHome?.pressedChangedHandler = nil
         gamepad.buttonA.pressedChangedHandler = nil
         gamepad.buttonB.pressedChangedHandler = nil
         gamepad.buttonX.pressedChangedHandler = nil

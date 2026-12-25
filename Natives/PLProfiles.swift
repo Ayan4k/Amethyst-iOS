@@ -13,7 +13,7 @@
 import Foundation
 import UIKit
 
-@objc public let PLProfilesDidChangeNotification =
+public let PLProfilesDidChangeNotification =
     Notification.Name(rawValue: "PLProfilesDidChange")
 
 @objc(PLProfiles)
@@ -98,8 +98,8 @@ final class PLProfiles: NSObject {
         return profile(current.selectedProfile, resolveKey: key)
     }
 
-    @objc(initWithCurrentInstance)
-    convenience init(currentInstance: Bool = true) {
+    @objc(initWithCurrentInstance:)
+    convenience init(currentInstance: Bool) {
         self.init()
         let gameDir = getenv("GAME_DIR").map { String(cString: $0) }
             ?? "(null)"
@@ -190,7 +190,7 @@ final class PLProfiles: NSObject {
     }
 
     @objc func save() {
-        _ = saveJSONToFile(profileDict, profilePath)
+        _ = saveJSONToFile(profileDict as! [AnyHashable: Any], profilePath)
     }
 
     // MARK: - Playtime
@@ -1122,7 +1122,8 @@ private func PLProfileImageWithSize(_ image: UIImage,
     typealias ImageWithSize =
         @convention(c) (AnyObject, Selector, CGSize) -> UIImage?
     let selector = Selector(("_imageWithSize:"))
-    let imp = unsafeBitCast(image.method(for: selector),
-                            to: ImageWithSize.self)
+    guard image.responds(to: selector),
+          let rawImp = image.method(for: selector) else { return nil }
+    let imp = unsafeBitCast(rawImp, to: ImageWithSize.self)
     return imp(image, selector, size)
 }

@@ -10,6 +10,7 @@
 //
 
 import Foundation
+import Darwin
 
 // pref, env var, value when the pref is on, value when it is off
 private func envTable() -> [[String]] {
@@ -37,7 +38,7 @@ final class MoltenVKConfig: NSObject {
     @objc(activeConfigSummary)
     class func activeConfigSummary() -> String {
         var vars: [String] = []
-        var cursor = environ
+        var cursor = Darwin.environ
         while let entry = cursor.pointee {
             if strncmp(entry, "MVK_", 4) == 0 { vars.append(String(cString: entry)) }
             cursor = cursor.advanced(by: 1)

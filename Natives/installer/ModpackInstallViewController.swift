@@ -216,8 +216,11 @@ class ModpackInstallViewController: UITableViewController, UISearchResultsUpdati
                     // through its IMP rather than perform(_:with:).
                     typealias ImageWithSize = @convention(c) (AnyObject, Selector, CGSize) -> UIImage?
                     let selector = Selector(("_imageWithSize:"))
-                    let imp = unsafeBitCast(image.method(for: selector), to: ImageWithSize.self)
-                    iconData = imp(image, selector, CGSize(width: 40, height: 40))?.pngData()
+                    if image.responds(to: selector),
+                       let rawImp = image.method(for: selector) {
+                        let imp = unsafeBitCast(rawImp, to: ImageWithSize.self)
+                        iconData = imp(image, selector, CGSize(width: 40, height: 40))?.pngData()
+                    }
                 }
                 if let iconData {
                     try? iconData.write(to: URL(fileURLWithPath: tmpIconPath), options: .atomic)
@@ -235,8 +238,11 @@ class ModpackInstallViewController: UITableViewController, UISearchResultsUpdati
         // UIKit, as used by the Objective-C version.
         typealias PresentMenu = @convention(c) (AnyObject, Selector, CGPoint) -> Void
         let selector = Selector(("_presentMenuAtLocation:"))
-        let imp = unsafeBitCast(interaction.method(for: selector), to: PresentMenu.self)
-        imp(interaction, selector, .zero)
+        if interaction.responds(to: selector),
+           let rawImp = interaction.method(for: selector) {
+            let imp = unsafeBitCast(rawImp, to: PresentMenu.self)
+            imp(interaction, selector, .zero)
+        }
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {

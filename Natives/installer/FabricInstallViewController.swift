@@ -183,7 +183,7 @@ class FabricInstallViewController: PLPrefTableViewController {
             let jsonPath = String(format: "%@/versions/%@/%@.json", gameDir, versionID, versionID)
             try? FileManager.default.createDirectory(atPath: (jsonPath as NSString).deletingLastPathComponent,
                                                      withIntermediateDirectories: true, attributes: nil)
-            if let error = saveJSONToFile(response, jsonPath) {
+            if let error = saveJSONToFile(response as? [AnyHashable: Any] ?? [:], jsonPath) {
                 showDialog(localize("Error", nil), error.localizedDescription)
             } else {
                 localVersionList?.add([
@@ -238,7 +238,13 @@ class FabricInstallViewController: PLPrefTableViewController {
               let key = item["key"] as? String else { return }
         localKVO[key] = sender.titleForSegment(at: sender.selectedSegmentIndex)
         localKVO[key + "_index"] = NSNumber(value: sender.selectedSegmentIndex)
-        if let invokeAction = item["action"] as? @convention(block) (Int32) -> Void {
+        // as? to @convention(block) always fails at runtime; the stored
+        // value is a block object, so cast it back by pointer like
+        // PLPrefTableViewController does for its spec actions.
+        if let rawAction = item["action"] {
+            let invokeAction = unsafeBitCast(
+                rawAction as AnyObject,
+                to: (@convention(block) (Int32) -> Void).self)
             invokeAction(Int32(sender.selectedSegmentIndex))
         }
     }

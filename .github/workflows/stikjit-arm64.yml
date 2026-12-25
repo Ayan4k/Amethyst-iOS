@@ -103,7 +103,7 @@ jobs:
             Natives/build/librnnoise4j.dylib
             Natives/build/libspeex4j.dylib
             Natives/build/liblame4j.dylib
-          key: deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'Natives/CMakeLists.txt', 'Natives/**/*.swift', 'JITHelper/**/*.swift', 'JITPairing/**/*.swift', 'Natives/Amethyst-Bridging-Header.h', 'Natives/SwiftInterop.h', 'Natives/SwiftInterop.c', 'Natives/patch_mobilegl.py', 'Natives/ame_overrides.cmake', 'Natives/external/mcmetal/*.c', 'Natives/external/mcmetal/*.h', 'Natives/external/mcmetal/*.swift', 'Natives/ctxbridges/vk_loader_shim.c', 'scripts/build-stikjit-helper.sh', 'scripts/build-ondevice-pairing.sh', '.gitmodules', '.submodule-revisions.txt') }}
+          key: deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'Natives/CMakeLists.txt', 'Natives/**/*.swift', 'JITHelper/**/*.swift', 'JITPairing/**/*.swift', 'Natives/Amethyst-Bridging-Header.h', 'Natives/SwiftInterop.h', 'Natives/SwiftInterop.c', 'Natives/utils.h', 'Natives/UIKit+hook.h', 'Natives/VulkanSurface.h', 'Natives/ios_uikit_bridge.h', 'Natives/authenticator/BaseAuthenticator.h', 'JITHelper/main.c', 'Natives/patch_mobilegl.py', 'Natives/ame_overrides.cmake', 'Natives/external/mcmetal/*.c', 'Natives/external/mcmetal/*.h', 'Natives/external/mcmetal/*.swift', 'Natives/ctxbridges/vk_loader_shim.c', 'scripts/build-stikjit-helper.sh', 'scripts/build-ondevice-pairing.sh', '.gitmodules', '.submodule-revisions.txt') }}
 
       - name: Pick the installed Xcode
         run: |

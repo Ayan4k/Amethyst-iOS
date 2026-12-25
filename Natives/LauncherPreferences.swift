@@ -21,7 +21,6 @@ import UIKit
 
 private var pref: PLPreferences?
 
-@_cdecl("loadPreferences")
 public func loadPreferences(_ reset: Bool) {
     assert(getenv("AME_HOME") != nil)
     if reset {
@@ -31,7 +30,6 @@ public func loadPreferences(_ reset: Bool) {
     }
 }
 
-@_cdecl("toggleIsolatedPref")
 public func toggleIsolatedPref(_ forceEnable: Bool) {
     if pref?.instancePath == nil {
         let gameDir = getenv("GAME_DIR").map { String(cString: $0) }
@@ -41,50 +39,41 @@ public func toggleIsolatedPref(_ forceEnable: Bool) {
     pref?.toggleIsolationForced(forceEnable)
 }
 
-@_cdecl("getPrefObject")
 public func getPrefObject(_ key: String) -> Any? {
     return pref?.getObject(key)
 }
 
-@_cdecl("getPrefBool")
 public func getPrefBool(_ key: String) -> Bool {
     return (getPrefObject(key) as? NSNumber)?.boolValue
         ?? (getPrefObject(key) as? NSString)?.boolValue ?? false
 }
 
-@_cdecl("getPrefFloat")
 public func getPrefFloat(_ key: String) -> Float {
     return (getPrefObject(key) as? NSNumber)?.floatValue
         ?? (getPrefObject(key) as? NSString)?.floatValue ?? 0
 }
 
-@_cdecl("getPrefInt")
 public func getPrefInt(_ key: String) -> Int {
     return Int((getPrefObject(key) as? NSNumber)?.int32Value
         ?? (getPrefObject(key) as? NSString)?.intValue ?? 0)
 }
 
-@_cdecl("setPrefObject")
 public func setPrefObject(_ key: String, _ value: Any?) {
     _ = pref?.setObject(key, value: value)
 }
 
-@_cdecl("setPrefBool")
 public func setPrefBool(_ key: String, _ value: Bool) {
     setPrefObject(key, NSNumber(value: value))
 }
 
-@_cdecl("setPrefFloat")
 public func setPrefFloat(_ key: String, _ value: Float) {
     setPrefObject(key, NSNumber(value: value))
 }
 
-@_cdecl("setPrefInt")
 public func setPrefInt(_ key: String, _ value: Int) {
     setPrefObject(key, NSNumber(value: value))
 }
 
-@_cdecl("resetWarnings")
 public func resetWarnings() {
     guard let globalPref = pref?.globalPref else { return }
     var warnings = globalPref.object(forKey: "warnings")
@@ -104,7 +93,6 @@ public func resetWarnings() {
 
 // MARK: Safe area
 
-@_cdecl("getSafeArea")
 public func getSafeArea(_ screenBounds: CGRect) -> CGRect {
     var safeArea = (getPrefObject("control.control_safe_area") as? String)
         .map { NSCoder.uiEdgeInsets(for: $0) } ?? .zero
@@ -115,7 +103,6 @@ public func getSafeArea(_ screenBounds: CGRect) -> CGRect {
     return screenBounds.inset(by: safeArea)
 }
 
-@_cdecl("setSafeArea")
 public func setSafeArea(_ screenSize: CGSize, _ frame: CGRect) {
     let safeArea: UIEdgeInsets
     // TODO: make safe area consistent across opposite orientations?
@@ -133,10 +120,9 @@ public func setSafeArea(_ screenSize: CGSize, _ frame: CGRect) {
             right: screenSize.width - frame.maxX)
     }
     setPrefObject("control.control_safe_area",
-                  NSStringFromUIEdgeInsets(safeArea))
+                  NSCoder.string(for: safeArea))
 }
 
-@_cdecl("getDefaultSafeArea")
 public func getDefaultSafeArea() -> UIEdgeInsets {
     var safeArea = UIApplication.shared.windows.first?.safeAreaInsets
         ?? .zero
@@ -152,7 +138,6 @@ public func getDefaultSafeArea() -> UIEdgeInsets {
 
 // MARK: Java runtime
 
-@_cdecl("getSelectedJavaHome")
 public func getSelectedJavaHome(_ defaultJRETag: String,
                                 _ minVersion: Int32) -> String? {
     var pref = getPrefObject("java.java_homes") as? NSDictionary
@@ -232,7 +217,6 @@ public func getSelectedJavaHome(_ defaultJRETag: String,
 
 // MARK: Renderer
 
-@_cdecl("getRendererKeys")
 public func getRendererKeys(_ containsDefault: Bool) -> NSMutableArray {
     // RENDERER_NAME_* values from renderer_info.h, in the original order.
     let array = NSMutableArray(array: [
@@ -254,7 +238,6 @@ public func getRendererKeys(_ containsDefault: Bool) -> NSMutableArray {
     return array
 }
 
-@_cdecl("getRendererNames")
 public func getRendererNames(_ containsDefault: Bool) -> NSMutableArray {
     let array = NSMutableArray(array: [
         localize("preference.title.renderer.debug.auto", nil),
@@ -277,10 +260,9 @@ public func getRendererNames(_ containsDefault: Bool) -> NSMutableArray {
 
 // MARK: Custom background / accent colour
 
-@objc public let LauncherThemeDidChangeNotification =
+public let LauncherThemeDidChangeNotification =
     Notification.Name(rawValue: "LauncherThemeDidChange")
 
-@_cdecl("getCustomAccentColor")
 public func getCustomAccentColor() -> UIColor? {
     // nil when the default Amethyst purple is used
     guard let hex = getPrefObject("general.custom_color") as? String,
@@ -298,7 +280,6 @@ public func getCustomAccentColor() -> UIColor? {
                    alpha: 1.0)
 }
 
-@_cdecl("isChristmasThemeEnabled")
 public func isChristmasThemeEnabled() -> Bool {
     // Default on (see PLPreferences defaults); the Settings toggle turns
     // the snow fully off. It is the only thing that controls the snow:
@@ -313,7 +294,6 @@ public func isChristmasThemeEnabled() -> Bool {
 // custom background image still wins over the pack. The Christmas pack
 // also turns the Christmas snow toggle on (and the other packs turn it
 // off) at apply time only; after that the snow toggle is manual again.
-@_cdecl("getThemePack")
 public func getThemePack() -> String {
     // "", "Amethyst Purple", "Midnight", "Christmas"
     let pack = getPrefObject("general.theme_pack") as? String
@@ -341,7 +321,6 @@ private func themePackAccentColor() -> UIColor? {
     return nil
 }
 
-@_cdecl("getThemeGradientColors")
 public func getThemeGradientColors(_ darkAppearance: Bool) -> [UIColor]? {
     // nil: no pack. Top-to-bottom background gradient for the pack, kept
     // pale in light appearance and deep in dark so grouped cards and
@@ -378,7 +357,6 @@ public func getThemeGradientColors(_ darkAppearance: Bool) -> [UIColor]? {
     return nil
 }
 
-@_cdecl("applyThemePack")
 public func applyThemePack(_ pack: String?) {
     setPrefObject("general.theme_pack", pack ?? "None")
     // One tap sets the snow to match the pack; afterwards the Christmas
@@ -393,7 +371,6 @@ public func applyThemePack(_ pack: String?) {
     applyCustomTheme()
 }
 
-@_cdecl("getAccentColor")
 public func getAccentColor() -> UIColor {
     // custom colour, or the default purple. Precedence: a user-picked
     // custom colour always wins, then the theme pack, then the default
@@ -411,7 +388,6 @@ public func getAccentColor() -> UIColor {
 
 // Appearance (Settings > General): "Auto" follows the system, or the
 // user forces "Light" / "Dark". Applied live by applyCustomTheme().
-@_cdecl("getAppearanceSetting")
 public func getAppearanceSetting() -> String {
     let appearance = getPrefObject("general.appearance") as? String
     if appearance == "Light" || appearance == "Dark" {
@@ -422,14 +398,12 @@ public func getAppearanceSetting() -> String {
 
 // Calm animated star layer behind the menu (Settings > General, default
 // on, subtle). Paused in the background, in game, and by battery saver.
-@_cdecl("isAnimatedBackgroundEnabled")
 public func isAnimatedBackgroundEnabled() -> Bool {
     return getPrefBool("general.animated_background")
 }
 
 // Blur overlay over the custom background / wallpaper (Settings >
 // General, default on for readability). Off shows the image sharp.
-@_cdecl("isBackgroundBlurEnabled")
 public func isBackgroundBlurEnabled() -> Bool {
     return getPrefBool("general.background_blur")
 }
@@ -438,7 +412,6 @@ public func isBackgroundBlurEnabled() -> Bool {
 // background (Settings > General, default on). The Play capsule keeps
 // its established accent tint either way; the toggle controls the
 // profile-selector capsule (and the background-derived part of Play).
-@_cdecl("isTintedGlassEnabled")
 public func isTintedGlassEnabled() -> Bool {
     return getPrefBool("general.tinted_glass")
 }
@@ -446,7 +419,6 @@ public func isTintedGlassEnabled() -> Bool {
 // Battery saver (Settings > General, default on): at <=20% battery
 // (unplugged) or in Low Power Mode, snow and the star layer pause until
 // the battery recovers. Turning the toggle off is a manual override.
-@_cdecl("isBatterySaverEnabled")
 public func isBatterySaverEnabled() -> Bool {
     return getPrefBool("general.battery_saver")
 }
@@ -467,13 +439,12 @@ private func registerBatterySaverObservers() {
     }
     for name in [UIDevice.batteryLevelDidChangeNotification,
                  UIDevice.batteryStateDidChangeNotification,
-                 Notification.Name.NSProcessInfoPowerStateDidChange] {
+                 NSNotification.Name.NSProcessInfoPowerStateDidChange] {
         NotificationCenter.default.addObserver(
             forName: name, object: nil, queue: .main, using: notify)
     }
 }
 
-@_cdecl("isBatterySaverActive")
 public func isBatterySaverActive() -> Bool {
     registerBatterySaverObservers()
     if !isBatterySaverEnabled() { return false } // manual override wins
@@ -518,13 +489,11 @@ private func glassTintSourceColor() -> UIColor {
 }
 
 // nil when tinted glass is off
-@_cdecl("getGlassTintColor")
 public func getGlassTintColor(_ alpha: CGFloat) -> UIColor? {
     if !isTintedGlassEnabled() { return nil }
     return glassTintSourceColor().withAlphaComponent(alpha)
 }
 
-@_cdecl("getPlayGlassTintColor")
 public func getPlayGlassTintColor() -> UIColor {
     // Play keeps its established accent tint at alpha 0.5 (white title
     // stays readable); with tinted glass on, a custom background blends
@@ -544,7 +513,6 @@ public func getPlayGlassTintColor() -> UIColor {
                    blue: (ab + bb) / 2, alpha: 0.5)
 }
 
-@_cdecl("hasThemedBackground")
 public func hasThemedBackground() -> Bool {
     // custom image, pack gradient, or star layer. Page/table
     // backgrounds are cleared whenever something themed sits behind
@@ -555,7 +523,6 @@ public func hasThemedBackground() -> Bool {
     return isAnimatedBackgroundEnabled() && !isBatterySaverActive()
 }
 
-@_cdecl("getCustomBackgroundPath")
 public func getCustomBackgroundPath() -> String! {
     guard let home = getenv("AME_HOME") else { return nil }
     return "\(String(cString: home))/custom_background.jpg"
@@ -563,7 +530,6 @@ public func getCustomBackgroundPath() -> String! {
 
 private var attemptedWallpaperID: String?
 
-@_cdecl("hasCustomBackground")
 public func hasCustomBackground() -> Bool {
     let path = getCustomBackgroundPath()
     if !getPrefBool("general.custom_background") || path == nil {
@@ -609,7 +575,6 @@ public func hasCustomBackground() -> Bool {
 private var cachedBackgroundImage: UIImage?
 private var cachedBackgroundDate: Date?
 
-@_cdecl("getCustomBackgroundImage")
 public func getCustomBackgroundImage() -> UIImage? {
     // nil when unset/unreadable
     if !hasCustomBackground() { return nil }
@@ -627,7 +592,6 @@ public func getCustomBackgroundImage() -> UIImage? {
 }
 
 // window tint + notify observers (split view, Play capsule)
-@_cdecl("applyCustomTheme")
 public func applyCustomTheme() {
     registerBatterySaverObservers()
     // The accent (custom colour, theme pack, or the default Amethyst
@@ -700,7 +664,6 @@ private func AMRestoreOldCardCell(_ cell: UIView) {
 }
 
 // clear/restore table & page backgrounds
-@_cdecl("applyCustomBackgroundToViewTree")
 public func applyCustomBackgroundToViewTree(_ root: UIView?) {
     guard let root else { return }
     let custom = hasThemedBackground()
@@ -775,10 +738,9 @@ final class AMIntroOverlayView: UIView {
 
 private var introShownThisLaunch = false
 
-@_cdecl("showIntroAnimationIfNeeded")
 public func showIntroAnimationIfNeeded(
     _ hostView: UIView?,
-    _ completion: @convention(block) (() -> Void)?) {
+    _ completion: (@convention(block) () -> Void)?) {
     if introShownThisLaunch || hostView == nil
         || !getPrefBool("general.intro_animation")
         || ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -871,11 +833,13 @@ public func showIntroAnimationIfNeeded(
         let selector = Selector(("effectWithStyle:"))
         typealias EffectWithStyle =
             @convention(c) (AnyObject, Selector, Int) -> UIVisualEffect?
-        let imp = unsafeBitCast(
-            glassEffectClass.method(for: selector),
-            to: EffectWithStyle.self)
-        pillEffect = imp(glassEffectClass, selector, 0)
-            ?? UIBlurEffect(style: .systemUltraThinMaterialDark)
+        if let rawImp = glassEffectClass.method(for: selector) {
+            let imp = unsafeBitCast(rawImp, to: EffectWithStyle.self)
+            pillEffect = imp(glassEffectClass, selector, 0)
+                ?? UIBlurEffect(style: .systemUltraThinMaterialDark)
+        } else {
+            pillEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
+        }
         pillEffect.setValue(getAccentColor().withAlphaComponent(0.35),
                             forKey: "tintColor")
     } else {
@@ -956,10 +920,10 @@ private func AMToneWAVData(_ frequencies: [Double],
     var data = Data(count: 44 + totalFrames * 2)
     data.withUnsafeMutableBytes { rawBuffer in
         let bytes = rawBuffer.bindMemory(to: UInt8.self).baseAddress!
-        memcpy(bytes, "RIFF", 4)
+        "RIFF".withCString { memcpy(bytes, $0, 4) }
         var chunkSize = UInt32(36 + totalFrames * 2)
         memcpy(bytes + 4, &chunkSize, 4)
-        memcpy(bytes + 8, "WAVEfmt ", 8)
+        "WAVEfmt ".withCString { memcpy(bytes + 8, $0, 8) }
         var subchunk: UInt32 = 16
         var byteRate = UInt32(sampleRate * 2)
         var audioFormat: UInt16 = 1
@@ -974,7 +938,7 @@ private func AMToneWAVData(_ frequencies: [Double],
         memcpy(bytes + 28, &byteRate, 4)
         memcpy(bytes + 32, &blockAlign, 2)
         memcpy(bytes + 34, &bitsPerSample, 2)
-        memcpy(bytes + 36, "data", 4)
+        "data".withCString { memcpy(bytes + 36, $0, 4) }
         var dataSize = UInt32(totalFrames * 2)
         memcpy(bytes + 40, &dataSize, 4)
         let samples = UnsafeMutableRawPointer(bytes + 44)
@@ -1024,15 +988,12 @@ private func AMPlayUISound(_ name: String, _ frequencies: [Double],
     player.play()
 }
 
-@_cdecl("playUITapSound")
 public func playUITapSound() { AMPlayUISound("tap", [880], 0.055, 0.35) }
 
-@_cdecl("playUISuccessSound")
 public func playUISuccessSound() {
     AMPlayUISound("success", [784, 1175], 0.09, 0.45)
 }
 
-@_cdecl("playUIErrorSound")
 public func playUIErrorSound() {
     AMPlayUISound("error", [311, 233], 0.11, 0.45)
 }
@@ -1046,25 +1007,21 @@ private func AMHapticsEnabled() -> Bool {
         && !getPrefBool("control.disable_haptics")
 }
 
-@_cdecl("playUISelectionHaptic")
 public func playUISelectionHaptic() {
     if !AMHapticsEnabled() { return }
     UISelectionFeedbackGenerator().selectionChanged()
 }
 
-@_cdecl("playUIPlayHaptic")
 public func playUIPlayHaptic() {
     if !AMHapticsEnabled() { return }
     UIImpactFeedbackGenerator(style: .light).impactOccurred()
 }
 
-@_cdecl("playUISuccessHaptic")
 public func playUISuccessHaptic() {
     if !AMHapticsEnabled() { return }
     UINotificationFeedbackGenerator().notificationOccurred(.success)
 }
 
-@_cdecl("playUIErrorHaptic")
 public func playUIErrorHaptic() {
     if !AMHapticsEnabled() { return }
     UINotificationFeedbackGenerator().notificationOccurred(.error)
@@ -1130,7 +1087,6 @@ private let AMWallpaperPalettes: [String: AMWallpaperPalette] = [
 ]
 
 // @{id, title}
-@_cdecl("bundledWallpapers")
 public func bundledWallpapers() -> NSMutableArray {
     let result = NSMutableArray()
     for wallpaperID in ["amethyst_geode", "grassy_plains",
@@ -1145,14 +1101,12 @@ public func bundledWallpapers() -> NSMutableArray {
 }
 
 // "" when a photo/none is in use
-@_cdecl("getBundledWallpaperID")
 public func getBundledWallpaperID() -> String {
     return getPrefObject("general.wallpaper_id") as? String ?? ""
 }
 
 private var bundledWallpaperCache: [String: UIImage] = [:]
 
-@_cdecl("bundledWallpaperImage")
 public func bundledWallpaperImage(_ wallpaperID: String,
                                   _ size: CGSize) -> UIImage? {
     guard let palette = AMWallpaperPalettes[wallpaperID],
@@ -1167,7 +1121,7 @@ public func bundledWallpaperImage(_ wallpaperID: String,
     // Deterministic per-wallpaper randomness so previews match the
     // applied background and re-renders look identical.
     var seed: UInt32 = 2166136261
-    for character in (wallpaperID as NSString).utf16 {
+    for character in wallpaperID.utf16 {
         seed = (seed ^ UInt32(character)) &* 16777619
     }
     func nextRandom() -> UInt32 {
@@ -1370,7 +1324,6 @@ public func bundledWallpaperImage(_ wallpaperID: String,
     return image
 }
 
-@_cdecl("applyBundledWallpaper")
 public func applyBundledWallpaper(_ wallpaperID: String) -> Bool {
     let image = bundledWallpaperImage(
         wallpaperID, CGSize(width: 1080, height: 1920))
@@ -1392,7 +1345,6 @@ public func applyBundledWallpaper(_ wallpaperID: String) -> Bool {
 }
 
 // removes photo/bundled background + state
-@_cdecl("clearCustomBackground")
 public func clearCustomBackground() {
     if let path = getCustomBackgroundPath() {
         try? FileManager.default.removeItem(atPath: path)
@@ -1432,7 +1384,6 @@ private func AMNewsPlainNotes(_ body: Any?) -> String {
     return joined
 }
 
-@_cdecl("dismissLatestReleaseNews")
 public func dismissLatestReleaseNews(_ tag: String) {
     if !tag.isEmpty {
         setPrefObject("general.news_dismissed_tag", tag)
@@ -1445,9 +1396,8 @@ private var newsFetchInFlight = false
 // fails silently). Completion runs on the main queue, possibly twice:
 // first with the cached copy (if any), then with fresh data. It is not
 // called at all when there is nothing cached and the fetch fails.
-@_cdecl("fetchLatestReleaseNews")
 public func fetchLatestReleaseNews(
-    _ completion: @convention(block) ((NSDictionary) -> Void)?) {
+    _ completion: (@convention(block) (NSDictionary) -> Void)?) {
     guard let completion else { return }
     let defaults = UserDefaults.standard
     let cached = defaults.dictionary(forKey: "amethyst.news.cache")
@@ -1576,11 +1526,13 @@ final class WhatsNewViewController: UIViewController {
             let selector = Selector(("effectWithStyle:"))
             typealias EffectWithStyle =
                 @convention(c) (AnyObject, Selector, Int) -> UIVisualEffect?
-            let imp = unsafeBitCast(
-                glassEffectClass.method(for: selector),
-                to: EffectWithStyle.self)
-            effect = imp(glassEffectClass, selector, 0)
-                ?? UIBlurEffect(style: .systemUltraThinMaterial)
+            if let rawImp = glassEffectClass.method(for: selector) {
+                let imp = unsafeBitCast(rawImp, to: EffectWithStyle.self)
+                effect = imp(glassEffectClass, selector, 0)
+                    ?? UIBlurEffect(style: .systemUltraThinMaterial)
+            } else {
+                effect = UIBlurEffect(style: .systemUltraThinMaterial)
+            }
             if let tint {
                 effect.setValue(tint, forKey: "tintColor")
             }
@@ -1783,7 +1735,6 @@ private func whatsNewCurrentVersion() -> String {
 }
 
 // What's New splash (shown once per version; reopenable from Settings)
-@_cdecl("presentWhatsNew")
 public func presentWhatsNew(_ presenter: UIViewController?) {
     let version = whatsNewCurrentVersion()
     guard let presenter, whatsNewContent()[version] != nil else { return }
@@ -1795,7 +1746,6 @@ public func presentWhatsNew(_ presenter: UIViewController?) {
 
 private var whatsNewCheckedThisLaunch = false
 
-@_cdecl("presentWhatsNewIfNeeded")
 public func presentWhatsNewIfNeeded(_ presenter: UIViewController?) {
     if whatsNewCheckedThisLaunch || presenter == nil
         || presenter?.presentedViewController != nil { return }
@@ -1807,4 +1757,327 @@ public func presentWhatsNewIfNeeded(_ presenter: UIViewController?) {
         == version { return }
     whatsNewCheckedThisLaunch = true
     presentWhatsNew(presenter)
+}
+
+// C entry points: @_cdecl functions cannot be called from Swift in the
+// same file (wrong linkage), so the implementations above stay plain
+// Swift and these wrappers export the C symbols.
+
+// @_cdecl signatures must be C-representable, so Objective-C objects
+// cross as Unmanaged<T> (identical pointer ABI). Parameters keep the
+// original ARC convention: borrowed (+0), taken unretained. Returns
+// keep the original +0 convention too: the retained reference is
+// autoreleased, exactly as the ARC originals returned it, so callers
+// must not release it (and it stays alive until the pool drains).
+@_silgen_name("objc_autorelease")
+private func amObjcAutorelease(_ value: UnsafeMutableRawPointer?)
+    -> UnsafeMutableRawPointer?
+
+private func amAutoreleased<T: AnyObject>(_ object: T?) -> Unmanaged<T>? {
+    guard let object else { return nil }
+    let ptr = Unmanaged.passRetained(object).toOpaque()
+    _ = amObjcAutorelease(ptr)
+    return Unmanaged<T>.fromOpaque(ptr)
+}
+
+private func amAutoreleasedNonNil<T: AnyObject>(_ object: T)
+    -> Unmanaged<T> {
+    let ptr = Unmanaged.passRetained(object).toOpaque()
+    _ = amObjcAutorelease(ptr)
+    return Unmanaged<T>.fromOpaque(ptr)
+}
+
+@_cdecl("loadPreferences")
+public func loadPreferencesC(_ reset: Bool) {
+    loadPreferences(reset)
+}
+
+@_cdecl("toggleIsolatedPref")
+public func toggleIsolatedPrefC(_ forceEnable: Bool) {
+    toggleIsolatedPref(forceEnable)
+}
+
+@_cdecl("getPrefObject")
+public func getPrefObjectC(_ key: Unmanaged<NSString>)
+    -> Unmanaged<AnyObject>? {
+    return amAutoreleased(
+        getPrefObject(key.takeUnretainedValue() as String) as AnyObject?)
+}
+
+@_cdecl("getPrefBool")
+public func getPrefBoolC(_ key: Unmanaged<NSString>) -> Bool {
+    return getPrefBool(key.takeUnretainedValue() as String)
+}
+
+@_cdecl("getPrefFloat")
+public func getPrefFloatC(_ key: Unmanaged<NSString>) -> Float {
+    return getPrefFloat(key.takeUnretainedValue() as String)
+}
+
+@_cdecl("getPrefInt")
+public func getPrefIntC(_ key: Unmanaged<NSString>) -> Int {
+    return getPrefInt(key.takeUnretainedValue() as String)
+}
+
+@_cdecl("setPrefObject")
+public func setPrefObjectC(_ key: Unmanaged<NSString>,
+                           _ value: Unmanaged<AnyObject>?) {
+    setPrefObject(key.takeUnretainedValue() as String,
+                  value?.takeUnretainedValue())
+}
+
+@_cdecl("setPrefBool")
+public func setPrefBoolC(_ key: Unmanaged<NSString>, _ value: Bool) {
+    setPrefBool(key.takeUnretainedValue() as String, value)
+}
+
+@_cdecl("setPrefFloat")
+public func setPrefFloatC(_ key: Unmanaged<NSString>, _ value: Float) {
+    setPrefFloat(key.takeUnretainedValue() as String, value)
+}
+
+@_cdecl("setPrefInt")
+public func setPrefIntC(_ key: Unmanaged<NSString>, _ value: Int) {
+    setPrefInt(key.takeUnretainedValue() as String, value)
+}
+
+@_cdecl("resetWarnings")
+public func resetWarningsC() {
+    resetWarnings()
+}
+
+@_cdecl("getSafeArea")
+public func getSafeAreaC(_ screenBounds: CGRect) -> CGRect {
+    return getSafeArea(screenBounds)
+}
+
+@_cdecl("setSafeArea")
+public func setSafeAreaC(_ screenSize: CGSize, _ frame: CGRect) {
+    setSafeArea(screenSize, frame)
+}
+
+@_cdecl("getDefaultSafeArea")
+public func getDefaultSafeAreaC() -> UIEdgeInsets {
+    return getDefaultSafeArea()
+}
+
+@_cdecl("getSelectedJavaHome")
+public func getSelectedJavaHomeC(_ defaultJRETag: Unmanaged<NSString>,
+                                _ minVersion: Int32)
+    -> Unmanaged<NSString>? {
+    return amAutoreleased(getSelectedJavaHome(
+        defaultJRETag.takeUnretainedValue() as String,
+        minVersion) as NSString?)
+}
+
+@_cdecl("getRendererKeys")
+public func getRendererKeysC(_ containsDefault: Bool)
+    -> Unmanaged<NSMutableArray> {
+    return amAutoreleasedNonNil(getRendererKeys(containsDefault))
+}
+
+@_cdecl("getRendererNames")
+public func getRendererNamesC(_ containsDefault: Bool)
+    -> Unmanaged<NSMutableArray> {
+    return amAutoreleasedNonNil(getRendererNames(containsDefault))
+}
+
+@_cdecl("getCustomAccentColor")
+public func getCustomAccentColorC() -> Unmanaged<UIColor>? {
+    return amAutoreleased(getCustomAccentColor())
+}
+
+@_cdecl("isChristmasThemeEnabled")
+public func isChristmasThemeEnabledC() -> Bool {
+    return isChristmasThemeEnabled()
+}
+
+@_cdecl("getThemePack")
+public func getThemePackC() -> Unmanaged<NSString> {
+    return amAutoreleasedNonNil(getThemePack() as NSString)
+}
+
+@_cdecl("getThemeGradientColors")
+public func getThemeGradientColorsC(_ darkAppearance: Bool)
+    -> Unmanaged<NSArray>? {
+    return amAutoreleased(getThemeGradientColors(darkAppearance) as NSArray?)
+}
+
+@_cdecl("applyThemePack")
+public func applyThemePackC(_ pack: Unmanaged<NSString>?) {
+    applyThemePack(pack.map { $0.takeUnretainedValue() as String })
+}
+
+@_cdecl("getAccentColor")
+public func getAccentColorC() -> Unmanaged<UIColor> {
+    return amAutoreleasedNonNil(getAccentColor())
+}
+
+@_cdecl("getAppearanceSetting")
+public func getAppearanceSettingC() -> Unmanaged<NSString> {
+    return amAutoreleasedNonNil(getAppearanceSetting() as NSString)
+}
+
+@_cdecl("isAnimatedBackgroundEnabled")
+public func isAnimatedBackgroundEnabledC() -> Bool {
+    return isAnimatedBackgroundEnabled()
+}
+
+@_cdecl("isBackgroundBlurEnabled")
+public func isBackgroundBlurEnabledC() -> Bool {
+    return isBackgroundBlurEnabled()
+}
+
+@_cdecl("isTintedGlassEnabled")
+public func isTintedGlassEnabledC() -> Bool {
+    return isTintedGlassEnabled()
+}
+
+@_cdecl("isBatterySaverEnabled")
+public func isBatterySaverEnabledC() -> Bool {
+    return isBatterySaverEnabled()
+}
+
+@_cdecl("isBatterySaverActive")
+public func isBatterySaverActiveC() -> Bool {
+    return isBatterySaverActive()
+}
+
+@_cdecl("getGlassTintColor")
+public func getGlassTintColorC(_ alpha: CGFloat) -> Unmanaged<UIColor>? {
+    return amAutoreleased(getGlassTintColor(alpha))
+}
+
+@_cdecl("getPlayGlassTintColor")
+public func getPlayGlassTintColorC() -> Unmanaged<UIColor> {
+    return amAutoreleasedNonNil(getPlayGlassTintColor())
+}
+
+@_cdecl("hasThemedBackground")
+public func hasThemedBackgroundC() -> Bool {
+    return hasThemedBackground()
+}
+
+@_cdecl("getCustomBackgroundPath")
+public func getCustomBackgroundPathC() -> Unmanaged<NSString>? {
+    guard let path = getCustomBackgroundPath() else { return nil }
+    return amAutoreleased(path as NSString)
+}
+
+@_cdecl("hasCustomBackground")
+public func hasCustomBackgroundC() -> Bool {
+    return hasCustomBackground()
+}
+
+@_cdecl("getCustomBackgroundImage")
+public func getCustomBackgroundImageC() -> Unmanaged<UIImage>? {
+    return amAutoreleased(getCustomBackgroundImage())
+}
+
+@_cdecl("applyCustomTheme")
+public func applyCustomThemeC() {
+    applyCustomTheme()
+}
+
+@_cdecl("applyCustomBackgroundToViewTree")
+public func applyCustomBackgroundToViewTreeC(_ root: Unmanaged<UIView>?) {
+    applyCustomBackgroundToViewTree(root?.takeUnretainedValue())
+}
+
+@_cdecl("showIntroAnimationIfNeeded")
+public func showIntroAnimationIfNeededC(
+    _ hostView: Unmanaged<UIView>?,
+    _ completion: (@convention(block) () -> Void)?) {
+    showIntroAnimationIfNeeded(hostView?.takeUnretainedValue(), completion)
+}
+
+@_cdecl("playUITapSound")
+public func playUITapSoundC() {
+    playUITapSound()
+}
+
+@_cdecl("playUISuccessSound")
+public func playUISuccessSoundC() {
+    playUISuccessSound()
+}
+
+@_cdecl("playUIErrorSound")
+public func playUIErrorSoundC() {
+    playUIErrorSound()
+}
+
+@_cdecl("playUISelectionHaptic")
+public func playUISelectionHapticC() {
+    playUISelectionHaptic()
+}
+
+@_cdecl("playUIPlayHaptic")
+public func playUIPlayHapticC() {
+    playUIPlayHaptic()
+}
+
+@_cdecl("playUISuccessHaptic")
+public func playUISuccessHapticC() {
+    playUISuccessHaptic()
+}
+
+@_cdecl("playUIErrorHaptic")
+public func playUIErrorHapticC() {
+    playUIErrorHaptic()
+}
+
+@_cdecl("bundledWallpapers")
+public func bundledWallpapersC() -> Unmanaged<NSMutableArray> {
+    return amAutoreleasedNonNil(bundledWallpapers())
+}
+
+@_cdecl("getBundledWallpaperID")
+public func getBundledWallpaperIDC() -> Unmanaged<NSString> {
+    return amAutoreleasedNonNil(getBundledWallpaperID() as NSString)
+}
+
+@_cdecl("bundledWallpaperImage")
+public func bundledWallpaperImageC(_ wallpaperID: Unmanaged<NSString>,
+                                  _ size: CGSize) -> Unmanaged<UIImage>? {
+    return amAutoreleased(bundledWallpaperImage(
+        wallpaperID.takeUnretainedValue() as String, size))
+}
+
+@_cdecl("applyBundledWallpaper")
+public func applyBundledWallpaperC(_ wallpaperID: Unmanaged<NSString>)
+    -> Bool {
+    return applyBundledWallpaper(wallpaperID.takeUnretainedValue() as String)
+}
+
+@_cdecl("clearCustomBackground")
+public func clearCustomBackgroundC() {
+    clearCustomBackground()
+}
+
+@_cdecl("dismissLatestReleaseNews")
+public func dismissLatestReleaseNewsC(_ tag: Unmanaged<NSString>) {
+    dismissLatestReleaseNews(tag.takeUnretainedValue() as String)
+}
+
+@_cdecl("fetchLatestReleaseNews")
+public func fetchLatestReleaseNewsC(
+    _ completion: (@convention(block) (Unmanaged<NSDictionary>) -> Void)?) {
+    guard let completion else { return }
+    let adapter: @convention(block) (NSDictionary) -> Void = { dict in
+        // +0 argument, kept alive for the call by `dict`, as in the
+        // original block signature.
+        completion(Unmanaged.passUnretained(dict))
+    }
+    fetchLatestReleaseNews(adapter)
+}
+
+@_cdecl("presentWhatsNew")
+public func presentWhatsNewC(_ presenter: Unmanaged<UIViewController>?) {
+    presentWhatsNew(presenter?.takeUnretainedValue())
+}
+
+@_cdecl("presentWhatsNewIfNeeded")
+public func presentWhatsNewIfNeededC(
+    _ presenter: Unmanaged<UIViewController>?) {
+    presentWhatsNewIfNeeded(presenter?.takeUnretainedValue())
 }

@@ -466,7 +466,7 @@ class PLLogOutputView: UIView, UITableViewDataSource, UITableViewDelegate {
     @objc func actionToggleLogOutput() {
         if PLLogOutputView.fatalErrorOccurred {
             UIApplication.shared.perform(Selector(("suspend")))
-            fatalExitGroup.leave()
+            fatalExitGroup?.leave()
             return
         }
 
