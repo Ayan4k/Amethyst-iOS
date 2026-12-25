@@ -47,7 +47,12 @@ set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -rdynamic -Wl,-export_dyna
 set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -rpath @executable_path/Frameworks -rpath @loader_path/Frameworks")
 
 # ANGLE wrapper for 1.17+
+# NOTE: these stay OUT of the "-x c" list below: tinygl4angle.c
+# imports Foundation, so it must compile as Objective-C (the global
+# -ObjC -fobjc-arc flags), as it did before the Swift conversion.
 add_library(tinygl4angle SHARED
+  external/gl4es/string_utils.c
+  external/gl4es/tinygl4angle.c
 )
 
 target_link_libraries(tinygl4angle
@@ -69,12 +74,17 @@ add_executable(AngelAuraAmethyst
   dyld_patch_platform.c
   sdl3_hook.c
   sdl3_gl_layer.c
+  jit/wg_loopback.c
+  external/fishhook/fishhook.c
 
 
   ctxbridges/gl_bridge.c
   ctxbridges/osm_bridge.c
   ctxbridges/vk_bridge.c
+  ctxbridges/vk_preflight.c
 
+
+  external/mach/mach_excServer.c
 
 
 
