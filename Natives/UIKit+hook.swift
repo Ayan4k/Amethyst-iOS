@@ -74,13 +74,15 @@ private func amMsgSendImageWithSize(_ target: UIImage, _ selector: Selector,
 // a var) and no guessed raw string are needed.
 
 func swizzle(_ cls: AnyClass, _ originalAction: Selector, _ swizzledAction: Selector) {
-    method_exchangeImplementations(class_getInstanceMethod(cls, originalAction)!,
-                                   class_getInstanceMethod(cls, swizzledAction)!)
+    let originalMethod: Method = class_getInstanceMethod(cls, originalAction)!
+    let swizzledMethod: Method = class_getInstanceMethod(cls, swizzledAction)!
+    method_exchangeImplementations(originalMethod, swizzledMethod)
 }
 
 func swizzleClass(_ cls: AnyClass, _ originalAction: Selector, _ swizzledAction: Selector) {
-    method_exchangeImplementations(class_getClassMethod(cls, originalAction)!,
-                                   class_getClassMethod(cls, swizzledAction)!)
+    let originalMethod: Method = class_getClassMethod(cls, originalAction)!
+    let swizzledMethod: Method = class_getClassMethod(cls, swizzledAction)!
+    method_exchangeImplementations(originalMethod, swizzledMethod)
 }
 
 func swizzleUIImageMethod(_ originalAction: Selector, _ swizzledAction: Selector) {
@@ -141,43 +143,81 @@ func amSwizzleUIImageMethod(_ originalAction: UnsafeRawPointer,
 private func amClassSetSuperclass(_ cls: AnyClass?, _ newSuper: AnyClass?) -> AnyClass?
 
 // utils.h declares init_hookUIKitConstructor(); see header note.
-@_cdecl("init_hookUIKitConstructor")
-func amInitHookUIKitConstructor() {
-    let idiom: UIUserInterfaceIdiom = getPrefBool("debug.debug_ipad_ui")
-        ? .pad : UIDevice.current.userInterfaceIdiom
-    amMsgSendSetIdiom(UIDevice.current, Selector(("_setActiveUserInterfaceIdiom:")), idiom.rawValue)
-    amMsgSendSetIdiom(UIScreen.main, Selector(("_setUserInterfaceIdiom:")), idiom.rawValue)
-
-    swizzle(UIImageView.self, #selector(setter: UIImageView.image),
-            #selector(UIImageView.hook_setImage(_:)))
-    if UIDevice.current.userInterfaceIdiom == .phone {
-        swizzle(UIPointerInteraction.self, Selector(("_updateInteractionIsEnabled")),
-                #selector(UIPointerInteraction.hook__updateInteractionIsEnabled))
+//
+// Test build 135: swift-frontend crashed (signal 11, IRGen) in this
+// function, so it is split into small plain-Swift steps with plain
+// NSSelectorFromString selectors (no #selector(getter:)/#selector
+// expressions, no ternary) and the @_cdecl entry point is a thin
+// wrapper that only forwards. Same calls, same order, same result.
+private func amHookSetIdiom() {
+    let device: UIDevice = UIDevice.current
+    var idiom: UIUserInterfaceIdiom = device.userInterfaceIdiom
+    if getPrefBool("debug.debug_ipad_ui") {
+        idiom = UIUserInterfaceIdiom.pad
     }
+    let rawIdiom: Int = idiom.rawValue
+    amMsgSendSetIdiom(device, NSSelectorFromString("_setActiveUserInterfaceIdiom:"), rawIdiom)
+    amMsgSendSetIdiom(UIScreen.main, NSSelectorFromString("_setUserInterfaceIdiom:"), rawIdiom)
+}
 
+private func amHookSwizzleImageView() {
+    swizzle(UIImageView.self, NSSelectorFromString("setImage:"),
+            NSSelectorFromString("hook_setImage:"))
+}
+
+private func amHookSwizzleImage() {
     // Add this line to swizzle the _imageWithSize: method
     swizzleUIImageMethod(NSSelectorFromString("_imageWithSize:"),
-                         #selector(UIImage.hook_imageWithSize(_:)))
+                         NSSelectorFromString("hook_imageWithSize:"))
+}
 
-    // See the header note: category overrides in the original.
-    swizzle(UITraitCollection.self, #selector(getter: UITraitCollection.horizontalSizeClass),
-            #selector(getter: UITraitCollection.hook_horizontalSizeClass))
-    swizzle(UITraitCollection.self, #selector(getter: UITraitCollection.verticalSizeClass),
-            #selector(getter: UITraitCollection.hook_verticalSizeClass))
-
-    if UIDevice.current.userInterfaceIdiom == .tv {
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            // If you are about to test iPadOS idiom on tvOS, there's no better way for this
-            _ = amClassSetSuperclass(NSClassFromString("UITableConstants_Pad"),
-                                     NSClassFromString("UITableConstants_TV"))
-        }
-        swizzle(UINavigationController.self, Selector(("toolbar")),
-                #selector(UINavigationController.hook_toolbar))
-        swizzle(UINavigationController.self, Selector(("setToolbar:")),
-                #selector(UINavigationController.hook_setToolbar(_:)))
-        swizzleClass(UISwitch.self, Selector(("visualElementForTraitCollection:")),
-                     #selector(UISwitch.hook_visualElement(forTraitCollection:)))
+private func amHookSwizzlePointer() {
+    let idiom: UIUserInterfaceIdiom = UIDevice.current.userInterfaceIdiom
+    if idiom == UIUserInterfaceIdiom.phone {
+        swizzle(UIPointerInteraction.self,
+                NSSelectorFromString("_updateInteractionIsEnabled"),
+                NSSelectorFromString("hook__updateInteractionIsEnabled"))
     }
+}
+
+private func amHookSwizzleTraitCollection() {
+    // See the header note: category overrides in the original.
+    swizzle(UITraitCollection.self, NSSelectorFromString("horizontalSizeClass"),
+            NSSelectorFromString("hook_horizontalSizeClass"))
+    swizzle(UITraitCollection.self, NSSelectorFromString("verticalSizeClass"),
+            NSSelectorFromString("hook_verticalSizeClass"))
+}
+
+private func amHookSwizzleTV() {
+    let idiom: UIUserInterfaceIdiom = UIDevice.current.userInterfaceIdiom
+    if idiom != UIUserInterfaceIdiom.tv {
+        return
+    }
+    if idiom == UIUserInterfaceIdiom.pad {
+        // If you are about to test iPadOS idiom on tvOS, there's no better way for this
+        _ = amClassSetSuperclass(NSClassFromString("UITableConstants_Pad"),
+                                 NSClassFromString("UITableConstants_TV"))
+    }
+    swizzle(UINavigationController.self, NSSelectorFromString("toolbar"),
+            NSSelectorFromString("hook_toolbar"))
+    swizzle(UINavigationController.self, NSSelectorFromString("setToolbar:"),
+            NSSelectorFromString("hook_setToolbar:"))
+    swizzleClass(UISwitch.self, NSSelectorFromString("visualElementForTraitCollection:"),
+                 NSSelectorFromString("hook_visualElementForTraitCollection:"))
+}
+
+private func amInitHookUIKitConstructorImpl() {
+    amHookSetIdiom()
+    amHookSwizzleImageView()
+    amHookSwizzlePointer()
+    amHookSwizzleImage()
+    amHookSwizzleTraitCollection()
+    amHookSwizzleTV()
+}
+
+@_cdecl("init_hookUIKitConstructor")
+func amInitHookUIKitConstructor() {
+    amInitHookUIKitConstructorImpl()
 }
 
 extension UIBarButtonItem {
