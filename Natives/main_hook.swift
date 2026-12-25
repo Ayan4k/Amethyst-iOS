@@ -265,6 +265,7 @@ func amCatchMachExceptionRaiseState(_ exceptionPort: mach_port_t,
                                     _ oldStateCnt: mach_msg_type_number_t,
                                     _ newState: thread_state_t?,
                                     _ newStateCnt: UnsafeMutablePointer<mach_msg_type_number_t>?) -> kern_return_t {
+    guard let oldState = oldState, let newState = newState else { return KERN_FAILURE }
     let pc = amethystThreadState64GetPC(oldState)
     for i in 0..<6 {
         let orig = amethystHWRedirectOrig(Int32(i))
