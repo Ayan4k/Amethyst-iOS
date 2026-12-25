@@ -17,6 +17,16 @@ import CoreVideo
 import CoreGraphics
 import Darwin
 
+
+// C variadic functions (printf/fprintf) are unavailable in Swift;
+// route them through vfprintf with a va_list instead.
+private func mcFprintf(_ stream: UnsafeMutablePointer<FILE>?, _ format: String, _ args: CVarArg...) {
+    format.withCString { fmt in withVaList(args) { _ = vfprintf(stream, fmt, $0) } }
+}
+private func mcPrintf(_ format: String, _ args: CVarArg...) {
+    format.withCString { fmt in withVaList(args) { _ = vfprintf(stdout, fmt, $0) } }
+}
+
 let FAN_PRIMITIVE: Int32 = 5
 let FAN_MAX_VERTICES = 65536  // vanilla fans are 10-18 vertices (sky, sunrise, debug shapes)
 
@@ -182,7 +192,7 @@ private func diagReport(_ which: String, _ submit: Int, _ commit: Double, _ big:
     let ks = cb.kernelStartTime, ke = cb.kernelEndTime, gs = cb.gpuStartTime, ge = cb.gpuEndTime
     if big == 0 && (ke - ks) * 1e3 < diagMs && (ge - gs) * 1e3 < diagMs && (gs - ke) * 1e3 < diagMs { return }
     which.withCString { w in
-        fprintf(stderr, "mcopt-metal diag: %s submit %ld at %.6f kernel %+.3f..%+.3f gpu %+.3f..%+.3f ms (gpu %.3f) copied %llu big %llu\n",
+        mcFprintf(stderr, "mcopt-metal diag: %s submit %ld at %.6f kernel %+.3f..%+.3f gpu %+.3f..%+.3f ms (gpu %.3f) copied %llu big %llu\n",
                 w, submit, commit + diagWallMinusHost, (ks - commit) * 1e3, (ke - commit) * 1e3, (gs - commit) * 1e3, (ge - commit) * 1e3,
                 (ge - gs) * 1e3, copied, big)
     }
@@ -289,7 +299,7 @@ func mc_pool_add(_ ctx: Ctx, _ size: UInt64, _ delayMs: Int32) -> Int32 {
         poolLock.unlock()
         if diagOn != 0 {
             (wired != 0 ? "" : " (not kept resident)").withCString { suffix in
-                fprintf(stderr, "mcopt-metal diag: provisioned %llu at %.6f touch %.3f ms wire %.3f ms%s\n", size,
+                mcFprintf(stderr, "mcopt-metal diag: provisioned %llu at %.6f touch %.3f ms wire %.3f ms%s\n", size,
                         t0 + diagWallMinusHost, (t1 - t0) * 1e3, (t2 - t1) * 1e3, suffix)
             }
         }
@@ -301,7 +311,7 @@ func mc_pool_add(_ ctx: Ctx, _ size: UInt64, _ delayMs: Int32) -> Int32 {
 func mc_pool_take(_ minLength: UInt64, _ maxLength: UInt64) -> MTLBuffer? {
     let b = poolTake(minLength, maxLength)
     if let b, diagOn != 0 {
-        fprintf(stderr, "mcopt-metal diag: took provisioned %llu at %.6f\n", UInt64(b.length),
+        mcFprintf(stderr, "mcopt-metal diag: took provisioned %llu at %.6f\n", UInt64(b.length),
                 CACurrentMediaTime() + diagWallMinusHost)
     }
     return b
@@ -377,7 +387,7 @@ func mc_buffer_new(_ ctx: Ctx, _ sizeIn: UInt64) -> MTLBuffer? {
     let b = ctx.device.makeBuffer(length: Int(size), options: .storageModeShared)
     let t1 = CACurrentMediaTime()
     if size >= (16 << 20) { diagBigBytes.add(size) }
-    fprintf(stderr, "mcopt-metal diag: alloc %llu at %.6f took %.3f ms\n", size,
+    mcFprintf(stderr, "mcopt-metal diag: alloc %llu at %.6f took %.3f ms\n", size,
             t0 + diagWallMinusHost, (t1 - t0) * 1e3)
     return b
 }
@@ -607,7 +617,7 @@ private func rpLogTex(_ what: String, _ i: Int, _ t: MTLTexture, _ action: Strin
         (t.label ?? "?").withCString { label in
             (t.storageMode == .memoryless ? "memoryless" : "memory").withCString { storage in
                 action.withCString { act in
-                    printf("mcopt-metal rp   %s%d %s %lux%lu fmt %lu %s %s\n", w, Int32(i), label,
+                    mcPrintf("mcopt-metal rp   %s%d %s %lux%lu fmt %lu %s %s\n", w, Int32(i), label,
                            UInt(t.width), UInt(t.height), t.pixelFormat.rawValue, storage, act)
                 }
             }
@@ -815,7 +825,7 @@ private func gcReport(_ g: McGcCB, _ done: MTLCommandBuffer) {
         let group = gcEscape(512, s.group)
         group.withCString { groupPtr in
             (g.conflict != 0 ? ",\"conflict\":1" : "").withCString { conflictPtr in
-                fprintf(gcOut, "{\"frame\":%ld,\"t\":%.1f,\"gpuMs\":%.3f,\"enc\":%d,\"seg\":%d,\"group\":\"%s\",\"w\":%d,\"h\":%d,\"samples\":%lld,"
+                mcFprintf(gcOut, "{\"frame\":%ld,\"t\":%.1f,\"gpuMs\":%.3f,\"enc\":%d,\"seg\":%d,\"group\":\"%s\",\"w\":%d,\"h\":%d,\"samples\":%lld,"
                         + "\"draws\":%ld,\"indirect\":%ld,\"icb\":%ld,\"prims\":%.0f%s,\"pso\":[",
                         g.frame, ms, gpuMs, s.enc, s.seg, groupPtr, s.w, s.h,
                         s.slot >= 0 ? Int64(vis?[Int(s.slot)] ?? 0) : Int64(-1),
@@ -830,13 +840,13 @@ private func gcReport(_ g: McGcCB, _ done: MTLCommandBuffer) {
             let pso = gcEscape(256, label)
             (i != 0 ? "," : "").withCString { commaPtr in
                 pso.withCString { psoPtr in
-                    fprintf(gcOut, "%s[\"%s\",%ld,%.0f,\"%p\"]", commaPtr, psoPtr, s.pso[i].draws, s.pso[i].prims,
+                    mcFprintf(gcOut, "%s[\"%s\",%ld,%.0f,\"%p\"]", commaPtr, psoPtr, s.pso[i].draws, s.pso[i].prims,
                             s.pso[i].pso.map { Unmanaged.passUnretained($0).toOpaque() }
                                 ?? UnsafeMutableRawPointer(bitPattern: 0)!)
                 }
             }
         }
-        fprintf(gcOut, "]}\n")
+        mcFprintf(gcOut, "]}\n")
     }
     fflush(gcOut)
     gcLock.unlock()
@@ -909,14 +919,14 @@ func mc_gpucount_enable(_ path: UnsafePointer<CChar>?, _ every: Int32, _ groups:
     gcOut = pathStr.withCString { fopen($0, "a") }
     if gcOut == nil {
         (path != nil ? String(cString: path!) : "gpucount.jsonl").withCString { p in
-            fprintf(stderr, "mcopt-metal: gpuCount: can't open %s\n", p)
+            mcFprintf(stderr, "mcopt-metal: gpuCount: can't open %s\n", p)
         }
         return
     }
     gcOn = 1
     (gcGroups != 0 ? " and debug group" : "").withCString { suffix in
         pathStr.withCString { p in
-            fprintf(stderr, "mcopt-metal: gpuCount on (depth-passing samples + draws/primitives per pipeline, per render encoder%s, every %ld frame(s)): %s\n",
+            mcFprintf(stderr, "mcopt-metal: gpuCount on (depth-passing samples + draws/primitives per pipeline, per render encoder%s, every %ld frame(s)): %s\n",
                     suffix, gcEvery, p)
         }
     }
@@ -926,7 +936,7 @@ func mc_gpucount_enable(_ path: UnsafePointer<CChar>?, _ every: Int32, _ groups:
 private func endRender(_ enc: Enc) {
     guard let render = enc.render else { return }
     if rpLog != 0 {
-        printf("mcopt-metal rp end #%d\n", Int32(bitPattern: enc.renderSerial))
+        mcPrintf("mcopt-metal rp end #%d\n", Int32(bitPattern: enc.renderSerial))
         for i in 0..<Int(enc.colorCount) {
             if let color = enc.colors[i] {
                 rpLogTex("color", i, color,
@@ -1494,7 +1504,7 @@ private func openRender(_ enc: Enc, _ rp: MTLRenderPassDescriptor) {
     enc.renderGroup = renderGroup
     enc.renderSerial &+= 1
     if rpLog != 0 {
-        printf("mcopt-metal rp open #%d\n", Int32(bitPattern: enc.renderSerial))
+        mcPrintf("mcopt-metal rp open #%d\n", Int32(bitPattern: enc.renderSerial))
         for i in 0..<8 {
             if let texture = rp.colorAttachments[i].texture {
                 rpLogTex("color", i, texture, rpLoad(rp.colorAttachments[i].loadAction))
@@ -1745,7 +1755,7 @@ func mc_pass_test(_ enc: Enc, _ nIn: Int32, _ mode: Int32) {
 // then reopens the pass on the same attachments with their contents loaded back. The reopened encoder has no state but the
 // viewport and winding: the caller rebinds the rest.
 func mc_render_suspend(_ enc: Enc) -> MTLComputeCommandEncoder {
-    if rpLog != 0 { printf("mcopt-metal rp suspend (a split: compute between the pass's encoders)\n") }
+    if rpLog != 0 { mcPrintf("mcopt-metal rp suspend (a split: compute between the pass's encoders)\n") }
     endRender(enc)
     endBlit(enc)  // MetalTerrain's held arena copies, recorded just before
     return mc_profiled_compute(enc, cmd(enc), .concurrent)
