@@ -401,5 +401,8 @@ func amCurrentVC() -> UnsafeRawPointer? {
     guard let viewController = UIWindow.mainWindow?.visibleViewController else {
         return nil
     }
-    return Unmanaged.passRetained(viewController).autorelease().toOpaque()
+    // toOpaque() is an UnsafeMutableRawPointer; the declared return
+    // type is UnsafeRawPointer?, so convert explicitly.
+    return UnsafeRawPointer(
+        Unmanaged.passRetained(viewController).autorelease().toOpaque())
 }

@@ -23,9 +23,12 @@ import UIKit
 // keys FabricInstallViewController reads with objc_getAssociatedObject
 // (sender, @"item"). A Swift string literal would not be that pointer.
 
-@objc public typealias CreateView = @convention(block) (UITableViewCell?, String?, String?, NSDictionary?) -> Void
-@objc public typealias GetPreferenceBlock = @convention(block) (String?, String?) -> Any?
-@objc public typealias SetPreferenceBlock = @convention(block) (String?, String?, Any?) -> Void
+// No @objc on these typealiases: @objc cannot be applied to a
+// typealias. The @convention(block) types themselves are what makes
+// the @objc properties below representable in Objective-C.
+public typealias CreateView = @convention(block) (UITableViewCell?, String?, String?, NSDictionary?) -> Void
+public typealias GetPreferenceBlock = @convention(block) (String?, String?) -> Any?
+public typealias SetPreferenceBlock = @convention(block) (String?, String?, Any?) -> Void
 
 // Block types stored inside the row spec dictionaries. They are
 // @convention(block) so blocks created in Objective-C subclasses and
@@ -68,8 +71,11 @@ open class PLPrefTableViewController: UITableViewController, UITextFieldDelegate
     // Only -init created the type* blocks in the Objective-C version;
     // init(style:)/init(nibName:bundle:)/init(coder:) did not, and every
     // existing caller uses init/new. That split is kept exactly.
-    public override init() {
-        super.init(nibName: nil, bundle: nil)
+    // UIViewController's init() is a convenience initializer, so it
+    // cannot be overridden; defining convenience init() here replaces
+    // it for this class (same pattern as DownloadQueueViewController).
+    public convenience init() {
+        self.init(nibName: nil, bundle: nil)
         initViewCreation()
     }
 

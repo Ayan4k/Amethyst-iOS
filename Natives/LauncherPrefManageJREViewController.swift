@@ -651,7 +651,10 @@ final class LauncherPrefManageJREViewController: UITableViewController,
 
         extraction: while !progress.isCancelled {
             if strm.avail_in == 0 && inFile.hasBytesAvailable {
-                let readCount = inFile.read(&inbuf, maxLength: inbuf.count)
+                // Count first: reading inbuf.count in the same call that
+                // takes &inbuf is an overlapping access to inbuf.
+                let inbufCount = inbuf.count
+                let readCount = inFile.read(&inbuf, maxLength: inbufCount)
                 if readCount == -1 {
                     msg = inFile.streamError?.localizedDescription
                     break
@@ -667,8 +670,11 @@ final class LauncherPrefManageJREViewController: UITableViewController,
                 outbuf.withUnsafeMutableBufferPointer { outPointer in
                     strm.next_in = inPointer.baseAddress?
                         .advanced(by: inbufFilled - strm.avail_in)
+                    // outPointer.count, not outbuf.count: reading outbuf
+                    // inside its own withUnsafeMutableBufferPointer is an
+                    // overlapping access.
                     strm.next_out = outPointer.baseAddress?
-                        .advanced(by: outbuf.count - strm.avail_out)
+                        .advanced(by: outPointer.count - strm.avail_out)
                     return lzma_code(&strm, action)
                 }
             }

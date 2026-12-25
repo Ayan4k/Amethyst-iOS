@@ -1339,10 +1339,14 @@ private func PLWorldFolders() -> [NSDictionary] {
             if !fm.fileExists(atPath: (path as NSString)
                 .appendingPathComponent("level.dat")) { continue }
             seen.insert(standardised)
-            let modified = (try? fm.attributesOfItem(atPath:
-                (path as NSString)
-                    .appendingPathComponent("level.dat")))?
-                [.modificationDate] as? Date
+            // Split up: an optional-chain subscript starting a new line
+            // (")?" then "[.modificationDate]") does not parse as a
+            // subscript of the optional.
+            let levelDatPath = (path as NSString)
+                .appendingPathComponent("level.dat")
+            let levelDatAttributes = try? fm.attributesOfItem(
+                atPath: levelDatPath)
+            let modified = levelDatAttributes?[.modificationDate] as? Date
             result.append(NSDictionary(dictionary: [
                 "path": path,
                 "world": world,

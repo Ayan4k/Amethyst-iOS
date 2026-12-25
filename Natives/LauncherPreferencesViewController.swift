@@ -39,17 +39,16 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
     private var rendererKeys: [String] = []
     private var rendererList: [String] = []
 
-    public override init() {
-        super.init()
-        title = localize("Settings", nil)
-    }
-
+    // No init() here: PLPrefTableViewController's convenience init()
+    // is inherited (all designated inits are defined below), so
+    // LauncherPreferencesViewController() still runs initViewCreation().
     public override init(style: UITableView.Style) {
         super.init(style: style)
     }
 
     public override init(nibName nibNameOrNil: String?, bundle nibBundleOrNil: Bundle?) {
         super.init(nibName: nibNameOrNil, bundle: nibBundleOrNil)
+        title = localize("Settings", nil)
     }
 
     public required init?(coder: NSCoder) {
@@ -88,28 +87,28 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
         prefContents = [
             [
                 // General settings
-                NSDictionary(dictionary: ["icon": "cube"]),
+                NSDictionary(dictionary: ["icon": "cube"] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "curseforge_api_key", "icon": "key", "type": value(forKey: "typeButton") as Any,
                  "enableCondition": whenNotInGame,
-                 "action": { [weak self] in self?.editCurseForgeKey() } as PrefAction]),
+                 "action": { [weak self] in self?.editCurseForgeKey() } as PrefAction] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "check_sha",
                  "hasDetail": true,
                  "icon": "lock.shield",
                  "type": value(forKey: "typeSwitch") as Any,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "cosmetica",
                  "hasDetail": true,
                  "icon": "eyeglasses",
                  "type": value(forKey: "typeSwitch") as Any,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "playtime",
                  "hasDetail": true,
                  "icon": "clock",
                  "type": value(forKey: "typeSwitch") as Any,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "backup_export",
                  "hasDetail": true,
                  "icon": "archivebox",
@@ -119,7 +118,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                      guard let self else { return }
                      PLBackupManager.exportBackup(from: self, sourceView: self.view)
                  } as PrefAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "backup_import",
                  "hasDetail": true,
                  "icon": "square.and.arrow.down",
@@ -131,13 +130,13 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                          self?.tableView.reloadData()
                      }
                  } as PrefAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "world_backup_reminder",
                  "hasDetail": true,
                  "icon": "bell.badge",
                  "type": value(forKey: "typeSwitch") as Any,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "world_backup_now",
                  "hasDetail": true,
                  "icon": "externaldrive.badge.timemachine",
@@ -147,13 +146,13 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                      guard let self else { return }
                      PLBackupManager.backupWorldsNow(from: self)
                  } as PrefAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "prelaunch_check",
                  "hasDetail": true,
                  "icon": "checklist",
                  "type": value(forKey: "typeSwitch") as Any,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "debug_logging",
                  "hasDetail": true,
                  "icon": "doc.badge.gearshape",
@@ -162,7 +161,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                      debugLogEnabled = enabled
                      NSLog("[Debugging] Debug log enabled: %@", enabled ? "YES" : "NO")
                  } as PrefBoolAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "whats_new",
                  "hasDetail": true,
                  "icon": "sparkles",
@@ -172,13 +171,13 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                      guard let self else { return }
                      presentWhatsNew(self)
                  } as PrefAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "storage_warning",
                  "hasDetail": true,
                  "icon": "internaldrive",
                  "type": value(forKey: "typeSwitch") as Any,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "storage_usage",
                  "hasDetail": true,
                  "icon": "chart.bar",
@@ -188,7 +187,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                      guard let self else { return }
                      AMEWorldsHistory.presentStorageUsage(from: self)
                  } as PrefAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "crash_history",
                  "hasDetail": true,
                  "icon": "exclamationmark.triangle",
@@ -198,7 +197,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                      guard let self else { return }
                      AMEWorldsHistory.presentCrashHistory(from: self)
                  } as PrefAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "reset_warnings",
                  "icon": "exclamationmark.triangle",
                  "type": value(forKey: "typeButton") as Any,
@@ -206,7 +205,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "action": {
                      resetWarnings()
                  } as PrefAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "reset_settings",
                  "icon": "trash",
                  "type": value(forKey: "typeButton") as Any,
@@ -218,7 +217,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                      loadPreferences(true)
                      self?.tableView.reloadData()
                  } as PrefAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "erase_demo_data",
                  "icon": "trash",
                  "type": value(forKey: "typeButton") as Any,
@@ -244,14 +243,14 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                          showDialog(localize("Error", nil), error.localizedDescription)
                      }
                  } as PrefAction
-                ])
+                ] as [AnyHashable: Any])
             ], [
                 // Customization (Mohamed, 2026-12-20): every appearance
                 // option that used to crowd General Settings lives here now.
                 // Items keep prefSection general so their stored keys
                 // (general.appicon, general.christmas_theme, ...) do not
                 // change and nobody loses their current setup.
-                NSDictionary(dictionary: ["icon": "paintpalette"]),
+                NSDictionary(dictionary: ["icon": "paintpalette"] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["prefSection": "general", "key": "appicon",
                  "hasDetail": true,
                  "icon": "paintbrush",
@@ -309,7 +308,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                      "AppIcon-Minecraft60x60@2x",
                      "AppIcon-Development60x60@2x"
                  ]
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["prefSection": "general", "key": "theme_pack",
                  "hasDetail": true,
                  "icon": "paintbrush.pointed",
@@ -326,7 +325,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                      localize("preference.title.theme_pack-midnight", nil),
                      localize("preference.title.theme_pack-christmas", nil)
                  ]
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["prefSection": "general", "key": "appearance",
                  "hasDetail": true,
                  "icon": "circle.lefthalf.filled",
@@ -341,21 +340,21 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                      localize("preference.title.appearance-light", nil),
                      localize("preference.title.appearance-dark", nil)
                  ]
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["prefSection": "general", "key": "custom_background",
                  "hasDetail": true,
                  "icon": "photo.on.rectangle.angled",
                  "type": value(forKey: "typeButton") as Any,
                  "enableCondition": whenNotInGame,
                  "action": { [weak self] in self?.editCustomBackground() } as PrefAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["prefSection": "general", "key": "wallpaper_library",
                  "hasDetail": true,
                  "icon": "photo.stack",
                  "type": value(forKey: "typeButton") as Any,
                  "enableCondition": whenNotInGame,
                  "action": { [weak self] in self?.openWallpaperLibrary() } as PrefAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["prefSection": "general", "key": "background_blur",
                  "hasDetail": true,
                  "icon": "drop.halffull",
@@ -364,14 +363,14 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "action": { _ in
                      applyCustomTheme() // blur overlay updates live
                  } as PrefBoolAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["prefSection": "general", "key": "custom_color",
                  "hasDetail": true,
                  "icon": "paintpalette",
                  "type": value(forKey: "typeButton") as Any,
                  "enableCondition": whenNotInGame,
                  "action": { [weak self] in self?.editCustomColor() } as PrefAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["prefSection": "general", "key": "christmas_theme",
                  "hasDetail": true,
                  "icon": "snowflake",
@@ -380,7 +379,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "action": { _ in
                      applyCustomTheme() // snow + accent update live
                  } as PrefBoolAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["prefSection": "general", "key": "animated_background",
                  "hasDetail": true,
                  "icon": "wand.and.stars",
@@ -389,7 +388,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "action": { _ in
                      applyCustomTheme() // star layer updates live
                  } as PrefBoolAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["prefSection": "general", "key": "tinted_glass",
                  "hasDetail": true,
                  "icon": "eyedropper.halffull",
@@ -398,7 +397,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "action": { _ in
                      applyCustomTheme() // glass capsules update live
                  } as PrefBoolAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["prefSection": "general", "key": "battery_saver",
                  "hasDetail": true,
                  "icon": "leaf",
@@ -407,13 +406,13 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "action": { _ in
                      applyCustomTheme() // pause/resume effects immediately
                  } as PrefBoolAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["prefSection": "general", "key": "intro_animation",
                  "hasDetail": true,
                  "icon": "play.circle",
                  "type": value(forKey: "typeSwitch") as Any,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["prefSection": "general", "key": "ui_sounds",
                  "hasDetail": true,
                  "icon": "speaker.wave.2",
@@ -422,7 +421,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "action": { enabled in
                      if enabled { playUISuccessSound() }
                  } as PrefBoolAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["prefSection": "general", "key": "haptics",
                  "hasDetail": true,
                  "icon": "hand.tap",
@@ -431,7 +430,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "action": { enabled in
                      if enabled { playUISuccessHaptic() }
                  } as PrefBoolAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["prefSection": "general", "key": "news_card",
                  "hasDetail": true,
                  "icon": "newspaper",
@@ -440,16 +439,16 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "action": { _ in
                      applyCustomTheme() // main-menu news card shows/hides live
                  } as PrefBoolAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["prefSection": "general", "key": "hidden_sidebar",
                  "hasDetail": true,
                  "icon": "sidebar.leading",
                  "type": value(forKey: "typeSwitch") as Any,
                  "enableCondition": whenNotInGame
-                ])
+                ] as [AnyHashable: Any])
             ], [
                 // Video and renderer settings
-                NSDictionary(dictionary: ["icon": "video"]),
+                NSDictionary(dictionary: ["icon": "video"] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "renderer",
                  "hasDetail": true,
                  "icon": "cpu",
@@ -457,7 +456,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "enableCondition": whenNotInGame,
                  "pickKeys": rendererKeys,
                  "pickList": rendererList
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "performance_preset",
                  "hasDetail": true,
                  "icon": "gauge.with.needle",
@@ -465,14 +464,14 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "suppressDoneAlert": true,
                  "enableCondition": whenNotInGame,
                  "action": { [weak self] in self?.showPerformancePresets() } as PrefAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "resolution",
                  "hasDetail": true,
                  "icon": "viewfinder",
                  "type": value(forKey: "typeSlider") as Any,
                  "min": 25,
                  "max": 150
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "max_framerate",
                  "hasDetail": true,
                  "icon": "timelapse",
@@ -480,26 +479,26 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "enableCondition": {
                      return whenNotInGame() && (UIScreen.main.maximumFramesPerSecond > 60)
                  } as PrefEnableCondition
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "dynamic_resolution",
                  "hasDetail": true,
                  "icon": "arrow.up.left.and.arrow.down.right",
                  "type": value(forKey: "typeSwitch") as Any,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "dynamic_resolution_target",
                  "hasDetail": true,
                  "icon": "gauge",
                  "type": value(forKey: "typeSlider") as Any,
                  "min": 30,
                  "max": 120
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "vsync",
                  "hasDetail": true,
                  "icon": "rectangle.on.rectangle",
                  "type": value(forKey: "typeSwitch") as Any,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "frame_pacing",
                  "hasDetail": true,
                  "icon": "metronome",
@@ -507,19 +506,19 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "enableCondition": whenNotInGame,
                  "pickKeys": ["stable", "low_latency"],
                  "pickList": ["Stable (FIFO)", "Low latency (mailbox-style)"]
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "zink_descriptors_lazy",
                  "hasDetail": true,
                  "icon": "flask",
                  "type": value(forKey: "typeSwitch") as Any,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "mvk_sync_submits_off",
                  "hasDetail": true,
                  "icon": "flask",
                  "type": value(forKey: "typeSwitch") as Any,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "performance_hud",
                  "hasDetail": true,
                  "icon": "waveform.path.ecg",
@@ -527,43 +526,43 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "enableCondition": {
                      return CAMetalLayer.instancesRespond(to: Selector(("developerHUDProperties")))
                  } as PrefEnableCondition
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "mobilegl_fast_shader_load",
                  "hasDetail": true,
                  "icon": "hare",
                  "type": value(forKey: "typeSwitch") as Any,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "mobilegl_buffer_compat",
                  "hasDetail": true,
                  "icon": "square.stack.3d.up",
                  "type": value(forKey: "typeSwitch") as Any,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "mobilegl_relaxed",
                  "hasDetail": true,
                  "icon": "slider.horizontal.3",
                  "type": value(forKey: "typeSwitch") as Any,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "moltenvk_fast_math",
                  "hasDetail": true,
                  "icon": "bolt",
                  "type": value(forKey: "typeSwitch") as Any,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "moltenvk_argument_buffers",
                  "hasDetail": true,
                  "icon": "square.grid.3x3",
                  "type": value(forKey: "typeSwitch") as Any,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "moltenvk_smooth_scaling",
                  "hasDetail": true,
                  "icon": "arrow.up.left.and.arrow.down.right",
                  "type": value(forKey: "typeSwitch") as Any,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "fullscreen_airplay",
                  "hasDetail": true,
                  "icon": "airplayvideo",
@@ -578,38 +577,38 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                          _ = self.presentingViewController?.perform(Selector(("switchToInternalDisplay")))
                      }
                  } as PrefBoolAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "silence_other_audio",
                  "hasDetail": true,
                  "icon": "speaker.slash",
                  "type": value(forKey: "typeSwitch") as Any
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "silence_with_switch",
                  "hasDetail": true,
                  "icon": "speaker.zzz",
                  "type": value(forKey: "typeSwitch") as Any
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "allow_microphone",
                  "hasDetail": true,
                  "icon": "mic",
                  "type": value(forKey: "typeSwitch") as Any
-                ])
+                ] as [AnyHashable: Any])
             ], [
                 // Control settings
-                NSDictionary(dictionary: ["icon": "gamecontroller"]),
+                NSDictionary(dictionary: ["icon": "gamecontroller"] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "default_gamepad_ctrl",
                  "icon": "hammer",
                  "type": value(forKey: "typeChildPane") as Any,
                  "enableCondition": whenNotInGame,
                  "canDismissWithSwipe": false,
                  "class": LauncherPrefContCfgViewController.self
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "controller_navigation",
                  "icon": "gamecontroller",
                  "hasDetail": true,
                  "type": value(forKey: "typeSwitch") as Any,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "keyboard_shortcuts",
                  "icon": "keyboard",
                  "hasDetail": true,
@@ -617,17 +616,17 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "suppressDoneAlert": true,
                  "enableCondition": whenNotInGame,
                  "action": { [weak self] in self?.showKeyboardShortcuts() } as PrefAction
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "hardware_hide",
                  "icon": "eye.slash",
                  "hasDetail": true,
                  "type": value(forKey: "typeSwitch") as Any
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "recording_hide",
                  "icon": "eye.slash",
                  "hasDetail": true,
                  "type": value(forKey: "typeSwitch") as Any
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "touch_input_mode",
                  "hasDetail": true,
                  "icon": "hand.point.up.left",
@@ -636,72 +635,72 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "pickList": [localize("preference.touch_input_mode.auto", nil),
                               localize("preference.touch_input_mode.original", nil)],
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "touch_shortcuts",
                  "hasDetail": true,
                  "icon": "rectangle.and.hand.point.up.left",
                  "type": value(forKey: "typeSwitch") as Any
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "gesture_mouse",
                  "icon": "cursorarrow.click",
                  "hasDetail": true,
                  "type": value(forKey: "typeSwitch") as Any
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "gesture_hotbar",
                  "icon": "hand.tap",
                  "hasDetail": true,
                  "type": value(forKey: "typeSwitch") as Any
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "disable_haptics",
                  "icon": "wave.3.left",
                  "hasDetail": false,
                  "type": value(forKey: "typeSwitch") as Any
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "slideable_hotbar",
                  "hasDetail": true,
                  "icon": "slider.horizontal.below.rectangle",
                  "type": value(forKey: "typeSwitch") as Any
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "press_duration",
                  "hasDetail": true,
                  "icon": "cursorarrow.click.badge.clock",
                  "type": value(forKey: "typeSlider") as Any,
                  "min": 100,
                  "max": 1000
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "button_scale",
                  "hasDetail": true,
                  "icon": "aspectratio",
                  "type": value(forKey: "typeSlider") as Any,
                  "min": 50, // 80?
                  "max": 500
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "mouse_scale",
                  "hasDetail": true,
                  "icon": "arrow.up.left.and.arrow.down.right.circle",
                  "type": value(forKey: "typeSlider") as Any,
                  "min": 25,
                  "max": 300
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "mouse_speed",
                  "hasDetail": true,
                  "icon": "cursorarrow.motionlines",
                  "type": value(forKey: "typeSlider") as Any,
                  "min": 25,
                  "max": 300
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "virtmouse_enable",
                  "hasDetail": true,
                  "icon": "cursorarrow.rays",
                  "type": value(forKey: "typeSwitch") as Any
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "mouse_cursor",
                  "hasDetail": true,
                  "icon": "cursorarrow",
                  "type": value(forKey: "typeChildPane") as Any,
                  "canDismissWithSwipe": true,
                  "class": LauncherPrefMouseCursorViewController.self
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "gyroscope_enable",
                  "hasDetail": true,
                  "icon": "gyroscope",
@@ -709,7 +708,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "enableCondition": {
                      return UIDevice.current.userInterfaceIdiom != .tv
                  } as PrefEnableCondition
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "gyroscope_invert_x_axis",
                  "hasDetail": true,
                  "icon": "arrow.left.and.right",
@@ -717,7 +716,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "enableCondition": {
                      return UIDevice.current.userInterfaceIdiom != .tv
                  } as PrefEnableCondition
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "gyroscope_sensitivity",
                  "hasDetail": true,
                  "icon": "move.3d",
@@ -727,10 +726,10 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "enableCondition": {
                      return UIDevice.current.userInterfaceIdiom != .tv
                  } as PrefEnableCondition
-                ])
+                ] as [AnyHashable: Any])
             ], [
                 // Java tweaks
-                NSDictionary(dictionary: ["icon": "sparkles"]),
+                NSDictionary(dictionary: ["icon": "sparkles"] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "manage_runtime",
                  "hasDetail": true,
                  "icon": "cube",
@@ -738,19 +737,19 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "canDismissWithSwipe": true,
                  "class": LauncherPrefManageJREViewController.self,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "java_args",
                  "hasDetail": true,
                  "icon": "slider.vertical.3",
                  "type": value(forKey: "typeTextField") as Any,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "env_variables",
                  "hasDetail": true,
                  "icon": "terminal",
                  "type": value(forKey: "typeTextField") as Any,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "auto_ram",
                  "hasDetail": true,
                  "icon": "slider.horizontal.3",
@@ -761,7 +760,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  } as PrefWarnCondition,
                  "warnKey": "auto_ram_warn",
                  "requestReload": true
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "allocated_memory",
                  "hasDetail": true,
                  "icon": "memorychip",
@@ -776,10 +775,10 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                      return Double(slider.value) >= Double(ProcessInfo.processInfo.physicalMemory / 1048576) * 0.37
                  } as PrefWarnCondition,
                  "warnKey": "mem_warn"
-                ])
+                ] as [AnyHashable: Any])
             ], [
                 // Debug settings - only recommended for developer use
-                NSDictionary(dictionary: ["icon": "ladybug"]),
+                NSDictionary(dictionary: ["icon": "ladybug"] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "debug_always_attached_jit",
                  "hasDetail": true,
                  "icon": "app.connected.to.app.below.fill",
@@ -787,13 +786,13 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "enableCondition": {
                      return DeviceHasJITFlags(JITFlags(rawValue: JIT_FLAG_FORCE_MIRRORED.rawValue | JIT_FLAG_HAS_TXM.rawValue)) && whenNotInGame()
                  } as PrefEnableCondition
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "debug_skip_wait_jit",
                  "hasDetail": true,
                  "icon": "forward",
                  "type": value(forKey: "typeSwitch") as Any,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "debug_hide_home_indicator",
                  "hasDetail": true,
                  "icon": "iphone.and.arrow.forward",
@@ -803,18 +802,18 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                          (self?.splitViewController?.view.safeAreaInsets.bottom ?? 0) > 0 ||
                          (self?.view.safeAreaInsets.bottom ?? 0) > 0
                  } as PrefEnableCondition
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "debug_ipad_ui",
                  "hasDetail": true,
                  "icon": "ipad",
                  "type": value(forKey: "typeSwitch") as Any,
                  "enableCondition": whenNotInGame
-                ]),
+                ] as [AnyHashable: Any]),
                 NSDictionary(dictionary: ["key": "debug_auto_correction",
                  "hasDetail": true,
                  "icon": "textformat.abc.dottedunderline",
                  "type": value(forKey: "typeSwitch") as Any
-                ])
+                ] as [AnyHashable: Any])
             ]
         ]
 
@@ -1165,7 +1164,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
 class AMWallpaperLibraryViewController: UICollectionViewController, UICollectionViewDelegateFlowLayout {
 
     private var items: [NSDictionary] {
-        return [NSDictionary(dictionary: ["id": "", "title": localize("Default", nil)])]
+        return [NSDictionary(dictionary: ["id": "", "title": localize("Default", nil)] as [AnyHashable: Any])]
             + ((bundledWallpapers() as? [NSDictionary]) ?? [])
     }
 

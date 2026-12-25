@@ -1144,7 +1144,11 @@ public class UZKArchive: NSObject {
     /// complete and valid as soon as this returns, which world
     /// export relies on (it shares the zip while this object is
     /// still alive).
-    @objc(writeIntoBuffer:error:block:)
+    // No @objc here (unlike the rest of the writing API): the block
+    // parameter is a nested throwing closure taking an
+    // UnsafeRawPointer, which is not representable in Objective-C.
+    // Both call sites are Swift, and one of them throws from inside
+    // the block, so the throwing Swift signature is kept as-is.
     public func writeIntoBuffer(
         _ filePath: String,
         block action: ((UnsafeRawPointer?, UInt32) -> Bool) throws -> Bool) throws {
@@ -1536,13 +1540,17 @@ public class UZKArchive: NSObject {
         let components = Calendar(identifier: .gregorian)
             .dateComponents([.year, .month, .day, .hour, .minute, .second],
                             from: date)
-        let year = min(max(components.year ?? 1980, 1980), 2107)
-        let dosDate = UInt16((year - 1980) << 9
-            | (components.month ?? 1) << 5
-            | (components.day ?? 1))
-        let dosTime = UInt16((components.hour ?? 0) << 11
-            | (components.minute ?? 0) << 5
-            | (components.second ?? 0) / 2)
-        return (dosTime, dosDate)
+        // Every field is a plain Int before any shifting: the nested
+        // (components.x ?? n) << k | ... expressions inside UInt16(...)
+        // made the type checker time out on this function.
+        let year: Int = min(max(components.year ?? 1980, 1980), 2107)
+        let month: Int = components.month ?? 1
+        let day: Int = components.day ?? 1
+        let hour: Int = components.hour ?? 0
+        let minute: Int = components.minute ?? 0
+        let second: Int = components.second ?? 0
+        let dosDateValue: Int = ((year - 1980) << 9) | (month << 5) | day
+        let dosTimeValue: Int = (hour << 11) | (minute << 5) | (second / 2)
+        return (UInt16(dosTimeValue), UInt16(dosDateValue))
     }
 }

@@ -127,7 +127,7 @@ struct SurfaceTouchContacts {
             if slots[i].key == 0 && emptyIndex == nil { emptyIndex = i }
         }
         let valid = w > 0 && h > 0 && w.isFinite && h.isFinite && x.isFinite && y.isFinite
-        if action == AMDown {
+        if action == Int32(AMDown) {
             if !valid || slotIndex != nil || emptyIndex == nil { return nil }
             next &+= 1
             if next > UInt32(Int32.max) { next = 1 }
@@ -137,17 +137,17 @@ struct SurfaceTouchContacts {
             return nil
         }
         let i = slotIndex!
-        if valid && action != AMCancel {
+        if valid && action != Int32(AMCancel) {
             let nx = Float(min(1, max(0, x / w)))
             let ny = Float(min(1, max(0, y / h)))
-            if action == AMMotion && nx == slots[i].x && ny == slots[i].y { return nil }
+            if action == Int32(AMMotion) && nx == slots[i].x && ny == slots[i].y { return nil }
             slots[i].x = nx
             slots[i].y = ny
-        } else if action == AMMotion {
+        } else if action == Int32(AMMotion) {
             return nil
         }
         let out = slots[i]
-        if action == AMUp || action == AMCancel { slots[i].key = 0 }
+        if action == Int32(AMUp) || action == Int32(AMCancel) { slots[i].key = 0 }
         return out
     }
 }
@@ -835,7 +835,7 @@ class SurfaceViewController: UIViewController, UITextFieldDelegate, UIGestureRec
 
         let info = ProcessInfo.processInfo
         let setting = getPrefBool("video.max_framerate") ? AMGameRefresh120 : AMGameRefresh60
-        let target = AMGameRefreshRate(setting, Int32(screen!.maximumFramesPerSecond),
+        let target = AMGameRefreshRate(Int32(setting), Int32(screen!.maximumFramesPerSecond),
             info.isLowPowerModeEnabled, Int32(info.thermalState.rawValue))
         // Frame pacing: stable pins the display link to the target (FIFO-style);
         // low_latency lets it float below the target (mailbox-style) so a missed
@@ -1908,12 +1908,12 @@ class SurfaceViewController: UIViewController, UITextFieldDelegate, UIGestureRec
         if directGUI {
             // The mod clears gameplay pointers in screens. Use one absolute SDL
             // pointer for menus and inventory drags, with no parallel finger event.
-            if action == AMDown && guiFinger == 0 { guiFinger = c.id }
+            if action == Int32(AMDown) && guiFinger == 0 { guiFinger = c.id }
             if guiFinger != c.id { return }
-            AmethystSDL3ForwardInput(AM_SDL_INPUT_GUI_TOUCH, action, c.id, 0, 0, c.x, c.y)
-            if action == AMUp || action == AMCancel { guiFinger = 0 }
+            AmethystSDL3ForwardInput(Int32(AM_SDL_INPUT_GUI_TOUCH), action, c.id, 0, 0, c.x, c.y)
+            if action == Int32(AMUp) || action == Int32(AMCancel) { guiFinger = 0 }
         } else {
-            AmethystSDL3ForwardInput(AM_SDL_INPUT_TOUCH, action, c.id, 0, 0, c.x, c.y)
+            AmethystSDL3ForwardInput(Int32(AM_SDL_INPUT_TOUCH), action, c.id, 0, 0, c.x, c.y)
         }
     }
 
@@ -1932,7 +1932,7 @@ class SurfaceViewController: UIViewController, UITextFieldDelegate, UIGestureRec
         if !directTouch { return }
         for i in contacts.slots.indices {
             if contacts.slots[i].key == 0 { continue }
-            forwardContact(contacts.slots[i], action: AMCancel)
+            forwardContact(contacts.slots[i], action: Int32(AMCancel))
             contacts.slots[i].key = 0
         }
     }
@@ -2057,7 +2057,7 @@ class SurfaceViewController: UIViewController, UITextFieldDelegate, UIGestureRec
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesBegan(touches, with: event)
         for touch in touches {
-            if routeDirectTouch(touch, action: AMDown) { continue }
+            if routeDirectTouch(touch, action: Int32(AMDown)) { continue }
             if touch.type == .indirectPointer {
                 // GCMouse delivers button events. Only synchronize the location here.
                 syncSystemPointer(touch.location(in: touchView), event: ACTION_DOWN)
@@ -2081,7 +2081,7 @@ class SurfaceViewController: UIViewController, UITextFieldDelegate, UIGestureRec
         super.touchesMoved(touches, with: event)
 
         for touch in touches {
-            if routeDirectTouch(touch, action: AMMotion) { continue }
+            if routeDirectTouch(touch, action: Int32(AMMotion)) { continue }
             if touch.type == .indirectPointer {
                 syncSystemPointer(touch.location(in: touchView), event: ACTION_MOVE)
                 continue
@@ -2098,7 +2098,7 @@ class SurfaceViewController: UIViewController, UITextFieldDelegate, UIGestureRec
     // For ACTION_UP and ACTION_CANCEL
     func touchesEndedGlobal(_ touches: Set<UITouch>, withEvent event: UIEvent?) {
         for touch in touches {
-            if routeDirectTouch(touch, action: touch.phase == .cancelled ? AMCancel : AMUp) { continue }
+            if routeDirectTouch(touch, action: touch.phase == .cancelled ? Int32(AMCancel) : Int32(AMUp)) { continue }
             if touch.type == .indirectPointer {
                 if touch.phase == .ended {
                     syncSystemPointer(touch.location(in: touchView), event: ACTION_UP)
