@@ -278,7 +278,7 @@ func amCatchMachExceptionRaiseState(_ exceptionPort: mach_port_t,
             return KERN_SUCCESS
         }
     }
-    NSLog("[DyldLVBypass] Unknown breakpoint at pc: %p", UnsafeMutableRawPointer(bitPattern: UInt(pc)))
+    NSLog("[DyldLVBypass] Unknown breakpoint at pc: 0x%llx", pc)
     return KERN_FAILURE
 }
 
