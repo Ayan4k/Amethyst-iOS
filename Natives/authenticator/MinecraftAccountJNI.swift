@@ -31,8 +31,14 @@ func Java_net_kdt_pojavlaunch_value_MinecraftAccount_getAccessTokenFromKeychain(
     }
     // Original: [NSClassFromString(@"MicrosoftAuthenticator")
     // tokenDataOfProfile:@(xuidC)][@"accessToken"] -- a missing token
-    // made accessToken nil and NewStringUTF received NULL.
-    let accessToken = MicrosoftAuthenticator.tokenData(ofProfile: xuidString)?["accessToken"] as? String
+    // made accessToken nil and NewStringUTF received NULL. The class
+    // lives in the main executable's Swift module, which this separate
+    // AmethystAccountJNI module cannot import, so look it up by name
+    // exactly like the original did.
+    let tokenData = (NSClassFromString("MicrosoftAuthenticator") as? NSObject.Type)?
+        .perform(Selector(("tokenDataOfProfile:")), with: xuidString)?
+        .takeUnretainedValue() as? NSDictionary
+    let accessToken = tokenData?["accessToken"] as? String
     guard let accessToken = accessToken else {
         return table.pointee.NewStringUTF?(env, nil)
     }
