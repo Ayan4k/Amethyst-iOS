@@ -267,7 +267,6 @@ private func init_setupCustomControls() {
     generateAndSaveDefaultControlForGamepad()
 }
 
-@_cdecl("init_setupMultiDir")
 func amInitSetupMultiDir() {
     var multidir = getPrefObject("general.game_directory") as? String
     if multidir?.isEmpty != false {
@@ -414,7 +413,7 @@ func amMain(_ argc: Int32,
     NSLog("[Debugging] Debug log enabled: %@", debugLogEnabled ? "YES" : "NO")
 
     init_setupResolvConf()
-    init_setupMultiDir()
+    amInitSetupMultiDir()
     toggleIsolatedPref(false)
     PLProfiles.updateCurrent()
     init_setupAccounts()
@@ -448,4 +447,9 @@ func amMain(_ argc: Int32,
     return autoreleasepool {
         UIApplicationMain(argc, argv, nil, NSStringFromClass(AppDelegate.self))
     }
+}
+
+@_cdecl("init_setupMultiDir")
+func amInitSetupMultiDirC() {
+    amInitSetupMultiDir()
 }

@@ -45,7 +45,6 @@ func amHeadlessInstallerIsActive() -> Bool {
     return headlessInstallerCompletion != nil
 }
 
-@_cdecl("AMFinishHeadlessInstaller")
 func amFinishHeadlessInstaller(_ exitCode: Int32) -> Bool {
     headlessInstallerLock.lock()
     let completion = headlessInstallerCompletion
@@ -68,7 +67,6 @@ private func parkHeadlessInstallerThread() {
 
 // MARK: - Fatal exit
 
-@_cdecl("handle_fatal_exit")
 func amHandleFatalExit(_ code: Int32) {
     if Thread.isMainThread {
         return
@@ -93,11 +91,11 @@ func amHandleFatalExit(_ code: Int32) {
 func amHookedAbort() {
     NSLog("abort() called")
     PLProfiles.checkpointPlaytimeSession()
-    if AMFinishHeadlessInstaller(SIGABRT) {
+    if amFinishHeadlessInstaller(SIGABRT) {
         parkHeadlessInstallerThread()
         return
     }
-    handle_fatal_exit(SIGABRT)
+    amHandleFatalExit(SIGABRT)
     orig_abort?()
 }
 
@@ -124,7 +122,7 @@ func amHookedExit(_ code: Int32) {
     NSLog("exit(%d) called", code)
     // The game ends the process from here, so persist playtime before exit.
     PLProfiles.endPlaytimeSession()
-    if AMFinishHeadlessInstaller(code) {
+    if amFinishHeadlessInstaller(code) {
         parkHeadlessInstallerThread()
         return
     }
@@ -136,7 +134,7 @@ func amHookedExit(_ code: Int32) {
         orig_exit?(0)
         return
     }
-    handle_fatal_exit(code)
+    amHandleFatalExit(code)
 
     orig_exit?(code)
 }
@@ -346,4 +344,14 @@ func amInitHookFunctions() {
                     replaced: amethystOrigOpenSlot()),
     ]
     rebind_symbols(&rebindings, rebindings.count)
+}
+
+@_cdecl("AMFinishHeadlessInstaller")
+func amFinishHeadlessInstallerC(_ exitCode: Int32) -> Bool {
+    return amFinishHeadlessInstaller(exitCode)
+}
+
+@_cdecl("handle_fatal_exit")
+func amHandleFatalExitC(_ code: Int32) {
+    amHandleFatalExit(code)
 }

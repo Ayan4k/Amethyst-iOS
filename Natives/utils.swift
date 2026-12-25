@@ -94,12 +94,12 @@ func amIsJITEnabled(_ checkCSFlags: Bool) -> Bool {
     if (flags & 0x10000000) == 0 { // CS_DEBUGGED (utils.h macro)
         return false
     }
-    if !DeviceHasJITFlags(JITFlags(rawValue: JIT_FLAG_FORCE_MIRRORED.rawValue | JIT_FLAG_HAS_TXM.rawValue)) {
+    if !amDeviceHasJITFlags(JITFlags(rawValue: JIT_FLAG_FORCE_MIRRORED.rawValue | JIT_FLAG_HAS_TXM.rawValue)) {
         // Device below iOS 26 or without TXM is sufficient at this point
         return true
     }
     // Device with iOS 26+ and TXM requires a debugger attached for JIT script to bypass TXM restrictions
-    return JIT26IsLikelyDebuggerKeepAttached()
+    return amJIT26IsLikelyDebuggerKeepAttached()
 }
 
 // MARK: - Links
@@ -128,7 +128,7 @@ func amOpenLink(_ sender: UIViewController, _ link: NSURL) {
         vc.view = imageView
         alert.setValue(vc, forKey: "contentViewController")
 
-        let doneAction = UIAlertAction(title: localize("Done", nil), style: .cancel, handler: nil)
+        let doneAction = UIAlertAction(title: amLocalize("Done", nil) as String, style: .cancel, handler: nil)
         alert.addAction(doneAction)
         sender.present(alert, animated: true, completion: nil)
     } else {
@@ -187,7 +187,6 @@ func amSaveJSONToFile(_ dict: NSDictionary, _ path: NSString) -> NSError? {
 
 // MARK: - Localization
 
-@_cdecl("localize")
 func amLocalize(_ key: NSString, _ comment: NSString?) -> NSString {
     var value = NSLocalizedString(key as String, comment: "")
     if Locale.preferredLanguages.first != "en" && value == key as String {
@@ -265,7 +264,6 @@ func amJIT26SendJITScript(_ script: NSString) {
     }
 }
 
-@_cdecl("JIT26IsLikelyDebuggerKeepAttached")
 func amJIT26IsLikelyDebuggerKeepAttached() -> Bool {
     // getppid() always return launchd PID (1) unless debugger is actively attached
     return getppid() != 1
@@ -331,14 +329,13 @@ func amDeviceHasTXMReal() -> Bool {
 // executable links with -export_dynamic, so it stays exported.
 @_cdecl("DeviceHasTXM")
 func amDeviceHasTXM() -> Bool {
-    return DeviceHasJITFlags(JIT_FLAG_HAS_TXM)
+    return amDeviceHasJITFlags(JIT_FLAG_HAS_TXM)
 }
 
 private let jitFlagsLock = NSLock()
 private var cachedJITFlags: JITFlags = JITFlags(rawValue: 0)
 private var jitFlagsComputed = false
 
-@_cdecl("DeviceGetJITFlags")
 func amDeviceGetJITFlags(_ refresh: Bool) -> JITFlags {
     jitFlagsLock.lock()
     defer { jitFlagsLock.unlock() }
@@ -377,7 +374,29 @@ func amDeviceGetJITFlags(_ refresh: Bool) -> JITFlags {
     return cachedJITFlags
 }
 
-@_cdecl("DeviceHasJITFlags")
 func amDeviceHasJITFlags(_ flags: JITFlags) -> Bool {
-    return (DeviceGetJITFlags(false).rawValue & flags.rawValue) == flags.rawValue
+    return (amDeviceGetJITFlags(false).rawValue & flags.rawValue) == flags.rawValue
+}
+
+// C entry points: @_cdecl functions cannot be called from Swift in the
+// same file (wrong linkage), so the implementations above stay plain
+// Swift and these wrappers export the C symbols.
+@_cdecl("localize")
+func amLocalizeC(_ key: NSString, _ comment: NSString?) -> NSString {
+    return amLocalize(key, comment)
+}
+
+@_cdecl("JIT26IsLikelyDebuggerKeepAttached")
+func amJIT26IsLikelyDebuggerKeepAttachedC() -> Bool {
+    return amJIT26IsLikelyDebuggerKeepAttached()
+}
+
+@_cdecl("DeviceGetJITFlags")
+func amDeviceGetJITFlagsC(_ refresh: Bool) -> JITFlags {
+    return amDeviceGetJITFlags(refresh)
+}
+
+@_cdecl("DeviceHasJITFlags")
+func amDeviceHasJITFlagsC(_ flags: JITFlags) -> Bool {
+    return amDeviceHasJITFlags(flags)
 }
