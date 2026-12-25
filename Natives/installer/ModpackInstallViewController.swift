@@ -49,7 +49,7 @@ class ModpackInstallViewController: UITableViewController, UISearchResultsUpdati
             "name": " ",
             // mcVersion
         ] as NSMutableDictionary
-        updateSearchResults()
+        updateSearchResultsNow()
     }
 
     @objc func providerChanged(_ sender: UISegmentedControl) {
@@ -100,13 +100,16 @@ class ModpackInstallViewController: UITableViewController, UISearchResultsUpdati
         }
     }
 
-    @objc func updateSearchResults() {
+    // Swift name differs from the UISearchResultsUpdating method below so
+    // #selector is unambiguous; the Objective-C selector stays
+    // updateSearchResults, as in the original.
+    @objc(updateSearchResults) func updateSearchResultsNow() {
         loadSearchResultsWithPrevList(false, force: false)
     }
 
     func updateSearchResults(for searchController: UISearchController) {
-        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(updateSearchResults), object: nil)
-        perform(#selector(updateSearchResults), with: nil, afterDelay: 0.5)
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(updateSearchResultsNow), object: nil)
+        perform(#selector(updateSearchResultsNow), with: nil, afterDelay: 0.5)
     }
 
     @objc func actionClose() {
@@ -117,7 +120,7 @@ class ModpackInstallViewController: UITableViewController, UISearchResultsUpdati
         let indicator = UIActivityIndicatorView(style: .medium)
         navigationItem.rightBarButtonItem = UIBarButtonItem(customView: indicator)
         indicator.startAnimating()
-        navigationController?.modalInPresentation = true
+        navigationController?.isModalInPresentation = true
         tableView.allowsSelection = false
         providerToggle.isEnabled = false
         isLoading = true
@@ -127,7 +130,7 @@ class ModpackInstallViewController: UITableViewController, UISearchResultsUpdati
         let indicator = navigationItem.rightBarButtonItem?.customView as? UIActivityIndicatorView
         indicator?.stopAnimating()
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(actionClose))
-        navigationController?.modalInPresentation = false
+        navigationController?.isModalInPresentation = false
         tableView.allowsSelection = true
         providerToggle.isEnabled = true
         isLoading = false
@@ -167,13 +170,14 @@ class ModpackInstallViewController: UITableViewController, UISearchResultsUpdati
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        var cell = tableView.dequeueReusableCell(withIdentifier: "cell")
-        if cell == nil {
+        let cell: UITableViewCell
+        if let dequeuedCell = tableView.dequeueReusableCell(withIdentifier: "cell") {
+            cell = dequeuedCell
+        } else {
             cell = UITableViewCell(style: .subtitle, reuseIdentifier: "cell")
-            cell!.imageView?.contentMode = .scaleToFill
-            cell!.imageView?.clipsToBounds = true
+            cell.imageView?.contentMode = .scaleToFill
+            cell.imageView?.clipsToBounds = true
         }
-        let cell = cell!
 
         let item = list[indexPath.row] as? NSDictionary ?? NSDictionary()
         cell.textLabel?.text = item["title"] as? String
@@ -246,12 +250,13 @@ class ModpackInstallViewController: UITableViewController, UISearchResultsUpdati
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        var item = list[indexPath.row] as? NSMutableDictionary
-        if item == nil {
+        let item: NSMutableDictionary
+        if let existingItem = list[indexPath.row] as? NSMutableDictionary {
+            item = existingItem
+        } else {
             item = (list[indexPath.row] as? NSDictionary)?.mutableCopy() as? NSMutableDictionary ?? NSMutableDictionary()
-            list[indexPath.row] = item!
+            list[indexPath.row] = item
         }
-        let item = item!
         if (item["versionDetailsLoaded"] as? NSNumber)?.boolValue == true {
             showDetails(item, at: indexPath)
             return

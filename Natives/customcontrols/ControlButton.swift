@@ -25,12 +25,16 @@ class ControlButton: UIButton {
     // The Objective-C version used +load to copy the class methods of
     // NSPredicateUtilitiesExternal onto the private _NSPredicateUtilities
     // class, so NSExpression can evaluate cbrt:/ceil:/sin:/... in dynamic
-    // positions. Swift does not allow overriding +load, so the same copy is
-    // done from +initialize, which runs before the first message is sent to
-    // ControlButton (and therefore before any calculateDynamicPos: call).
-    override class func initialize() {
-        guard self == ControlButton.self else { return }
-
+    // positions. Swift allows neither overriding +load nor +initialize,
+    // so the same copy lives in a static let: Swift initializes it exactly
+    // once, thread-safely, on first access. It is touched from
+    // button(withProperties:) -- the factory every ControlButton,
+    // ControlSubButton, ControlJoystick (via super) and ControlDrawer
+    // (via button(withProperties:)) is created through -- and again at the
+    // top of calculateDynamicPos, the only NSExpression consumer, so the
+    // methods are installed before the first dynamic-position evaluation
+    // even for an instance created some other way.
+    private static let predicateUtilitiesInstalled: Void = {
         guard let nspredicateUtilities = objc_getMetaClass("_NSPredicateUtilities") as? AnyClass else {
             return
         }
@@ -47,10 +51,15 @@ class ControlButton: UIButton {
                             method_getTypeEncoding(method))
         }
         free(list)
+    }()
+
+    private static func installPredicateUtilitiesIfNeeded() {
+        _ = predicateUtilitiesInstalled
     }
 
     @objc(buttonWithProperties:)
     class func button(withProperties propArray: NSMutableDictionary) -> Self {
+        ControlButton.installPredicateUtilitiesIfNeeded()
         // [self buttonWithType:UIButtonTypeSystem] in the original, so that
         // subclasses (ControlDrawer, ControlJoystick, ControlSubButton)
         // get an instance of their own class.
@@ -120,6 +129,7 @@ class ControlButton: UIButton {
     }
 
     @objc func calculateDynamicPos(_ string: String) -> CGFloat {
+        ControlButton.installPredicateUtilitiesIfNeeded()
         let screenBounds = superview!.bounds
         assert(superview != nil, "Why is it null")
         let screenScale = UIScreen.main.scale

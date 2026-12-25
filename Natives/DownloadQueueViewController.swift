@@ -29,7 +29,11 @@ class DownloadQueueViewController: UITableViewController {
         title = localize("downloads.title", nil)
     }
 
-    override convenience init() {
+    // UIViewController's init() is a convenience initializer, so it
+    // cannot be overridden; defining convenience init() here replaces
+    // it for this class and routes through init(nibName:bundle:) above
+    // (insetGrouped style + title), preserving DownloadQueueViewController().
+    convenience init() {
         self.init(nibName: nil, bundle: nil)
     }
 

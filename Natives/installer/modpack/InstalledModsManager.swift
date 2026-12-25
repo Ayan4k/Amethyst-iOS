@@ -684,7 +684,7 @@ class InstalledModsManager: NSObject {
                       let targets = journal["targets"] as? NSArray else {
                     throw imError("mods.install.recovery_error", nil)
                 }
-                for filenameObject in targets.addingObjects(from: previous as [Any]) {
+                for filenameObject in targets.addingObjects(from: Array(previous)) {
                     if !imName(filenameObject as? String) {
                         throw imError("mods.install.recovery_error", nil)
                     }

@@ -77,10 +77,10 @@ final class LauncherProfilesViewController: UITableViewController,
                 UIAction(
                     title: "Vanilla", image: nil,
                     identifier: UIAction.Identifier("vanilla")) { _ in
-                        self.actionEditProfile([
+                        self.actionEditProfile(NSDictionary(dictionary: [
                             "name": "",
                             "lastVersionId": "latest-release",
-                        ] as NSDictionary)
+                        ]))
                     },
                 UIAction(
                     title: "Fabric/Quilt", image: nil,
@@ -114,7 +114,12 @@ final class LauncherProfilesViewController: UITableViewController,
                         }
                     },
             ])
-        createButtonItem = UIBarButtonItem(barButtonSystemItem: .add, menu: createMenu)
+        // init(barButtonSystemItem:menu:) needs iOS 16; the deployment
+        // target is iOS 14, where systemItem/primaryAction/menu is the
+        // available form of the same add button with the same menu.
+        createButtonItem = UIBarButtonItem(systemItem: .add,
+                                           primaryAction: nil,
+                                           menu: createMenu)
         // The original checks @available(iOS 19.0, *); sharesBackground is an
         // iOS 26 SDK property and Swift availability checking requires 26.0.
         // There are no iOS 19-25 releases, so the runtime behaviour is the same.

@@ -33,6 +33,18 @@ final class AMEAnisetteServerPickerViewController: UITableViewController {
     @objc var selectedURL: String?
     @objc var onSelect: ((_ autoSelected: Bool, _ url: String?) -> Void)?
 
+    // Defining the designated initializers below means init() is not
+    // inherited, so it is spelled out for the plain () call site.
+    init() {
+        super.init(style: .insetGrouped)
+        title = localize("memory.section.anisette", nil)
+    }
+
+    override init(style: UITableView.Style) {
+        super.init(style: style)
+        title = localize("memory.section.anisette", nil)
+    }
+
     override init(nibName nibNameOrNil: String?, bundle nibBundleOrNil: Bundle?) {
         // The Objective-C original used initWithStyle:UITableViewStyleInsetGrouped.
         super.init(style: .insetGrouped)
@@ -148,6 +160,19 @@ final class LauncherPrefMemoryLimitViewController: UITableViewController {
     private var selectedAppID: [String: String]?
     private var statusText: String?
 
+    // Defining the designated initializers below means init() is not
+    // inherited, so it is spelled out for the plain () call site in
+    // LauncherSetupViewController.
+    init() {
+        super.init(nibName: nil, bundle: nil)
+        title = localize("preference.title.memory_limit", nil)
+    }
+
+    override init(style: UITableView.Style) {
+        super.init(style: style)
+        title = localize("preference.title.memory_limit", nil)
+    }
+
     override init(nibName nibNameOrNil: String?, bundle nibBundleOrNil: Bundle?) {
         super.init(nibName: nibNameOrNil, bundle: nibBundleOrNil)
         title = localize("preference.title.memory_limit", nil)
@@ -184,7 +209,7 @@ final class LauncherPrefMemoryLimitViewController: UITableViewController {
         picker.servers = bridge.anisetteServers()
         picker.autoSelected = bridge.anisetteServerAuto
         picker.selectedURL = bridge.anisetteServerURL
-        picker.onSelect = { [weak self] autoSelected, url in
+        picker.onSelect = { [weak self] (autoSelected: Bool, url: String?) in
             if let url, !url.isEmpty {
                 bridge.anisetteServerURL = url
             }

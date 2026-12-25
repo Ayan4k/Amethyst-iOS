@@ -1742,7 +1742,7 @@ class LauncherMenuViewController: UITableViewController {
     private func controllerMove(by delta: Int) {
         let pref = visiblePrefController()
         if controllerInSettingsList, let pref {
-            pref.prefMoveFocus(by: delta)
+            pref.prefMoveFocusBy(delta)
             return
         }
         controllerInSettingsList = false
@@ -1759,7 +1759,7 @@ class LauncherMenuViewController: UITableViewController {
         // A anywhere else opens the focused sidebar destination.
         if let pref, menuFocusVisible, focusedMenuIndex == 2 {
             controllerInSettingsList = true
-            pref.prefMoveFocus(by: 0)
+            pref.prefMoveFocusBy(0)
             return
         }
         activateMenuFocus()

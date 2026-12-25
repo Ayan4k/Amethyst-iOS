@@ -199,7 +199,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             return
         }
 
-        let profiles = PLProfiles.current
+        // PLProfiles.current is PLProfiles!; the explicit unwrap keeps
+        // the let binding non-optional (a plain let would infer PLProfiles?).
+        let profiles = PLProfiles.current!
         var selectedName: String? = profiles.selectedProfileName
         var selectedProfile: [String: Any]? = profiles.selectedProfile as? [String: Any]
         if selectedProfile == nil {
@@ -237,7 +239,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             let value = profileDict["playtimeSeconds"]
             let seconds: TimeInterval = (value as? NSNumber).map { max(0, $0.doubleValue) } ?? 0
             totalSeconds += seconds
-            if name == selectedName {
+            if (name as? String) == selectedName {
                 selectedSeconds = seconds
             }
         }

@@ -129,7 +129,7 @@ class AccountListViewController: UITableViewController, UIPopoverPresentationCon
             return
         }
 
-        modalInPresentation = true
+        isModalInPresentation = true
         self.tableView.isUserInteractionEnabled = false
         addActivityIndicator(to: cell)
 
@@ -284,8 +284,8 @@ class AccountListViewController: UITableViewController, UIPopoverPresentationCon
             callbackURLScheme: "ms-xal-00000000402b5328") { callbackURL, error in
             guard let callbackURL = callbackURL else {
                 if (error as NSError?)?.code != ASWebAuthenticationSessionError.Code.canceledLogin.rawValue {
-                    NSLog("[MSA] web sign-in failed: %@", BaseAuthenticator.redactedAuthErrorDescription(error))
-                    let info = BaseAuthenticator.safeAuthErrorInfo(forStatus: error)
+                    NSLog("[MSA] web sign-in failed: %@", BaseAuthenticator.redactedAuthErrorDescription(error as NSError?))
+                    let info = BaseAuthenticator.safeAuthErrorInfo(forStatus: error)!
                     showDialog(info["title"] as? String, info["message"] as? String)
                 }
                 return
@@ -295,7 +295,7 @@ class AccountListViewController: UITableViewController, UIPopoverPresentationCon
             let queryItems = self.parseQueryItems(callbackURL.absoluteString)
             if let code = queryItems["code"] {
                 DispatchQueue.main.async {
-                    self.modalInPresentation = true
+                    self.isModalInPresentation = true
                     self.tableView.isUserInteractionEnabled = false
                     self.addActivityIndicator(to: sender)
                 }
@@ -313,7 +313,7 @@ class AccountListViewController: UITableViewController, UIPopoverPresentationCon
                     // Ignore access denial responses
                     return
                 }
-                let info = BaseAuthenticator.safeAuthErrorInfo(forStatus: nil)
+                let info = BaseAuthenticator.safeAuthErrorInfo(forStatus: nil)!
                 showDialog(info["title"] as? String, info["message"] as? String)
             }
         }
@@ -345,10 +345,10 @@ class AccountListViewController: UITableViewController, UIPopoverPresentationCon
             if success {
                 cell.detailTextLabel?.text = status as? String
             } else {
-                modalInPresentation = false
+                isModalInPresentation = false
                 tableView.isUserInteractionEnabled = true
                 removeActivityIndicator(from: cell)
-                let info = BaseAuthenticator.safeAuthErrorInfo(forStatus: status)
+                let info = BaseAuthenticator.safeAuthErrorInfo(forStatus: status)!
                 cell.detailTextLabel?.text = info["title"] as? String
                 showDialog(info["title"] as? String, info["message"] as? String)
             }

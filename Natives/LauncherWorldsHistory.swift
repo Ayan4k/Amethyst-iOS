@@ -444,14 +444,19 @@ final class AMEWorldsHistory: NSObject {
                     }
                 }
                 logs.sort {
-                    let dateA = (try? fm.attributesOfItem(
-                        atPath: (dir as NSString)
-                            .appendingPathComponent($0)))?
-                        [.modificationDate] as? Date
-                    let dateB = (try? fm.attributesOfItem(
-                        atPath: (dir as NSString)
-                            .appendingPathComponent($1)))?
-                        [.modificationDate] as? Date
+                    // The subscript must not start a line after `)?`:
+                    // there it parses as an array literal, and
+                    // .modificationDate has no contextual base.
+                    let attrsA: [FileAttributeKey: Any]? = try? fm
+                        .attributesOfItem(atPath: (dir as NSString)
+                            .appendingPathComponent($0))
+                    let dateA = attrsA?[FileAttributeKey.modificationDate]
+                        as? Date
+                    let attrsB: [FileAttributeKey: Any]? = try? fm
+                        .attributesOfItem(atPath: (dir as NSString)
+                            .appendingPathComponent($1))
+                    let dateB = attrsB?[FileAttributeKey.modificationDate]
+                        as? Date
                     return (dateA ?? .distantPast)
                         > (dateB ?? .distantPast)
                 }
@@ -485,8 +490,10 @@ final class AMEWorldsHistory: NSObject {
             let path = (dir as NSString).appendingPathComponent(name)
             let entry = NSMutableDictionary()
             entry.setObject(path, forKey: "path" as NSString)
-            let modified = (try? fm.attributesOfItem(atPath: path))?
-                [.modificationDate] as? Date
+            let attrs: [FileAttributeKey: Any]? =
+                try? fm.attributesOfItem(atPath: path)
+            let modified = attrs?[FileAttributeKey.modificationDate]
+                as? Date
             entry.setObject(modified ?? Date.distantPast,
                             forKey: "date" as NSString)
             let metaPath = ((path as NSString).deletingPathExtension
@@ -497,7 +504,8 @@ final class AMEWorldsHistory: NSObject {
                 try? JSONSerialization.jsonObject(with: $0, options: [])
             } as? NSDictionary
             if let metadata {
-                entry.addEntries(from: metadata as [AnyHashable: Any])
+                entry.addEntries(
+                    from: (metadata as? [AnyHashable: Any]) ?? [:])
                 if let dateNumber = metadata.object(forKey: "date")
                     as? NSNumber {
                     entry.setObject(
@@ -802,25 +810,26 @@ final class AMEWorldsViewController: UITableViewController,
     override func tableView(_ tableView: UITableView,
                             cellForRowAt indexPath: IndexPath)
         -> UITableViewCell {
-        var cell = tableView.dequeueReusableCell(
-            withIdentifier: "world")
-        if cell == nil {
+        let cell: UITableViewCell
+        if let dequeuedCell = tableView.dequeueReusableCell(
+            withIdentifier: "world") {
+            cell = dequeuedCell
+        } else {
             cell = UITableViewCell(style: .subtitle,
                                    reuseIdentifier: "world")
         }
-        let cell = cell!
         if worlds.isEmpty {
             cell.textLabel?.text = localize("worlds.empty", nil)
             cell.detailTextLabel?.text =
                 localize("worlds.empty.detail", nil)
             cell.imageView?.image = UIImage(systemName: "globe")
-            cell.accessoryType = .none
-            cell.selectionStyle = .none
+            cell.accessoryType = UITableViewCell.AccessoryType.none
+            cell.selectionStyle = UITableViewCell.SelectionStyle.none
             return cell
         }
         let world = worlds[indexPath.row]
-        cell.selectionStyle = .default
-        cell.accessoryType = .disclosureIndicator
+        cell.selectionStyle = UITableViewCell.SelectionStyle.default
+        cell.accessoryType = UITableViewCell.AccessoryType.disclosureIndicator
         cell.imageView?.image = UIImage(systemName: "globe")
         cell.textLabel?.text = world.object(forKey: "name") as? String
         let formatter = DateFormatter()
@@ -1348,10 +1357,14 @@ final class AMEWorldsViewController: UITableViewController,
     }
 
     // Chunked copy so progress moves even inside one huge region file.
+    // An @objc inout parameter is not representable in Objective-C;
+    // NSError** is spelled AutoreleasingUnsafeMutablePointer in Swift
+    // (the selector is unchanged, and &error still works at call sites).
     @objc(copyWorldFrom:to:progress:error:)
     func copyWorld(from source: String, to destination: String,
                    progress: AMEProgressViewController,
-                   error: inout NSError?) -> Bool {
+                   error: AutoreleasingUnsafeMutablePointer<NSError?>?)
+        -> Bool {
         let fm = FileManager.default
         let totalBytes = AMEDirectorySize(source)
         var copiedBytes: UInt64 = 0
@@ -1374,7 +1387,7 @@ final class AMEWorldsViewController: UITableViewController,
                         atPath: to, withIntermediateDirectories: true,
                         attributes: nil)
                 } catch let directoryError as NSError {
-                    error = directoryError
+                    error?.pointee = directoryError
                     return false
                 }
                 continue
@@ -1387,7 +1400,7 @@ final class AMEWorldsViewController: UITableViewController,
             fm.createFile(atPath: to, contents: nil, attributes: nil)
             let writer = FileHandle(forWritingAtPath: to)
             if reader == nil || writer == nil {
-                error = NSError(
+                error?.pointee = NSError(
                     domain: NSCocoaErrorDomain,
                     code: NSFileWriteUnknownError,
                     userInfo: [NSLocalizedDescriptionKey: relative])
@@ -1513,14 +1526,15 @@ final class AMECrashHistoryViewController: UITableViewController {
     override func tableView(_ tableView: UITableView,
                             cellForRowAt indexPath: IndexPath)
         -> UITableViewCell {
-        var cell = tableView.dequeueReusableCell(
-            withIdentifier: "crash")
-        if cell == nil {
+        let cell: UITableViewCell
+        if let dequeuedCell = tableView.dequeueReusableCell(
+            withIdentifier: "crash") {
+            cell = dequeuedCell
+        } else {
             cell = UITableViewCell(style: .subtitle,
                                    reuseIdentifier: "crash")
-            cell?.detailTextLabel?.numberOfLines = 2
+            cell.detailTextLabel?.numberOfLines = 2
         }
-        let cell = cell!
         if entries.isEmpty {
             cell.textLabel?.text =
                 localize("crash_history.empty", nil)
@@ -1528,13 +1542,13 @@ final class AMECrashHistoryViewController: UITableViewController {
                 localize("crash_history.empty.detail", nil)
             cell.imageView?.image =
                 UIImage(systemName: "checkmark.circle")
-            cell.accessoryType = .none
-            cell.selectionStyle = .none
+            cell.accessoryType = UITableViewCell.AccessoryType.none
+            cell.selectionStyle = UITableViewCell.SelectionStyle.none
             return cell
         }
         let entry = entries[indexPath.row]
-        cell.selectionStyle = .default
-        cell.accessoryType = .disclosureIndicator
+        cell.selectionStyle = UITableViewCell.SelectionStyle.default
+        cell.accessoryType = UITableViewCell.AccessoryType.disclosureIndicator
         cell.imageView?.image =
             UIImage(systemName: "exclamationmark.triangle")
         let formatter = DateFormatter()

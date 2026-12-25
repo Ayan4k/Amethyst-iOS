@@ -152,7 +152,7 @@ final class LauncherPrefGameDirViewController: UITableViewController, UITextFiel
         }
     }
 
-    private func createOpenScheme(_ scheme: String, at directory: String) -> UIAction.Handler {
+    private func createOpenScheme(_ scheme: String, at directory: String) -> (UIAction) -> Void {
         return { _ in
             UIApplication.shared.open(
                 URL(string: "\(scheme)://\(directory)")!,

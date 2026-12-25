@@ -625,7 +625,9 @@ final class LauncherPrefManageJREViewController: UITableViewController,
         var inbuf = [UInt8](repeating: 0, count: 1024)
         var outbuf = [UInt8](repeating: 0, count: 512)
 
-        var ret = lzma_stream_decoder(&strm, UInt64.max, UInt32(LZMA_CONCATENATED))
+        // LZMA_CONCATENATED is a liblzma macro (0x08), so it is not
+        // imported into Swift like the LZMA_* enum cases are.
+        var ret = lzma_stream_decoder(&strm, UInt64.max, UInt32(0x08))
         if ret != LZMA_OK {
             return lzmaErrorDescription(forCode: ret)
         }

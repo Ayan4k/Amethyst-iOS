@@ -331,9 +331,9 @@ class LauncherNavigationController: UINavigationController,
                     self.progressText.text = nil
                     self.setInteractionEnabled(true, forDownloading: false)
                 } else if !success {
-                    let info = BaseAuthenticator.safeAuthErrorInfo(forStatus: status)
-                    self.progressText.text = info?["title"] as? String
-                    showDialog(info?["title"] as? String, info?["message"] as? String)
+                    let info = BaseAuthenticator.safeAuthErrorInfo(forStatus: status) ?? [:]
+                    self.progressText.text = info["title"] as? String
+                    showDialog(info["title"] as? String, info["message"] as? String)
                     self.setInteractionEnabled(true, forDownloading: false)
                 } else if let status = status as? String {
                     self.progressText.text = status
@@ -607,7 +607,7 @@ class LauncherNavigationController: UINavigationController,
             if failMessage == nil, let versionId = versionId {
                 let profileName = (installProfile?["install"] as? [String: Any])?["profileName"]
                     as? String ?? versionId
-                let profiles = PLProfiles.current
+                let profiles = PLProfiles.current!
                 var allProfiles = profiles.profiles
                 if !(allProfiles is NSMutableDictionary) {
                     allProfiles = (allProfiles?.mutableCopy() as? NSMutableDictionary)
@@ -1485,9 +1485,9 @@ class LauncherNavigationController: UINavigationController,
             let throughput = (completedUnitCount
                 - Int64(LauncherNavigationController.lastCompletedUnitCount))
                 / Int64(currentTime - LauncherNavigationController.lastMsTime)
-            progress.throughput = NSNumber(value: throughput)
-            progress.estimatedTimeRemaining = NSNumber(
-                value: (progress.totalUnitCount - completedUnitCount) / throughput)
+            progress.throughput = Int(throughput)
+            progress.estimatedTimeRemaining = TimeInterval(
+                (progress.totalUnitCount - completedUnitCount) / throughput)
             LauncherNavigationController.lastCompletedUnitCount = UInt(completedUnitCount)
             LauncherNavigationController.lastSecTime = UInt(tv.tv_sec)
             LauncherNavigationController.lastMsTime = currentTime
@@ -1497,7 +1497,7 @@ class LauncherNavigationController: UINavigationController,
             guard let self = self else { return }
             // Percent first, then the bytes/speed/ETA description
             // NSProgress builds from throughput + estimatedTimeRemaining.
-            let detail = progress.localizedAdditionalDescription
+            let detail = progress.localizedAdditionalDescription ?? ""
             let percent = Int(min(100.0, max(0.0, progress.fractionCompleted * 100)))
             self.progressText.text = !detail.isEmpty
                 ? String(format: "%d%% · %@", percent, detail)
@@ -1748,7 +1748,7 @@ class LauncherNavigationController: UINavigationController,
 
     // MARK: - UIPickerView stuff
 
-    func pickerView(_ pickerView: PLPickerView, didSelectRow row: Int,
+    func pickerView(_ pickerView: UIPickerView, didSelectRow row: Int,
                     inComponent component: Int) {
         profileSelectedAt = Int32(row)
         // Load the selected profile's icon straight into the bottom bar.
@@ -1783,7 +1783,7 @@ class LauncherNavigationController: UINavigationController,
     }
 
     func pickerView(_ pickerView: PLPickerView,
-                    enumerate imageView: UIImageView,
+                    enumerateImageView imageView: UIImageView,
                     forRow row: Int, forComponent component: Int) {
         PLProfiles.loadIcon(
             forProfile: PLProfiles.current.profiles[

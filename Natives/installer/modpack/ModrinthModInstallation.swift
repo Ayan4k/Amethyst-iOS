@@ -121,7 +121,7 @@ class ModrinthModInstallation: NSObject {
     @objc private(set) var installingVersion: NSDictionary?
     // Implicitly unwrapped like the unannotated original: nil until an
     // install starts, read directly by the download UI while busy.
-    @objc private(set) var progress: NSProgress!
+    @objc private(set) var progress: Progress!
     @objc private(set) var error: NSError?
     @objc private(set) var checking: Bool = false
     @objc private(set) var busy: Bool = false
@@ -523,7 +523,7 @@ class ModrinthModInstallation: NSObject {
         busy = true
         verifying = false
         installingVersion = version
-        progress = NSProgress(totalUnitCount: size)
+        progress = Progress(totalUnitCount: size)
         activeInstallation = self
         NotificationCenter.default.post(
             name: ModrinthModInstallStateDidChangeNotification, object: self)
@@ -848,7 +848,7 @@ class ModrinthModInstallation: NSObject {
             "version_number": NSLocalizedString(
                 "mods.installed.dependencies", comment: ""),
         ] as NSDictionary
-        progress = NSProgress(totalUnitCount: 0)
+        progress = Progress(totalUnitCount: 0)
         activeInstallation = self
         NotificationCenter.default.post(
             name: ModrinthModInstallStateDidChangeNotification, object: self)

@@ -30,7 +30,7 @@ class LauncherSplitViewController: UISplitViewController, UISplitViewControllerD
         view.backgroundColor = .systemBackground
         if (getPrefObject("control.control_safe_area") as? String)?.isEmpty ?? true {
             setPrefObject("control.control_safe_area",
-                          NSStringFromUIEdgeInsets(getDefaultSafeArea()))
+                          NSCoder.string(for: getDefaultSafeArea()))
         }
 
         delegate = self

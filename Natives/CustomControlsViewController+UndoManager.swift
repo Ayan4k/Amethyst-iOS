@@ -6,7 +6,7 @@ import UIKit
 // The original registered inverse operations with
 // [[undo prepareWithInvocationTarget:self] ...]; the Swift version uses
 // registerUndo(withTarget:handler:), which has the same undo/redo and
-// actionName semantics.
+// setActionName semantics.
 
 extension CustomControlsViewController {
 
@@ -15,7 +15,7 @@ extension CustomControlsViewController {
         let undo = undoManager
 
         if let subButton = button as? ControlSubButton {
-            undo?.actionName = localize("custom_controls.button_menu.add_subbutton", nil)
+            undo?.setActionName(localize("custom_controls.button_menu.add_subbutton", nil))
 
             ctrlView.addSubview(button)
             let drawer = subButton.parentDrawer!
@@ -23,7 +23,7 @@ extension CustomControlsViewController {
             drawer.drawerData.ccMutableArray("buttonProperties")?.insert(button.properties!, at: index.intValue)
             drawer.syncButtons()
         } else if let drawer = button as? ControlDrawer {
-            undo?.actionName = localize("custom_controls.control_menu.add_drawer", nil)
+            undo?.setActionName(localize("custom_controls.control_menu.add_drawer", nil))
 
             for case let subButton as ControlSubButton in drawer.buttons {
                 ctrlView.addSubview(subButton)
@@ -31,11 +31,11 @@ extension CustomControlsViewController {
             ctrlView.layoutDictionary.ccMutableArray("mDrawerDataList")?.insert(drawer.drawerData!, at: index.intValue)
             ctrlView.addSubview(button)
         } else if button is ControlJoystick {
-            undo?.actionName = localize("custom_controls.control_menu.add_joystick", nil)
+            undo?.setActionName(localize("custom_controls.control_menu.add_joystick", nil))
             ctrlView.layoutDictionary.ccMutableArray("mJoystickDataList")?.insert(button.properties!, at: index.intValue)
             ctrlView.addSubview(button)
         } else {
-            undo?.actionName = localize("custom_controls.control_menu.add_button", nil)
+            undo?.setActionName(localize("custom_controls.control_menu.add_button", nil))
             ctrlView.layoutDictionary.ccMutableArray("mControlDataList")?.insert(button.properties!, at: index.intValue)
             ctrlView.addSubview(button)
         }
@@ -44,7 +44,7 @@ extension CustomControlsViewController {
             target.doRemoveButton(button)
         }
         if undo?.isUndoing == true {
-            undo?.actionName = localize("Remove", nil)
+            undo?.setActionName(localize("Remove", nil))
         }
     }
 
@@ -77,7 +77,7 @@ extension CustomControlsViewController {
             target.undoRemoveButton(button, atIndex: index)
         }
         if undo?.isUndoing != true {
-            undo?.actionName = localize("Remove", nil)
+            undo?.setActionName(localize("Remove", nil))
         }
     }
 
@@ -85,7 +85,7 @@ extension CustomControlsViewController {
     func undoRemoveButton(_ button: ControlButton, atIndex index: NSNumber) {
         let undo = undoManager
         if undo?.isUndoing != true {
-            undo?.actionName = localize("Remove", nil)
+            undo?.setActionName(localize("Remove", nil))
         }
         doAddButton(button, atIndex: index)
     }
@@ -98,9 +98,9 @@ extension CustomControlsViewController {
         }
         if undo?.isUndoing != true {
             if from.size == to.size {
-                undo?.actionName = localize("Move", nil)
+                undo?.setActionName(localize("Move", nil))
             } else {
-                undo?.actionName = localize("Resize", nil)
+                undo?.setActionName(localize("Resize", nil))
             }
         }
 
@@ -120,7 +120,7 @@ extension CustomControlsViewController {
             target.doUpdateButton(button, from: to, to: from)
         }
         if undo?.isUndoing != true {
-            undo?.actionName = localize("Edit", nil)
+            undo?.setActionName(localize("Edit", nil))
         }
 
         for case let key as String in to.allKeys {

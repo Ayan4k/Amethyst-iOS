@@ -269,14 +269,14 @@ class CustomControlsViewController: UIViewController, UIGestureRecognizerDelegat
 
     @objc func actionMenuExit() {
         if undoManager?.canUndo == true {
-            actionMenuSave(withExit: true)
+            actionMenuSaveWithExit(true)
             return
         }
         dismiss(animated: !isInGame, completion: nil)
     }
 
     @objc(actionMenuSaveWithExit:)
-    func actionMenuSave(withExit exit: Bool) {
+    func actionMenuSaveWithExit(_ exit: Bool) {
         let controller = UIAlertController(title: localize("custom_controls.control_menu.save", nil),
                                            message: exit ? localize("custom_controls.control_menu.exit.warn", nil) : "",
                                            preferredStyle: .alert)
@@ -323,7 +323,7 @@ class CustomControlsViewController: UIViewController, UIGestureRecognizerDelegat
     }
 
     @objc func actionMenuSave() {
-        actionMenuSave(withExit: false)
+        actionMenuSaveWithExit(false)
     }
 
     @objc(actionOpenFilePicker:)
@@ -379,7 +379,7 @@ class CustomControlsViewController: UIViewController, UIGestureRecognizerDelegat
     }
 
     @objc(actionMenuAddButtonWithDrawer:)
-    func actionMenuAddButton(withDrawer drawer: ControlDrawer?) {
+    func actionMenuAddButtonWithDrawer(_ drawer: ControlDrawer?) {
         let dict = NSMutableDictionary()
         dict.ccSet("name", "New" as NSString)
         dict.ccSet("keycodes", NSMutableArray(array: [0, 0, 0, 0]))
@@ -412,7 +412,7 @@ class CustomControlsViewController: UIViewController, UIGestureRecognizerDelegat
     }
 
     @objc func actionMenuAddButton() {
-        actionMenuAddButton(withDrawer: nil)
+        actionMenuAddButtonWithDrawer(nil)
     }
 
     @objc func actionMenuAddDrawer() {
@@ -444,7 +444,7 @@ class CustomControlsViewController: UIViewController, UIGestureRecognizerDelegat
         selectedPoint = CGRect(x: currentGesture.view!.frame.origin.x + 25.0,
                                y: currentGesture.view!.frame.origin.y + 25.0,
                                width: 1.0, height: 1.0)
-        actionMenuAddButton(withDrawer: currentGesture.view as? ControlDrawer)
+        actionMenuAddButtonWithDrawer(currentGesture.view as? ControlDrawer)
     }
 
     @objc func actionMenuAddJoystick() {
@@ -515,7 +515,7 @@ class CustomControlsViewController: UIViewController, UIGestureRecognizerDelegat
             button = ControlButton.button(withProperties: deepCopyControlData(source.properties))
             doAddButton(button, atIndex: NSNumber(value: ctrlView.layoutDictionary.ccMutableArray("mControlDataList")?.count ?? 0))
         }
-        undoManager?.actionName = localize("Duplicate", nil)
+        undoManager?.setActionName(localize("Duplicate", nil))
 
         // Offset the copy from the original so it is visible, staying on screen.
         // A sub-button in a non-FREE drawer is positioned by the drawer instead.

@@ -180,7 +180,11 @@ public class UZKFileInfo: NSObject {
     @objc public private(set) var compressionMethod: UZKCompressionMethod
     @objc public private(set) var posixPermissions: Int16
 
-    init(entry: UZKEntry) {
+    // fileprivate: UZKEntry is private to this file, so an internal
+    // initializer cannot use it as a parameter type. Every call site
+    // (listFileInfo / performOnFilesInArchive / extractFiles) is in
+    // this same file.
+    fileprivate init(entry: UZKEntry) {
         filename = entry.filename
         timestamp = entry.timestamp
         CRC = UInt(entry.crc)

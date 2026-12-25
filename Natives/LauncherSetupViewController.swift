@@ -29,6 +29,19 @@ final class LauncherSetupViewController: UITableViewController {
     private var jitStatus: AMESetupStatus = .loading
     private var statusTimer: Timer?
 
+    // Defining the designated initializers below means init() is not
+    // inherited; the menu creates this controller with plain init()
+    // (LauncherMenuCustomItem.vcClass) and reads its title.
+    init() {
+        super.init(nibName: nil, bundle: nil)
+        title = localize("launcher.menu.setup", nil)
+    }
+
+    override init(style: UITableView.Style) {
+        super.init(style: style)
+        title = localize("launcher.menu.setup", nil)
+    }
+
     override init(nibName nibNameOrNil: String?, bundle nibBundleOrNil: Bundle?) {
         super.init(nibName: nibNameOrNil, bundle: nibBundleOrNil)
         title = localize("launcher.menu.setup", nil)

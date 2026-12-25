@@ -40,7 +40,7 @@ class ModrinthAPI: ModpackAPI {
         }
         var records = [NSDictionary]()
         for name in ModrinthSearchFilters.categories(
-            fromTags: responseArray as [Any], contentType: type) {
+            fromTags: Array(responseArray), contentType: type) {
             records.append(["id": name, "slug": name] as NSDictionary)
         }
         return records
@@ -110,7 +110,7 @@ class ModrinthAPI: ModpackAPI {
         // Search facets describe projects; only version tags prove this
         // particular version matches both filters.
         return ModrinthSearchFilters.versions(
-            responseArray as [Any], matchingFilters: filters)
+            Array(responseArray), matchingFilters: filters)
     }
 
     @objc(versionsForFileHashes:)

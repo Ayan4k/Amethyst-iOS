@@ -291,7 +291,7 @@ final class LauncherPrefContCfgViewController: UITableViewController,
         }
     }
 
-    private func actionMenuSave(exit: Bool) {
+    private func presentSaveMenu(exit: Bool) {
         let controller = UIAlertController(
             title: localize("custom_controls.control_menu.save", nil),
             message: exit ? localize("custom_controls.control_menu.exit.warn", nil) : "",
@@ -346,7 +346,7 @@ final class LauncherPrefContCfgViewController: UITableViewController,
     }
 
     @objc private func actionMenuSave() {
-        actionMenuSave(exit: false)
+        presentSaveMenu(exit: false)
     }
 
     @objc private func exitButtonSelector() {
@@ -354,7 +354,7 @@ final class LauncherPrefContCfgViewController: UITableViewController,
         if currentMappings?.isEqual(to: parseJSONFromFile(gamepadPath) as! [AnyHashable: Any]) == true {
             dismissModalViewController()
         } else {
-            actionMenuSave(exit: true)
+            presentSaveMenu(exit: true)
         }
     }
 }
