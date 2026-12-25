@@ -964,7 +964,8 @@ public class UZKArchive: NSObject {
 
     // MARK: Iteration
 
-    @objc(performOnFilesInArchive:error:)
+    // No @objc: closure parameter with UnsafeMutablePointer<ObjCBool>
+    // is not representable in Objective-C. Callers are Swift.
     public func performOnFilesInArchive(
         _ action: (UZKFileInfo, UnsafeMutablePointer<ObjCBool>) -> Void) throws {
         lock.lock()
@@ -981,7 +982,7 @@ public class UZKArchive: NSObject {
         }
     }
 
-    @objc(performOnDataInArchive:error:)
+    // No @objc: see performOnFilesInArchive above.
     public func performOnDataInArchive(
         _ action: (UZKFileInfo, Data, UnsafeMutablePointer<ObjCBool>) -> Void) throws {
         lock.lock()

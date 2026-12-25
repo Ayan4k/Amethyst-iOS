@@ -48,8 +48,6 @@ set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -rpath @executable_p
 
 # ANGLE wrapper for 1.17+
 add_library(tinygl4angle SHARED
-  external/gl4es/string_utils.c
-  external/gl4es/tinygl4angle.c
 )
 
 target_link_libraries(tinygl4angle
@@ -71,17 +69,13 @@ add_executable(AngelAuraAmethyst
   dyld_patch_platform.c
   sdl3_hook.c
   sdl3_gl_layer.c
-  jit/wg_loopback.c
-  external/fishhook/fishhook.c
 
 
   ctxbridges/gl_bridge.c
   ctxbridges/osm_bridge.c
   ctxbridges/vk_bridge.c
-  ctxbridges/vk_preflight.c
 
 
-  external/mach/mach_excServer.c
 
 
 
@@ -356,19 +350,13 @@ set_source_files_properties(
   dyld_patch_platform.c
   sdl3_hook.c
   sdl3_gl_layer.c
-  jit/wg_loopback.c
-  external/fishhook/fishhook.c
   ctxbridges/gl_bridge.c
   ctxbridges/osm_bridge.c
   ctxbridges/vk_bridge.c
-  ctxbridges/vk_preflight.c
-  external/mach/mach_excServer.c
   egl_bridge.c
   input_bridge_v3.c
   awt_xawt/empty.c
   awt_xawt/xawt_fake.c
-  external/gl4es/string_utils.c
-  external/gl4es/tinygl4angle.c
   PROPERTIES COMPILE_OPTIONS "-x;c;-fno-objc-arc")
 
 # force_load: classes reached only by name (SceneDelegate from

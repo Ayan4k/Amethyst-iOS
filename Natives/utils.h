@@ -99,7 +99,8 @@ void AMBeginHeadlessInstaller(void (^completion)(int exitCode));
 bool AMFinishHeadlessInstaller(int exitCode);
 bool AMHeadlessInstallerIsActive(void);
 
-NSString* _Nonnull localize(NSString* _Null_unspecified key, NSString* _Null_unspecified comment);
+// localize() is defined in utils.swift (@_cdecl); declaring it here
+// gives Swift a conflicting imported declaration (wrong linkage).
 NSMutableDictionary* parseJSONFromFile(NSString *path);
 NSError* saveJSONToFile(NSDictionary *dict, NSString *path);
 void customNSLog(const char *file, int lineNumber, const char *functionName, NSString *format, ...);
@@ -111,7 +112,8 @@ CGFloat MathUtils_dist(CGFloat x1, CGFloat y1, CGFloat x2, CGFloat y2);
 CGFloat MathUtils_map(CGFloat x, CGFloat in_min, CGFloat in_max, CGFloat out_min, CGFloat out_max);
 CGFloat dpToPx(CGFloat dp);
 CGFloat pxToDp(CGFloat px);
-void setButtonPointerInteraction(UIButton *button);
+// setButtonPointerInteraction() is defined in utils.swift (@_cdecl);
+// see localize() above.
 void _CGDataProviderReleaseBytePointerCallback(void *info,const void *pointer);
 
 jboolean attachThread(bool isAndroid, JNIEnv** secondJNIEnvPtr);

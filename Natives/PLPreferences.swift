@@ -278,7 +278,7 @@ final class PLPreferences: NSObject {
         }
         guard let dict = pref.object(forKey: section) as? NSDictionary
         else { return nil }
-        let copy = NSMutableDictionary(dictionary: dict as! [AnyHashable: Any])
+        let copy = NSMutableDictionary(dictionary: dict)
         pref.setObject(copy, forKey: section as NSString)
         return copy
     }
@@ -347,7 +347,7 @@ final class PLPreferences: NSObject {
                let immutable = java?.object(forKey: "java_homes")
                 as? NSDictionary {
                 javaHomes = NSMutableDictionary(
-                    dictionary: immutable as! [AnyHashable: Any])
+                    dictionary: immutable)
             }
             if let javaHomes, javaHomes.object(forKey: "25") == nil {
                 javaHomes.setObject("internal", forKey: "25" as NSString)

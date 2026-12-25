@@ -222,6 +222,11 @@ func amLocalize(_ key: NSString, _ comment: NSString?) -> NSString {
     return value as NSString
 }
 
+func localize(_ key: String?, _ comment: String?) -> String {
+    guard let key else { return "" }
+    return amLocalize(key as NSString, comment as NSString?) as String
+}
+
 // MARK: - Math / display
 
 @_cdecl("MathUtils_dist")
@@ -250,9 +255,16 @@ func amPxToDp(_ px: CGFloat) -> CGFloat {
     return px / screenScale
 }
 
+func setButtonPointerInteraction(_ button: UIButton) {
+    amSetButtonPointerInteraction(button)
+}
+
 @_cdecl("setButtonPointerInteraction")
-func amSetButtonPointerInteraction(_ button: Unmanaged<UIButton>) {
-    let button = button.takeUnretainedValue()
+func amSetButtonPointerInteractionC(_ button: Unmanaged<UIButton>) {
+    amSetButtonPointerInteraction(button.takeUnretainedValue())
+}
+
+func amSetButtonPointerInteraction(_ button: UIButton) {
     button.isPointerInteractionEnabled = true
     button.pointerStyleProvider = { button, proposedEffect, proposedShape in
         let preview = UITargetedPreview(view: button)

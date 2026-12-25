@@ -84,7 +84,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
         let whenNotInGame: PrefEnableCondition = { [weak self] in
             return self?.navigationController != nil
         }
-        prefContents = [
+        prefContents = ([
             [
                 // General settings
                 NSDictionary(dictionary: ["icon": "cube"] as [AnyHashable: Any]),
@@ -815,7 +815,7 @@ open class LauncherPreferencesViewController: PLPrefTableViewController, PHPicke
                  "type": value(forKey: "typeSwitch") as Any
                 ] as [AnyHashable: Any])
             ]
-        ]
+        ] as [[NSDictionary]])
 
         // Customization lives in the sidebar, above Share Log, not as a
         // section inside Settings (Mohamed, 2026-12-20). The appearance
