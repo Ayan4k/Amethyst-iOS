@@ -322,7 +322,7 @@ public func mcl_seam_tile(_ sPtr: UnsafeMutableRawPointer?, _ encPtr: UnsafeMuta
             var e: Error?
             do {
                 s.tilePso = try s.ctx.device.makeRenderPipelineState(tileDescriptor: d,
-                    options: [], reflection: nil)
+                    options: []).0
             } catch {
                 e = error
             }

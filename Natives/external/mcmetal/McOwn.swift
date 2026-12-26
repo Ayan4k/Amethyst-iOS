@@ -860,7 +860,7 @@ private func ownPipeline(_ w: Own, _ enc: Enc, _ cutout: Int32, _ err: UnsafeMut
             }
             md.depthAttachmentPixelFormat = pd.depthAttachmentPixelFormat
             do {
-                pso = try w.ctx.device.makeRenderPipelineState(meshDescriptor: md, options: [], reflection: nil)
+                pso = try w.ctx.device.makeRenderPipelineState(descriptor: md, options: []).0
             } catch {
                 e = error
             }
