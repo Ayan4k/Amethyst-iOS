@@ -509,7 +509,7 @@ func mc_pipeline_new(_ ctx: Ctx, _ vlib: MTLLibrary?, _ vname: UnsafePointer<CCh
         var i = 0
         let buffers = desc[i]; i += 1
         for _ in 0..<buffers {
-            let l = vd.layouts[Int(desc[i])]
+            let l = vd.layouts[Int(desc[i])]!
             l.stride = Int(desc[i + 1])
             if desc[i + 2] > 0 {
                 l.stepFunction = .perInstance
@@ -519,7 +519,7 @@ func mc_pipeline_new(_ ctx: Ctx, _ vlib: MTLLibrary?, _ vname: UnsafePointer<CCh
         }
         let attributes = desc[i]; i += 1
         for _ in 0..<attributes {
-            let ad = vd.attributes[Int(desc[i])]
+            let ad: MTLVertexAttributeDescriptor = vd.attributes[Int(desc[i])]
             ad.bufferIndex = Int(desc[i + 1])
             ad.offset = Int(desc[i + 2])
             ad.format = mcEnum(desc[i + 3], .invalid)
@@ -528,7 +528,7 @@ func mc_pipeline_new(_ ctx: Ctx, _ vlib: MTLLibrary?, _ vname: UnsafePointer<CCh
         if buffers > 0 { pd.vertexDescriptor = vd }
         let colors = desc[i]; i += 1
         for c in 0..<colors {
-            let cd = pd.colorAttachments[Int(c)]
+            let cd: MTLRenderPipelineColorAttachmentDescriptor = pd.colorAttachments[Int(c)]
             cd.pixelFormat = mcEnum(desc[i], .invalid)
             cd.writeMask = MTLColorWriteMask(rawValue: UInt(UInt32(bitPattern: desc[i + 1])))
             cd.isBlendingEnabled = desc[i + 2] != 0
@@ -961,7 +961,7 @@ private func endRender(_ enc: Enc) {
         if let color = enc.colors[i] {
             render.setColorStoreAction(
                 ((enc.dead >> UInt32(i)) & 1) != 0 || color.storageMode == .memoryless ? .dontCare : .store,
-                atIndex: i)
+                index: i)
         }
     }
     if enc.depth != nil {
