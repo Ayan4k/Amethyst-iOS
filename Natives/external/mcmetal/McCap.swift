@@ -38,7 +38,7 @@ func mcc_texture_info(_ tPtr: UnsafeMutableRawPointer?, _ out: UnsafeMutablePoin
     out[5] = Int64(t?.arrayLength ?? 0)
     out[6] = Int64(t?.usage.rawValue ?? 0)
     out[7] = Int64(t?.storageMode.rawValue ?? 0)
-    let p = t?.parentTexture
+    let p = t?.parent
     out[8] = p != nil ? 1 : 0
     out[9] = p != nil ? Int64(t!.parentRelativeLevel) : 0
     out[10] = p != nil ? Int64(p!.mipmapLevelCount) : 0
@@ -236,7 +236,7 @@ private func texelBytes(_ f: MTLPixelFormat) -> Int32 {
     case .r8Unorm: return 1
     case .rg8Unorm, .r16Float: return 2
     case .rgba8Unorm, .rgba8Unorm_srgb, .bgra8Unorm, .bgra8Unorm_srgb,
-         .r32Float, .depth32Float, .rgb10A2Unorm, .rg16Float,
+         .r32Float, .depth32Float, .rgb10a2Unorm, .rg16Float,
          .r32Uint, .rg11b10Float:
         return 4
     case .rgba16Float, .rg32Float, .depth32Float_stencil8: return 8
