@@ -371,14 +371,86 @@ set_source_files_properties(
 
 # force_load: classes reached only by name (SceneDelegate from
 # Info.plist, view controllers from Swift code) must not be dropped
-# from the static archive. Swift objects carry autolink directives for
-# the overlays they import; the runtime search path plus libswiftCore
-# covers the rest. iOS 14 ships the Swift runtime in the OS, so no
-# dylibs are embedded (verify with scripts/check-bundle-deps.py).
+# from the static archive. iOS 14 ships the Swift runtime in the OS,
+# so no dylibs are embedded (verify with scripts/check-bundle-deps.py).
+#
+# The executable links with clang/CMake, not the swiftc driver, so
+# nothing adds the Swift library search paths for us. Two different
+# places are needed:
+#   * ${CMAKE_OSX_SYSROOT}/usr/lib/swift -- the SDK .tbd overlays
+#     (libswiftCore, libswiftFoundation, ...) the Swift objects'
+#     autolink directives name.
+#   * <toolchain>/usr/lib/swift/iphoneos -- the static back-deployment
+#     compatibility archives (libswiftCompatibility56.a,
+#     libswiftCompatibilityConcurrency.a, ...). These are NOT in the
+#     SDK: with a 14.0 deployment target the objects reference
+#     __swift_FORCE_LOAD_$_swiftCompatibility56 / ...Concurrency and
+#     autolink -lswiftCompatibility56 etc., which ld cannot find
+#     without this -L (Test build 140). Derive it from AME_SWIFTC
+#     (.../XcodeDefault.xctoolchain/usr/bin/swiftc); if that is a shim
+#     (e.g. /usr/bin/swiftc), fall back to the runtimeLibraryPaths
+#     swiftc itself reports for the target.
+get_filename_component(AME_SWIFT_BIN_DIR "${AME_SWIFTC}" DIRECTORY)
+get_filename_component(AME_SWIFT_USR_DIR "${AME_SWIFT_BIN_DIR}" DIRECTORY)
+set(AME_SWIFT_TOOLCHAIN_LIB "${AME_SWIFT_USR_DIR}/lib/swift/iphoneos")
+if(NOT EXISTS "${AME_SWIFT_TOOLCHAIN_LIB}/libswiftCompatibility56.a")
+  execute_process(
+    COMMAND "${AME_SWIFTC}" -print-target-info
+      -target "arm64-apple-ios${CMAKE_OSX_DEPLOYMENT_TARGET}"
+      -sdk "${CMAKE_OSX_SYSROOT}"
+    OUTPUT_VARIABLE AME_SWIFT_TARGET_INFO
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET)
+  # runtimeLibraryPaths is a JSON array; pull every quoted path out of
+  # it and keep the first one holding the compatibility archive.
+  string(REGEX MATCH "\"runtimeLibraryPaths\"[^]]*]" AME_SWIFT_RUNTIME_PATHS
+    "${AME_SWIFT_TARGET_INFO}")
+  string(REGEX MATCHALL "\"[^\"]+\"" AME_SWIFT_RUNTIME_PATH_LIST
+    "${AME_SWIFT_RUNTIME_PATHS}")
+  foreach(AME_SWIFT_RUNTIME_PATH ${AME_SWIFT_RUNTIME_PATH_LIST})
+    string(REPLACE "\"" "" AME_SWIFT_RUNTIME_PATH "${AME_SWIFT_RUNTIME_PATH}")
+    if(EXISTS "${AME_SWIFT_RUNTIME_PATH}/libswiftCompatibility56.a")
+      set(AME_SWIFT_TOOLCHAIN_LIB "${AME_SWIFT_RUNTIME_PATH}")
+      break()
+    endif()
+  endforeach()
+endif()
+if(NOT EXISTS "${AME_SWIFT_TOOLCHAIN_LIB}/libswiftCompatibility56.a")
+  message(FATAL_ERROR "libswiftCompatibility56.a not found under "
+    "${AME_SWIFT_TOOLCHAIN_LIB} (AME_SWIFTC=${AME_SWIFTC}): the Swift "
+    "objects autolink the back-deployment compatibility libraries, "
+    "which live in the toolchain, not the SDK.")
+endif()
+
+# Link the compatibility archives explicitly as well as via the
+# objects' autolink directives, so the __swift_FORCE_LOAD_$_ symbols
+# resolve even if an autolink entry is dropped. Only the ones the
+# toolchain actually ships (Packs arrived with Swift 6).
+set(AME_SWIFT_COMPAT_LIBS "")
+foreach(AME_SWIFT_COMPAT_LIB
+    swiftCompatibility56
+    swiftCompatibilityConcurrency
+    swiftCompatibilityDynamicReplacements
+    swiftCompatibilityPacks)
+  if(EXISTS "${AME_SWIFT_TOOLCHAIN_LIB}/lib${AME_SWIFT_COMPAT_LIB}.a")
+    list(APPEND AME_SWIFT_COMPAT_LIBS "-l${AME_SWIFT_COMPAT_LIB}")
+  endif()
+endforeach()
+
 target_link_libraries(AngelAuraAmethyst
   "-Wl,-force_load,${AME_SWIFT_ARCHIVE}"
   "-L${CMAKE_OSX_SYSROOT}/usr/lib/swift"
+  "-L${AME_SWIFT_TOOLCHAIN_LIB}"
   "-lswiftCore"
+  ${AME_SWIFT_COMPAT_LIBS}
+  # Frameworks the Swift sources import that were only reachable
+  # transitively/autolink before; name them so the link does not
+  # depend on autolink framework entries surviving.
+  "-framework Foundation"
+  "-framework Metal"
+  "-framework MetalKit"
+  "-framework CoreVideo"
+  "-framework CryptoKit"
   "-Wl,-rpath,/usr/lib/swift")
 
 set_target_properties(AngelAuraAmethyst PROPERTIES
