@@ -494,7 +494,7 @@ func mc_pipeline_new(_ ctx: Ctx, _ vlib: MTLLibrary?, _ vname: UnsafePointer<CCh
                      _ flib: MTLLibrary?, _ fname: UnsafePointer<CChar>?,
                      _ desc: UnsafePointer<Int32>?,
                      _ err: UnsafeMutablePointer<CChar>?, _ errCap: Int32) -> MTLRenderPipelineState? {
-    autoreleasepool {
+    autoreleasepool { () -> MTLRenderPipelineState? in
         guard let desc else { return nil }
         let vnameStr = vname.map { String(cString: $0) } ?? ""
         let fnameStr = fname.map { String(cString: $0) } ?? ""
@@ -961,7 +961,7 @@ private func endRender(_ enc: Enc) {
         if let color = enc.colors[i] {
             render.setColorStoreAction(
                 ((enc.dead >> UInt32(i)) & 1) != 0 || color.storageMode == .memoryless ? .dontCare : .store,
-                at: i)
+                atIndex: i)
         }
     }
     if enc.depth != nil {
@@ -1226,7 +1226,7 @@ func mc_profile_begin(_ enc: Enc, _ maxEncoders: Int32) -> Int32 {
             // calibrated once: the rate in mc_profile_read only gets better with a longer baseline, and the encoder log's absolute times
             // (mc_profile_read_abs) stay comparable across submits
             if profileGpu0 == 0 {
-                device.sampleTimestamps(&profileCpu0, gpuTimestamp: &profileGpu0)
+                (profileCpu0, profileGpu0) = device.sampleTimestamps()
             }
             return enc.samples != nil ? 1 : 0
         }
@@ -1247,7 +1247,7 @@ func mc_profile_end(_ enc: Enc, _ count: UnsafeMutablePointer<Int32>?) -> MTLCou
 func mc_profile_read(_ ctx: Ctx, _ s: MTLCounterSampleBuffer?, _ count: Int32,
                      _ out: UnsafeMutablePointer<Double>?) {
     var cpu1: UInt64 = 0, gpu1: UInt64 = 0
-    ctx.device.sampleTimestamps(&cpu1, gpuTimestamp: &gpu1)
+    (cpu1, gpu1) = ctx.device.sampleTimestamps()
     // Timestamps are in GPU ticks; the CPU side of the calibration pair is in nanoseconds.
     let usPerTick = Double(cpu1 &- profileCpu0) / Double(gpu1 &- profileGpu0) / 1000.0
     autoreleasepool {
@@ -1275,7 +1275,7 @@ func mc_profile_read(_ ctx: Ctx, _ s: MTLCounterSampleBuffer?, _ count: Int32,
 func mc_profile_read_abs(_ ctx: Ctx, _ s: MTLCounterSampleBuffer?, _ count: Int32,
                          _ out: UnsafeMutablePointer<Double>?) {
     var cpu1: UInt64 = 0, gpu1: UInt64 = 0
-    ctx.device.sampleTimestamps(&cpu1, gpuTimestamp: &gpu1)
+    (cpu1, gpu1) = ctx.device.sampleTimestamps()
     let usPerTick = Double(cpu1 &- profileCpu0) / Double(gpu1 &- profileGpu0) / 1000.0
     autoreleasepool {
         guard let s, let out, count > 0 else { return }
@@ -1599,7 +1599,7 @@ private func keptPass(_ enc: Enc, _ count: Int32, _ colors: [MTLTexture?],
     let was = enc.cpuPassColors
     for i in 0..<Int(was) {
         if i < Int(count) && colors[i] != nil { continue }
-        let c = rp.colorAttachments[i]
+        let c = rp.colorAttachments[i]!
         c.texture = nil
         c.loadAction = .dontCare
         c.storeAction = .dontCare
@@ -1653,7 +1653,7 @@ func mc_render_begin(_ enc: Enc, _ count: Int32, _ colors: [MTLTexture?],
         let rp = cpuPass != 0 ? keptPass(enc, count, colors, depth) : MTLRenderPassDescriptor()  // opt-in
         for i in 0..<Int(count) {
             guard let color = colors[i] else { continue }
-            let c = rp.colorAttachments[i]
+            let c = rp.colorAttachments[i]!
             c.texture = color
             let cl = clears! + i * 5
             // cl[0]: 0 load, 1 clear, 2 don't care (the pass overwrites every pixel; mcopt.metal.pack's full-screen passes).
@@ -1731,7 +1731,7 @@ func mc_pass_test(_ enc: Enc, _ nIn: Int32, _ mode: Int32) {
             }
             var group: Int32 = -1
             if let samples = enc.samples, enc.sampleCount + 4 <= Int32(samples.sampleCount) {
-                let sd = rp.sampleBufferAttachments[0]
+                let sd = rp.sampleBufferAttachments[0]!
                 sd.sampleBuffer = samples
                 sd.startOfVertexSampleIndex = Int(enc.sampleCount)
                 sd.endOfVertexSampleIndex = Int(enc.sampleCount) + 1

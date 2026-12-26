@@ -475,7 +475,7 @@ private func opInit(_ w: Own) {
             d.sampleCount = OP_SLOTS * 2
             opBuf[i] = try? device.makeCounterSampleBuffer(descriptor: d)
         }
-        device.sampleTimestamps(&opCpu0, gpuTimestamp: &opGpu0)
+        (opCpu0, opGpu0) = device.sampleTimestamps()
     }
     if opBuf[0] == nil { opOn = 0 }
 }
@@ -490,7 +490,7 @@ private func opNewFrame(_ w: Own) {
     if opUsed[r] != 0 {
         var cpu1: MTLTimestamp = 0
         var gpu1: MTLTimestamp = 0
-        w.ctx.device.sampleTimestamps(&cpu1, gpuTimestamp: &gpu1)
+        (cpu1, gpu1) = w.ctx.device.sampleTimestamps()
         let usPerTick = Double(cpu1 - opCpu0) / Double(gpu1 - opGpu0) / 1000.0
         autoreleasepool {
             if let data = try? opBuf[r]!.resolveCounterRange(0..<(OP_SLOTS * 2)) {

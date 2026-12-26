@@ -482,7 +482,7 @@ public func mcl_cull_time_slot(_ lPtr: UnsafeMutableRawPointer?, _ slot: Int32) 
                     d.storageMode = .shared
                     d.sampleCount = Int(CULL_SLOTS * 2)
                     l.cullTimes = try? device.makeCounterSampleBuffer(descriptor: d)
-                    device.sampleTimestamps(&l.cullCpu0, gpuTimestamp: &l.cullGpu0)
+                    (l.cullCpu0, l.cullGpu0) = device.sampleTimestamps()
                     break
                 }
             }
@@ -500,7 +500,7 @@ public func mcl_cull_time_read(_ lPtr: UnsafeMutableRawPointer?, _ slot: Int32) 
     guard let cullTimes = l.cullTimes, slot >= 0, slot < CULL_SLOTS else { return -1 }
     var cpu1: MTLTimestamp = 0
     var gpu1: MTLTimestamp = 0
-    l.ctx.device.sampleTimestamps(&cpu1, gpuTimestamp: &gpu1)
+    (cpu1, gpu1) = l.ctx.device.sampleTimestamps()
     // (timestamps are in GPU ticks; the CPU side of the calibration pair is in nanoseconds)
     if gpu1 <= l.cullGpu0 || cpu1 <= l.cullCpu0 { return -1 }
     let nsPerTick = Double(cpu1 - l.cullCpu0) / Double(gpu1 - l.cullGpu0)
