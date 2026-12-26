@@ -638,7 +638,8 @@ func mcr_vt_open(_ ctxPtr: UnsafeMutableRawPointer?, _ source: UnsafePointer<CCh
         _ = posix_spawnattr_init(&sa)
         _ = posix_spawnattr_setflags(&sa, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT))  // only 0-2 go to the child
         // environ is not exposed to Swift unambiguously; read the C variable itself through dlsym.
-        let environPtr = dlsym(RTLD_DEFAULT, "environ")?
+        // RTLD_DEFAULT is (void *)-2 on Darwin and isn't imported into Swift.
+        let environPtr = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "environ")?
             .assumingMemoryBound(to: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>.self).pointee
         let rc = posix_spawn(&v.ffmpeg, ffmpeg, &fa, &sa, argv, environPtr.map { UnsafePointer($0) })
         _ = posix_spawn_file_actions_destroy(&fa)
