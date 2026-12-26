@@ -6,6 +6,12 @@
 #include <objc/objc.h>
 #include <objc/runtime.h>
 
+// objc_autoreleasePoolPush/Pop are runtime SPI: no public header declares
+// them (<objc/objc.h> and <objc/runtime.h> do not), so declare them here,
+// same as NSExtensionMain below.
+extern void *objc_autoreleasePoolPush(void);
+extern void objc_autoreleasePoolPop(void *pool);
+
 extern int NSExtensionMain(int argc, char *argv[]);
 
 int main(int argc, char *argv[]) {
