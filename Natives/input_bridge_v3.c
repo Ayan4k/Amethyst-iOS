@@ -28,7 +28,7 @@
  * Headers deliberately NOT included, with the needed declarations
  * repeated below instead:
  *  - utils.h / ios_uikit_bridge.h / VulkanSurface.h: #import UIKit.
- *    Only the NSLog/NSDebugLog macros, the ACTION_*/EVENT_TYPE_*
+ *    Only the NSLog/NSDebugLog macros, the ACTION_ and EVENT_TYPE_
  *    constants, openLink, MathUtils_map, DeviceHasJITFlags,
  *    pojavWaitForAppForeground, UIKit_accessClipboard and
  *    AMReadVulkanGeometry are needed here.
@@ -44,6 +44,14 @@
  */
 
 #include <assert.h>
+// Darwin's assert() expands to __assert_rtn, but its declaration in
+// <assert.h> is not visible in every include order/feature-test
+// combination this file is compiled with (Test build 139: implicit
+// declaration at the assert in hackFix18LWJGL). Redeclaring it with
+// the exact Darwin signature is compatible where <assert.h> already
+// declared it, and supplies it where it did not.
+void __assert_rtn(const char *, const char *, int, const char *)
+    __attribute__((__noreturn__));
 #include <dlfcn.h>
 #include <libgen.h>
 #include <math.h>
