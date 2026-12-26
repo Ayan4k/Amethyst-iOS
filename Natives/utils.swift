@@ -50,28 +50,30 @@ func amPojavWaitForAppForeground() {
 
 // MARK: - Entitlements / JIT state
 
+// Create/Copy-rule results cross as Unmanaged and are taken with
+// takeRetainedValue(), so ARC owns the +1 and releases it exactly
+// once (same pattern as HostManagerBridge.swift). Returning CFTypeRef
+// directly and also calling CFRelease by hand double-released both
+// objects: ARC released them again at scope exit, which crashed
+// Test build 147 at launch in swift_unknownObjectRelease right after
+// "[Pre-init] Entitlements availability:".
 @_silgen_name("SecTaskCreateFromSelf")
-private func SecTaskCreateFromSelf(_ allocator: CFAllocator?) -> CFTypeRef?
+private func SecTaskCreateFromSelf(_ allocator: CFAllocator?) -> Unmanaged<CFTypeRef>?
 @_silgen_name("SecTaskCopyValueForEntitlement")
 private func SecTaskCopyValueForEntitlement(_ task: CFTypeRef,
                                             _ entitlement: NSString,
-                                            _ error: UnsafeMutablePointer<CFError?>?) -> CFTypeRef?
-// CFRelease is unavailable in Swift (ARC); declare it directly so the
-// Create/Copy-rule references above are released exactly once.
-@_silgen_name("CFRelease")
-private func amCFRelease(_ cf: CFTypeRef)
+                                            _ error: UnsafeMutablePointer<CFError?>?) -> Unmanaged<CFTypeRef>?
 
 func amGetEntitlementValue(_ key: NSString) -> ObjCBool {
-    guard let secTask = SecTaskCreateFromSelf(nil) else { return ObjCBool(false) }
-    let value = SecTaskCopyValueForEntitlement(secTask, key, nil)
-    amCFRelease(secTask)
-    guard let value = value else {
+    guard let secTask = SecTaskCreateFromSelf(nil)?.takeRetainedValue() else {
         return ObjCBool(false)
     }
-    // read it before the release, the old order touched freed memory
+    guard let value = SecTaskCopyValueForEntitlement(secTask, key, nil)?
+        .takeRetainedValue() else {
+        return ObjCBool(false)
+    }
     let object = value as AnyObject
     let result = !(object is NSNumber) || (object as! NSNumber).boolValue
-    amCFRelease(value)
     return ObjCBool(result)
 }
 
