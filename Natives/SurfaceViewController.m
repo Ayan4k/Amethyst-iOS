@@ -1535,14 +1535,7 @@ static void AMHudDisableAllMetalLayers(void) {
     virtualMouseFrame.origin = CGPointMake(x * size.width, y * size.height);
     [self positionVirtualMouse];
 
-    // Match the units used by CallbackBridge_nativeSendCursorPos. Vulkan
-    // normalizes by its logical size and input scale, other paths by window size.
-    RenderSurfaceGeometry geometry;
-    if (AmethystSDL3InputActive() && AMReadVulkanGeometry(&geometry)) {
-        CGFloat scale = geometry.screenScale * geometry.resolutionScale;
-        CallbackBridge_nativeSendCursorPos(event, x * geometry.logicalWidth * scale,
-                                           y * geometry.logicalHeight * scale);
-    } else if (windowWidth > 0 && windowHeight > 0) {
+    if (windowWidth > 0 && windowHeight > 0) {
         CallbackBridge_nativeSendCursorPos(event, x * windowWidth, y * windowHeight);
     }
 }
