@@ -1100,13 +1100,13 @@ void AmethystSDL3ForwardText(NSString *text) {
 }
 
 // Use a static callback on iOS so registering a hint needs no executable Java trampoline.
-static void AMMouseTouchHint(void *context, const char *name, const char *oldValue, const char *value) {
-    AmethystSDL3ForwardInput(AM_SDL_INPUT_TOUCH_HINT, !oldValue && value && strcmp(value, "0") == 0, 0, 0, 0, 0, 0);
+static void AMTouchControllerHint(void *context, const char *name, const char *oldValue, const char *value) {
+    AmethystSDL3ForwardInput(AM_SDL_INPUT_TOUCH_HINT, value && strcmp(value, "1") == 0, 0, 0, 0, 0, 0);
 }
 
 JNIEXPORT jlong JNICALL
-Java_org_lwjgl_sdl_SDL3Bridge_nativeMouseTouchCallback(JNIEnv *env, jclass clazz) {
-    return (jlong)(uintptr_t)AMMouseTouchHint;
+Java_org_lwjgl_sdl_SDL3Bridge_nativeTouchHintCallback(JNIEnv *env, jclass clazz) {
+    return (jlong)(uintptr_t)AMTouchControllerHint;
 }
 
 JNIEXPORT void JNICALL

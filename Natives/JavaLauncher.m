@@ -1138,7 +1138,8 @@ static int launchJVMInternal(NSString *username, id launchTarget, int width, int
             }
             margv[++margc] = "-Damethyst.sdl.directTouch=false";
         } else {
-            // Keep the previous adapter JAR working during migration.
+            // TouchController otherwise tries its platform-specific iOS backend first.
+            setenv("TOUCHCONTROLLER_PREFER_SDL_PLATFORM", "1", 0);
             margv[++margc] = "-Damethyst.sdl.directTouch=true";
         }
     }
