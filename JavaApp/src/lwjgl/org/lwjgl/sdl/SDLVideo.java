@@ -1359,6 +1359,7 @@ public class SDLVideo {
    }
 
    public static boolean nSDL_GL_LoadLibrary(long path) {
+      if (SDL3GLContext.BUNDLED_MOBILEGL) return SDL3GLContext.nativeLoadMobileGL();
       long __functionAddress = SDLVideo.Functions.GL_LoadLibrary;
       // minecraft's opengl backend hands SDL the path of the gl library lwjgl found. ios SDL never
       // takes a path here (it refuses with "iOS GL Load Library just here for compatibility", or
@@ -1398,6 +1399,7 @@ public class SDLVideo {
    }
 
    public static long nSDL_GL_GetProcAddress(long proc) {
+      if (SDL3GLContext.BUNDLED_MOBILEGL) return SDL3GLContext.nativeMobileGLProc(proc);
       long __functionAddress = SDLVideo.Functions.GL_GetProcAddress;
       long zinkAddress = SDL3GLContext.zinkProc(proc);
       if (zinkAddress != 0L) {
@@ -1468,6 +1470,7 @@ public class SDLVideo {
    }
 
    public static void SDL_GL_UnloadLibrary() {
+      if (SDL3GLContext.BUNDLED_MOBILEGL) return;
       long __functionAddress = SDLVideo.Functions.GL_UnloadLibrary;
       if (SDL3GLContext.zink()) {
          // zink's library is loaded by amethyst, SDL has nothing of its own to unload

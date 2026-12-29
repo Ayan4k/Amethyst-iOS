@@ -64,6 +64,7 @@ final class SDL3GLContext {
     private static int swapInterval = 1;
     private static int swaps;
 
+    private static long fnGetCurrentContext;
     private static long fnGetDisplay, fnInitialize, fnBindAPI, fnChooseConfig, fnCreateContext, fnDestroyContext;
     private static long fnCreatePlatformWindowSurface, fnDestroySurface, fnMakeCurrent, fnSwapBuffers, fnSwapInterval, fnGetError;
 
@@ -89,6 +90,12 @@ final class SDL3GLContext {
     static boolean active() {
         return zink() || mobilegl();
     }
+
+    // Limit this to the bundled driver. Preserve custom library paths and SDL overrides.
+    static final boolean BUNDLED_MOBILEGL = SDL3Config.GL_MOBILEGL && !SDL3Config.GL_SDL_PROC
+            && "libMobileGL.dylib".equals(System.getProperty("org.lwjgl.opengl.libname"));
+    static native boolean nativeLoadMobileGL();
+    static native long nativeMobileGLProc(long name);
 
     private static boolean mobilegl() {
         if (!SDL3Config.GL_MOBILEGL || eglFailed) {
@@ -260,10 +267,13 @@ final class SDL3GLContext {
         if (eglFailed) {
             return false;
         }
-        FunctionProvider p = SDL3GL.provider();
+        FunctionProvider p = BUNDLED_MOBILEGL
+                ? name -> nativeMobileGLProc(MemoryUtil.memAddress(name))
+                : SDL3GL.provider();
         if (p == null) {
             return fail("the LWJGL gl library isn't loaded, can't find MobileGL's EGL");
         }
+        if (BUNDLED_MOBILEGL) fnGetCurrentContext = p.getFunctionAddress("eglGetCurrentContext");
         fnGetDisplay = p.getFunctionAddress("eglGetDisplay");
         fnInitialize = p.getFunctionAddress("eglInitialize");
         fnBindAPI = p.getFunctionAddress("eglBindAPI");
@@ -705,7 +715,9 @@ final class SDL3GLContext {
                 setError("no gl surface for the window");
                 return false;
             }
-            if (cur[1] == context && cur[0] == target) {
+            // LWJGL can drop the current EGL context without updating our thread-local pair.
+            if (cur[1] == context && cur[0] == target &&
+                    (!BUNDLED_MOBILEGL || (fnGetCurrentContext != 0 && JNI.invokeP(fnGetCurrentContext) == context))) {
                 return true;
             }
             if (JNI.invokePPPPI(dpy, w.surface, w.surface, context, fnMakeCurrent) == 0) {

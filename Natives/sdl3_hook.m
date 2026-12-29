@@ -132,6 +132,40 @@ static void AMZinkEnsureSize(void) {
     NSLog(@"[ZinkBridge] window size was unset, using %dx%d until the surface view lays out", w, h);
 }
 
+// RenderPearl can replace LWJGL's GL provider with SDL's own proc callback.
+// Keep one independent reference while EGL contexts or GL pointers can be live.
+static void *AMMobileGLLibrary(void) {
+    static dispatch_once_t once;
+    static void *library;
+    dispatch_once(&once, ^{
+        NSString *path = [NSBundle.mainBundle.privateFrameworksPath
+                          stringByAppendingPathComponent:@RENDERER_NAME_MOBILEGL];
+        library = dlopen(path.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL | RTLD_FIRST);
+        if (!library) NSLog(@"[MobileGL] Cannot load bundled driver: %s", dlerror());
+    });
+    return library;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_org_lwjgl_sdl_SDL3GLContext_nativeLoadMobileGL(JNIEnv *env, jclass clazz) {
+    return AMMobileGLLibrary() != NULL;
+}
+
+JNIEXPORT jlong JNICALL
+Java_org_lwjgl_sdl_SDL3GLContext_nativeMobileGLProc(JNIEnv *env, jclass clazz, jlong name) {
+    const char *symbol = (const char *)(uintptr_t)name;
+    if (!symbol || (strncmp(symbol, "gl", 2) && strncmp(symbol, "egl", 3))) return 0;
+    void *library = AMMobileGLLibrary();
+    if (!library) return 0;
+    void *address = dlsym(library, symbol);
+    if (!address && !strncmp(symbol, "gl", 2)) {
+        typedef void *(*GetProc)(const char *);
+        GetProc getProc = (GetProc)dlsym(library, "eglGetProcAddress");
+        if (getProc) address = getProc(symbol);
+    }
+    return (jlong)(uintptr_t)address;
+}
+
 JNIEXPORT jlong JNICALL
 Java_org_lwjgl_sdl_SDL3GLContext_nativeZinkCreate(JNIEnv *env, jclass clazz, jlong share) {
     (void)env;
