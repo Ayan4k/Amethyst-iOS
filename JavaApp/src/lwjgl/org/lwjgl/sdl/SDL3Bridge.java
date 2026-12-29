@@ -122,7 +122,7 @@ final class SDL3Bridge {
     }
     static native long nativeInvokeOnMain(long functionAddress, long a0, long a1, long a2, long a3);
     static native void nativeRegisterInput();
-    private static native long nativeMouseTouchCallback();
+    private static native long nativeTouchHintCallback();
     static native void nativeSetGrabbing(boolean grabbing);
     static native void nativeSetControllerPassthrough(boolean passthrough);
     static native String nativeLastMainError();
@@ -304,17 +304,17 @@ final class SDL3Bridge {
         refreshWindowSize();
     }
 
+    private static final String TOUCHCONTROLLER_ENABLED = "TOUCHCONTROLLER_ENABLED";
     private static long hintCallback;
     private static volatile boolean touchRequested;
     private static boolean usingHint;
 
     static void watchTouchHint() {
         if (hintCallback != 0 || !Boolean.getBoolean("amethyst.sdl.directTouch")) return;
-        // SDL immediately announces the current value. Never claim an existing setting.
-        if (SDLHints.SDL_GetHint(SDLHints.SDL_HINT_MOUSE_TOUCH_EVENTS) != null) return;
+        // SDL immediately reports the current state, including after window recreation.
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            long key = MemoryUtil.memAddress(stack.UTF8(SDLHints.SDL_HINT_MOUSE_TOUCH_EVENTS));
-            long callback = nativeMouseTouchCallback();
+            long key = MemoryUtil.memAddress(stack.UTF8(TOUCHCONTROLLER_ENABLED));
+            long callback = nativeTouchHintCallback();
             if (SDLHints.nSDL_AddHintCallback(key, callback, 0L)) hintCallback = callback;
         }
     }
@@ -322,7 +322,7 @@ final class SDL3Bridge {
     static void windowClosing(long window) {
         if (window != inputWindow || hintCallback == 0) return;
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            long key = MemoryUtil.memAddress(stack.UTF8(SDLHints.SDL_HINT_MOUSE_TOUCH_EVENTS));
+            long key = MemoryUtil.memAddress(stack.UTF8(TOUCHCONTROLLER_ENABLED));
             SDLHints.nSDL_RemoveHintCallback(key, hintCallback, 0L);
         }
         hintCallback = 0;
